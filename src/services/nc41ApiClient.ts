@@ -1,0 +1,913 @@
+import type {
+  ApiPhotoEdit,
+  ApiPhotoParams,
+  ApiRecipe,
+  AuthSessionResponse,
+  AuthUser,
+  CreatePhotoRequest,
+  DriveFoldersResponse,
+  DriveQuotaResponse,
+  GoogleAuthConfigResponse,
+  HealthResponse,
+  PhotosListResponse,
+  RecipePayload,
+  RecipesSyncResponse,
+  UpdatePhotoRequest,
+  UploadSessionRequest,
+  UploadSessionResponse,
+} from '@/types/api';
+import { PhotoSource, type CustomRecipe, type RecentEdit } from '@/types/darkroom';
+import {
+  createFilmParams,
+  DynamicRangeMode,
+  EffectStrength,
+  FilmStockId,
+  GrainMode,
+  GrainSizeMode,
+  WhiteBalanceMode,
+  type FilmParams,
+} from '@/types/film';
+
+const DEFAULT_API_BASE_URL = 'http://localhost:3000/api/v1';
+
+export function getApiBaseUrl(): string {
+  const configured = import.meta.env.VITE_API_BASE_URL;
+  const raw =
+    typeof configured === 'string' && configured.trim().length > 0
+      ? configured.trim()
+      : DEFAULT_API_BASE_URL;
+  return raw.replace(/\/+$/, '');
+}
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly isDriveAuthError: boolean;
+  readonly details?: unknown;
+
+  constructor(
+    status: number,
+    message: string,
+    options?: { isDriveAuthError?: boolean; details?: unknown }
+  ) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.isDriveAuthError = Boolean(options?.isDriveAuthError);
+    this.details = options?.details;
+  }
+}
+
+// =========================================================================
+// In-Memory Token Store (Never written to localStorage or sessionStorage)
+// =========================================================================
+
+interface TokenMemoryState {
+  accessToken: string | null;
+  refreshToken: string | null;
+  googleAccessToken: string | null;
+  googleTokenExpiresAt: number | null;
+}
+
+const tokenMemory: TokenMemoryState = {
+  accessToken: null,
+  refreshToken: null,
+  googleAccessToken: null,
+  googleTokenExpiresAt: null,
+};
+
+interface AuthClientHooks {
+  onSessionRefreshed?: (session: AuthSessionResponse) => void;
+  onSessionExpired?: () => void;
+  onDriveAuthRequired?: (reason: string) => void;
+}
+
+let clientHooks: AuthClientHooks = {};
+let inflightRefreshPromise: Promise<AuthSessionResponse | null> | null = null;
+
+export function registerApiClientHooks(hooks: AuthClientHooks): void {
+  clientHooks = hooks;
+}
+
+export function setInMemoryAuthTokens(params: {
+  accessToken: string | null;
+  refreshToken?: string | null;
+}): void {
+  tokenMemory.accessToken = params.accessToken;
+  if (params.refreshToken !== undefined) {
+    tokenMemory.refreshToken = params.refreshToken;
+  }
+}
+
+export function setInMemoryGoogleToken(
+  token: string | null,
+  expiresInSec = 3500
+): void {
+  tokenMemory.googleAccessToken = token;
+  tokenMemory.googleTokenExpiresAt = token
+    ? Date.now() + Math.max(60, expiresInSec - 60) * 1000
+    : null;
+}
+
+export function clearAllInMemoryTokens(): void {
+  tokenMemory.accessToken = null;
+  tokenMemory.refreshToken = null;
+  tokenMemory.googleAccessToken = null;
+  tokenMemory.googleTokenExpiresAt = null;
+}
+
+export function getInMemoryAccessToken(): string | null {
+  return tokenMemory.accessToken;
+}
+
+export function getInMemoryGoogleToken(): string | null {
+  if (!tokenMemory.googleAccessToken) return null;
+  if (
+    tokenMemory.googleTokenExpiresAt &&
+    Date.now() >= tokenMemory.googleTokenExpiresAt
+  ) {
+    tokenMemory.googleAccessToken = null;
+    tokenMemory.googleTokenExpiresAt = null;
+    return null;
+  }
+  return tokenMemory.googleAccessToken;
+}
+
+export function hasActiveGoogleDriveToken(): boolean {
+  return Boolean(getInMemoryGoogleToken());
+}
+
+// =========================================================================
+// Core Fetch Wrapper with Automatic JWT Refresh & Drive Token Detection
+// =========================================================================
+
+interface RequestOptions {
+  method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
+  body?: unknown;
+  auth?: boolean;
+  requireDriveToken?: boolean;
+  includeDriveTokenIfPresent?: boolean;
+  responseType?: 'json' | 'blob';
+  signal?: AbortSignal;
+}
+
+async function parseErrorPayload(res: Response): Promise<{
+  message: string;
+  details?: unknown;
+}> {
+  const text = await res.text().catch(() => '');
+  if (!text) {
+    return { message: `HTTP ${res.status} ${res.statusText}`.trim() };
+  }
+  try {
+    const parsed = JSON.parse(text) as {
+      message?: string | string[];
+      error?: string;
+    };
+    const msg = Array.isArray(parsed.message)
+      ? parsed.message.join(', ')
+      : parsed.message || parsed.error || text;
+    return { message: msg, details: parsed };
+  } catch {
+    return { message: text };
+  }
+}
+
+function looksLikeDriveTokenMessage(message: string): boolean {
+  const lower = message.toLowerCase();
+  return (
+    lower.includes('google') ||
+    lower.includes('drive') ||
+    lower.includes('x-google-access-token')
+  );
+}
+
+export async function refreshAuthSession(): Promise<AuthSessionResponse | null> {
+  if (inflightRefreshPromise) {
+    return inflightRefreshPromise;
+  }
+
+  inflightRefreshPromise = (async () => {
+    try {
+      const body: { refreshToken?: string; useCookie: boolean } = {
+        useCookie: true,
+      };
+      if (tokenMemory.refreshToken) {
+        body.refreshToken = tokenMemory.refreshToken;
+      }
+
+      const res = await fetch(`${getApiBaseUrl()}/auth/refresh`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      });
+
+      if (!res.ok) {
+        tokenMemory.accessToken = null;
+        tokenMemory.refreshToken = null;
+        return null;
+      }
+
+      const data = (await res.json()) as AuthSessionResponse;
+      if (!data?.accessToken || !data?.user) {
+        return null;
+      }
+      setInMemoryAuthTokens({
+        accessToken: data.accessToken,
+        refreshToken: data.refreshToken ?? tokenMemory.refreshToken,
+      });
+      clientHooks.onSessionRefreshed?.(data);
+      return data;
+    } catch {
+      return null;
+    } finally {
+      inflightRefreshPromise = null;
+    }
+  })();
+
+  return inflightRefreshPromise;
+}
+
+async function apiRequest<T>(
+  path: string,
+  options: RequestOptions = {},
+  hasRetriedJwt = false
+): Promise<T> {
+  const {
+    method = 'GET',
+    body,
+    auth = true,
+    requireDriveToken = false,
+    includeDriveTokenIfPresent = false,
+    responseType = 'json',
+    signal,
+  } = options;
+
+  const headers: Record<string, string> = {};
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
+
+  if (auth) {
+    const jwt = getInMemoryAccessToken();
+    if (!jwt) {
+      if (!hasRetriedJwt) {
+        const refreshed = await refreshAuthSession();
+        if (refreshed?.accessToken) {
+          return apiRequest<T>(path, options, true);
+        }
+      }
+      clientHooks.onSessionExpired?.();
+      throw new ApiError(401, 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+    }
+    headers['Authorization'] = `Bearer ${jwt}`;
+  }
+
+  const googleToken = getInMemoryGoogleToken();
+  if (requireDriveToken) {
+    if (!googleToken) {
+      const reason =
+        'Phiên kết nối Google Drive đã hết hạn hoặc chưa được cấp quyền lại.';
+      clientHooks.onDriveAuthRequired?.(reason);
+      throw new ApiError(401, reason, { isDriveAuthError: true });
+    }
+    headers['X-Google-Access-Token'] = googleToken;
+  } else if (includeDriveTokenIfPresent && googleToken) {
+    headers['X-Google-Access-Token'] = googleToken;
+  }
+
+  const url = `${getApiBaseUrl()}${path.startsWith('/') ? path : `/${path}`}`;
+  const res = await fetch(url, {
+    method,
+    credentials: 'include',
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    signal,
+  });
+
+  if (res.status === 401 && auth) {
+    const errPayload = await parseErrorPayload(res);
+
+    // If the error is explicitly about Google Drive token, don't kill the app JWT session
+    if (
+      (requireDriveToken || includeDriveTokenIfPresent) &&
+      looksLikeDriveTokenMessage(errPayload.message)
+    ) {
+      setInMemoryGoogleToken(null);
+      const reason =
+        'Google Drive token đã hết hạn. Vui lòng kết nối lại Google để tiếp tục.';
+      clientHooks.onDriveAuthRequired?.(reason);
+      throw new ApiError(401, errPayload.message || reason, {
+        isDriveAuthError: true,
+        details: errPayload.details,
+      });
+    }
+
+    // Try refreshing JWT once
+    if (!hasRetriedJwt) {
+      const refreshed = await refreshAuthSession();
+      if (refreshed?.accessToken) {
+        return apiRequest<T>(path, options, true);
+      }
+      clientHooks.onSessionExpired?.();
+      throw new ApiError(
+        401,
+        errPayload.message || 'Phiên đăng nhập đã hết hạn.',
+        { details: errPayload.details }
+      );
+    }
+
+    // After JWT refresh succeeded, a second 401 on a Drive-enabled route indicates Drive token expiry
+    if (requireDriveToken || includeDriveTokenIfPresent) {
+      setInMemoryGoogleToken(null);
+      const reason =
+        'Google Drive token đã hết hạn. Vui lòng kết nối lại Google.';
+      clientHooks.onDriveAuthRequired?.(reason);
+      throw new ApiError(401, errPayload.message || reason, {
+        isDriveAuthError: true,
+        details: errPayload.details,
+      });
+    }
+
+    clientHooks.onSessionExpired?.();
+    throw new ApiError(401, errPayload.message || 'Chưa xác thực.', {
+      details: errPayload.details,
+    });
+  }
+
+  if (!res.ok) {
+    const errPayload = await parseErrorPayload(res);
+    throw new ApiError(res.status, errPayload.message, {
+      details: errPayload.details,
+    });
+  }
+
+  if (responseType === 'blob') {
+    return (await res.blob()) as unknown as T;
+  }
+
+  if (res.status === 204) {
+    return undefined as unknown as T;
+  }
+
+  return (await res.json()) as T;
+}
+
+// =========================================================================
+// Direct Resumable Upload to Google Drive URL
+// =========================================================================
+
+function assertTrustedDriveUploadUrl(uploadUrl: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(uploadUrl);
+  } catch {
+    throw new Error('URL upload Google Drive không hợp lệ.');
+  }
+  const host = parsed.hostname.toLowerCase();
+  const isGoogleApiHost =
+    parsed.protocol === 'https:' &&
+    (host === 'www.googleapis.com' ||
+      host === 'upload.googleapis.com' ||
+      host.endsWith('.googleapis.com'));
+
+  if (!isGoogleApiHost) {
+    throw new Error('Upload URL không thuộc tên miền Google APIs hợp lệ.');
+  }
+}
+
+export async function uploadBlobToDriveSession(
+  uploadUrl: string,
+  blob: Blob,
+  mimeType: string,
+  onProgress?: (percent: number) => void
+): Promise<{ id: string }> {
+  assertTrustedDriveUploadUrl(uploadUrl);
+
+  return new Promise<{ id: string }>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', uploadUrl, true);
+    xhr.setRequestHeader(
+      'Content-Type',
+      mimeType || blob.type || 'application/octet-stream'
+    );
+
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0 && onProgress) {
+        onProgress(Math.min(100, Math.round((ev.loaded / ev.total) * 100)));
+      }
+    };
+
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          const parsed = JSON.parse(xhr.responseText || '{}') as {
+            id?: string;
+          };
+          if (!parsed.id) {
+            reject(
+              new Error('Google Drive không trả về file ID sau khi tải lên.')
+            );
+            return;
+          }
+          onProgress?.(100);
+          resolve({ id: parsed.id });
+        } catch {
+          reject(new Error('Phản hồi từ Google Drive không hợp lệ.'));
+        }
+        return;
+      }
+
+      if (xhr.status === 401) {
+        setInMemoryGoogleToken(null);
+        const reason =
+          'Phiên upload Google Drive đã hết hạn. Vui lòng kết nối lại Google.';
+        clientHooks.onDriveAuthRequired?.(reason);
+        reject(new ApiError(401, reason, { isDriveAuthError: true }));
+        return;
+      }
+
+      if (xhr.status === 403 || xhr.status === 413 || xhr.status === 507) {
+        reject(
+          new ApiError(
+            xhr.status,
+            'Google Drive không đủ dung lượng hoặc bị từ chối quyền ghi.'
+          )
+        );
+        return;
+      }
+
+      reject(
+        new ApiError(
+          xhr.status || 500,
+          `Upload lên Google Drive thất bại (HTTP ${xhr.status}).`
+        )
+      );
+    };
+
+    xhr.onerror = () => {
+      reject(
+        new Error('Lỗi mạng khi tải file lên Google Drive. Vui lòng thử lại.')
+      );
+    };
+
+    xhr.send(blob);
+  });
+}
+
+// =========================================================================
+// Data Mappers (Frontend <-> Backend)
+// =========================================================================
+
+function parseTimestamp(val: string | number | undefined): number {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'string') {
+    const parsed = Date.parse(val);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return Date.now();
+}
+
+function toNumber(val: number | string | null | undefined, fallback = 0): number {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'string') {
+    const n = Number(val);
+    if (Number.isFinite(n)) return n;
+  }
+  return fallback;
+}
+
+export function mapApiRecipeToCustomRecipe(item: ApiRecipe): CustomRecipe {
+  return {
+    id: item.id,
+    name: item.name,
+    filmStock: item.filmStock,
+    includeExposure: Boolean(item.includeExposure),
+    exposureEv: toNumber(item.exposureEv, 0),
+    dynamicRange: item.dynamicRange ?? DynamicRangeMode.DR100,
+    highlightTone: toNumber(item.highlightTone, 0),
+    shadowTone: toNumber(item.shadowTone, 0),
+    color: toNumber(item.color, 0),
+    colorChromeEffect: item.colorChromeEffect ?? EffectStrength.OFF,
+    colorChromeBlue: item.colorChromeBlue ?? EffectStrength.OFF,
+    wbMode: item.wbMode ?? WhiteBalanceMode.AUTO,
+    wbKelvin: Math.round(toNumber(item.wbKelvin, 5500)),
+    wbShiftRed: Math.round(toNumber(item.wbShiftRed, 0)),
+    wbShiftBlue: Math.round(toNumber(item.wbShiftBlue, 0)),
+    clarity: toNumber(item.clarity, 0),
+    sharpness: toNumber(item.sharpness, 0),
+    noiseReduction: toNumber(item.noiseReduction, 0),
+    grain: item.grain ?? GrainMode.OFF,
+    grainSize: item.grainSize ?? GrainSizeMode.SMALL,
+    createdAt: parseTimestamp(item.createdAt),
+  };
+}
+
+export function mapCustomRecipeToPayload(
+  recipe: CustomRecipe,
+  includeId = false
+): RecipePayload {
+  const payload: RecipePayload = {
+    name: recipe.name,
+    filmStock: recipe.filmStock,
+    includeExposure: recipe.includeExposure,
+    exposureEv: recipe.exposureEv,
+    dynamicRange: recipe.dynamicRange,
+    highlightTone: recipe.highlightTone,
+    shadowTone: recipe.shadowTone,
+    color: recipe.color,
+    colorChromeEffect: recipe.colorChromeEffect,
+    colorChromeBlue: recipe.colorChromeBlue,
+    wbMode: recipe.wbMode,
+    wbKelvin: Math.round(recipe.wbKelvin),
+    wbShiftRed: Math.round(recipe.wbShiftRed),
+    wbShiftBlue: Math.round(recipe.wbShiftBlue),
+    clarity: recipe.clarity,
+    sharpness: recipe.sharpness,
+    noiseReduction: recipe.noiseReduction,
+    grain: recipe.grain,
+    grainSize: recipe.grainSize,
+  };
+  if (includeId && recipe.id) {
+    payload.id = recipe.id;
+  }
+  return payload;
+}
+
+export function filmParamsToApiParams(params: FilmParams): ApiPhotoParams {
+  return {
+    exposure: params.exposureEv,
+    dynamicRange: params.dynamicRange,
+    tone: {
+      highlight: params.highlightTone,
+      shadow: params.shadowTone,
+    },
+    color: params.color,
+    colorChromeEffect: params.colorChromeEffect,
+    colorChromeBlue: params.colorChromeBlue,
+    wb: {
+      mode: params.wbMode,
+      kelvin: Math.round(params.wbKelvin),
+      shiftRed: Math.round(params.wbShiftRed),
+      shiftBlue: Math.round(params.wbShiftBlue),
+    },
+    wbWhiteR: params.wbWhiteR,
+    wbWhiteG: params.wbWhiteG,
+    wbWhiteB: params.wbWhiteB,
+    wbAmbR: params.wbAmbR,
+    wbAmbG: params.wbAmbG,
+    wbAmbB: params.wbAmbB,
+    clarity: params.clarity,
+    sharpness: params.sharpness,
+    noiseReduction: params.noiseReduction,
+    grain: params.grain,
+    grainSize: params.grainSize,
+    lutStrength: params.lutStrength,
+    lutExpectsSrgb: params.lutExpectsSrgb,
+  };
+}
+
+export function apiParamsToFilmParams(
+  raw: Record<string, unknown> | null | undefined
+): FilmParams {
+  if (!raw || typeof raw !== 'object') {
+    return createFilmParams();
+  }
+  const tone =
+    raw.tone && typeof raw.tone === 'object'
+      ? (raw.tone as Record<string, unknown>)
+      : null;
+  const wb =
+    raw.wb && typeof raw.wb === 'object'
+      ? (raw.wb as Record<string, unknown>)
+      : null;
+
+  return createFilmParams({
+    exposureEv: toNumber(
+      (raw.exposure ?? raw.exposureEv) as number | string | undefined,
+      0
+    ),
+    dynamicRange:
+      (raw.dynamicRange as DynamicRangeMode | undefined) ??
+      DynamicRangeMode.DR100,
+    highlightTone: toNumber(
+      (tone?.highlight ?? raw.highlightTone) as number | string | undefined,
+      0
+    ),
+    shadowTone: toNumber(
+      (tone?.shadow ?? raw.shadowTone) as number | string | undefined,
+      0
+    ),
+    color: toNumber(raw.color as number | string | undefined, 0),
+    colorChromeEffect:
+      (raw.colorChromeEffect as EffectStrength | undefined) ??
+      EffectStrength.OFF,
+    colorChromeBlue:
+      (raw.colorChromeBlue as EffectStrength | undefined) ?? EffectStrength.OFF,
+    wbMode:
+      ((wb?.mode ?? raw.wbMode) as WhiteBalanceMode | undefined) ??
+      WhiteBalanceMode.AUTO,
+    wbKelvin: Math.round(
+      toNumber(
+        (wb?.kelvin ?? raw.wbKelvin) as number | string | undefined,
+        5500
+      )
+    ),
+    wbShiftRed: Math.round(
+      toNumber(
+        (wb?.shiftRed ?? raw.wbShiftRed) as number | string | undefined,
+        0
+      )
+    ),
+    wbShiftBlue: Math.round(
+      toNumber(
+        (wb?.shiftBlue ?? raw.wbShiftBlue) as number | string | undefined,
+        0
+      )
+    ),
+    wbWhiteR: toNumber(raw.wbWhiteR as number | string | undefined, 1),
+    wbWhiteG: toNumber(raw.wbWhiteG as number | string | undefined, 1),
+    wbWhiteB: toNumber(raw.wbWhiteB as number | string | undefined, 1),
+    wbAmbR: toNumber(raw.wbAmbR as number | string | undefined, 1),
+    wbAmbG: toNumber(raw.wbAmbG as number | string | undefined, 1),
+    wbAmbB: toNumber(raw.wbAmbB as number | string | undefined, 1),
+    clarity: toNumber(raw.clarity as number | string | undefined, 0),
+    sharpness: toNumber(raw.sharpness as number | string | undefined, 0),
+    noiseReduction: toNumber(
+      raw.noiseReduction as number | string | undefined,
+      0
+    ),
+    grain: (raw.grain as GrainMode | undefined) ?? GrainMode.OFF,
+    grainSize:
+      (raw.grainSize as GrainSizeMode | undefined) ?? GrainSizeMode.SMALL,
+    lutStrength: toNumber(raw.lutStrength as number | string | undefined, 1),
+    lutExpectsSrgb:
+      typeof raw.lutExpectsSrgb === 'boolean' ? raw.lutExpectsSrgb : true,
+    showOriginal: false,
+  });
+}
+
+export function mapApiPhotoToRecentEdit(
+  item: ApiPhotoEdit,
+  existingLocal?: RecentEdit | null
+): RecentEdit {
+  const safeName = item.originalFileName || item.displayName || 'photo.raf';
+  return {
+    id: item.id,
+    rawFileKey: existingLocal?.rawFileKey ?? `raw_${item.id}_${safeName}`,
+    thumbnailKey: existingLocal?.thumbnailKey ?? `thumb_${item.id}.jpg`,
+    displayName: item.displayName,
+    exifSummary: item.exifSummary || 'RAW',
+    megapixelsText: item.megapixelsText || '24MP',
+    filmStock: item.filmStock ?? FilmStockId.CLASSIC_NEG,
+    params: apiParamsToFilmParams(item.params),
+    activeRecipeId: item.activeRecipeId ?? null,
+    source: item.source ?? PhotoSource.IMPORTED,
+    createdAt: parseTimestamp(item.createdAt),
+    updatedAt: parseTimestamp(item.updatedAt),
+    originalDriveFileId: item.originalDriveFileId,
+    originalFileName: item.originalFileName,
+    originalMimeType: item.originalMimeType,
+    originalSizeBytes: toNumber(item.originalSizeBytes, 0),
+    originalContentPath: item.originalContentPath,
+    thumbnailDriveFileId: item.thumbnailDriveFileId,
+    thumbnailMimeType: item.thumbnailMimeType,
+    thumbnailSizeBytes:
+      item.thumbnailSizeBytes != null
+        ? toNumber(item.thumbnailSizeBytes, 0)
+        : null,
+    thumbnailContentPath: item.thumbnailContentPath,
+    syncedToCloud: true,
+  };
+}
+
+export function inferPhotoMimeType(fileName: string, fallbackType?: string): string {
+  if (fallbackType && fallbackType.trim().length > 0) {
+    return fallbackType;
+  }
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith('.raf')) return 'image/x-fuji-raf';
+  if (lower.endsWith('.dng')) return 'image/x-adobe-dng';
+  if (lower.endsWith('.cr2')) return 'image/x-canon-cr2';
+  if (lower.endsWith('.cr3')) return 'image/x-canon-cr3';
+  if (lower.endsWith('.nef')) return 'image/x-nikon-nef';
+  if (lower.endsWith('.arw')) return 'image/x-sony-arw';
+  if (lower.endsWith('.orf')) return 'image/x-olympus-orf';
+  if (lower.endsWith('.rw2')) return 'image/x-panasonic-rw2';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  return 'application/octet-stream';
+}
+
+// =========================================================================
+// Endpoint Client Functions
+// =========================================================================
+
+export const nc41ApiClient = {
+  // Health
+  checkHealth(): Promise<HealthResponse> {
+    return apiRequest<HealthResponse>('/health', { auth: false });
+  },
+
+  // Auth
+  getGoogleAuthConfig(): Promise<GoogleAuthConfigResponse> {
+    return apiRequest<GoogleAuthConfigResponse>('/auth/google/config', {
+      auth: false,
+    });
+  },
+
+  loginWithGoogle(
+    googleAccessToken: string,
+    useCookie = true
+  ): Promise<AuthSessionResponse> {
+    return apiRequest<AuthSessionResponse>('/auth/google', {
+      method: 'POST',
+      auth: false,
+      body: { googleAccessToken, useCookie },
+    });
+  },
+
+  refresh: refreshAuthSession,
+
+  logout(): Promise<{ success: boolean }> {
+    const body: { refreshToken?: string } = {};
+    if (tokenMemory.refreshToken) {
+      body.refreshToken = tokenMemory.refreshToken;
+    }
+    return apiRequest<{ success: boolean }>('/auth/logout', {
+      method: 'POST',
+      auth: false,
+      body,
+    });
+  },
+
+  getMe(): Promise<AuthUser> {
+    return apiRequest<AuthUser>('/auth/me', { auth: true });
+  },
+
+  updateMe(body: {
+    displayName?: string;
+    avatarUrl?: string | null;
+  }): Promise<AuthUser> {
+    return apiRequest<AuthUser>('/auth/me', {
+      method: 'PATCH',
+      auth: true,
+      body,
+    });
+  },
+
+  // Media / Google Drive
+  ensureDriveFolders(): Promise<DriveFoldersResponse> {
+    return apiRequest<DriveFoldersResponse>('/media/drive/ensure-folders', {
+      method: 'POST',
+      auth: true,
+      requireDriveToken: true,
+    });
+  },
+
+  getDriveQuota(): Promise<DriveQuotaResponse> {
+    return apiRequest<DriveQuotaResponse>('/media/drive/quota', {
+      method: 'GET',
+      auth: true,
+      requireDriveToken: true,
+    });
+  },
+
+  createUploadSession(
+    body: UploadSessionRequest
+  ): Promise<UploadSessionResponse> {
+    return apiRequest<UploadSessionResponse>('/media/upload-session', {
+      method: 'POST',
+      auth: true,
+      requireDriveToken: true,
+      body,
+    });
+  },
+
+  fetchDriveFileBlob(fileId: string, signal?: AbortSignal): Promise<Blob> {
+    return apiRequest<Blob>(
+      `/media/drive/files/${encodeURIComponent(fileId)}`,
+      {
+        method: 'GET',
+        auth: true,
+        requireDriveToken: true,
+        responseType: 'blob',
+        signal,
+      }
+    );
+  },
+
+  uploadBlobToDriveSession,
+
+  // Custom Recipes
+  getRecipes(): Promise<ApiRecipe[]> {
+    return apiRequest<ApiRecipe[]>('/recipes', { auth: true });
+  },
+
+  createRecipe(payload: RecipePayload): Promise<ApiRecipe> {
+    return apiRequest<ApiRecipe>('/recipes', {
+      method: 'POST',
+      auth: true,
+      body: payload,
+    });
+  },
+
+  syncRecipes(recipes: RecipePayload[]): Promise<RecipesSyncResponse> {
+    return apiRequest<RecipesSyncResponse>('/recipes/sync', {
+      method: 'POST',
+      auth: true,
+      body: { recipes: recipes.slice(0, 100) },
+    });
+  },
+
+  updateRecipe(
+    id: string,
+    payload: Partial<RecipePayload>
+  ): Promise<ApiRecipe> {
+    return apiRequest<ApiRecipe>(`/recipes/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      auth: true,
+      body: payload,
+    });
+  },
+
+  deleteRecipe(id: string): Promise<{ deleted: boolean; id: string }> {
+    return apiRequest<{ deleted: boolean; id: string }>(
+      `/recipes/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
+        auth: true,
+      }
+    );
+  },
+
+  // Photos / Recent Edits
+  getPhotos(page = 1, limit = 20): Promise<PhotosListResponse> {
+    const query = new URLSearchParams({
+      page: String(page),
+      limit: String(limit),
+    });
+    return apiRequest<PhotosListResponse>(`/photos?${query.toString()}`, {
+      auth: true,
+    });
+  },
+
+  getPhoto(id: string): Promise<ApiPhotoEdit> {
+    return apiRequest<ApiPhotoEdit>(`/photos/${encodeURIComponent(id)}`, {
+      auth: true,
+    });
+  },
+
+  createPhoto(payload: CreatePhotoRequest): Promise<ApiPhotoEdit> {
+    return apiRequest<ApiPhotoEdit>('/photos', {
+      method: 'POST',
+      auth: true,
+      includeDriveTokenIfPresent: true,
+      body: payload,
+    });
+  },
+
+  updatePhoto(
+    id: string,
+    payload: UpdatePhotoRequest
+  ): Promise<ApiPhotoEdit> {
+    const involvesThumbnailChange =
+      payload.thumbnailDriveFileId !== undefined ||
+      Boolean(payload.confirmReplaceThumbnail);
+    return apiRequest<ApiPhotoEdit>(`/photos/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      auth: true,
+      requireDriveToken: involvesThumbnailChange,
+      includeDriveTokenIfPresent: true,
+      body: payload,
+    });
+  },
+
+  deletePhoto(
+    id: string,
+    confirm: true
+  ): Promise<{ deleted: boolean; id: string }> {
+    return apiRequest<{ deleted: boolean; id: string }>(
+      `/photos/${encodeURIComponent(id)}?confirm=${String(confirm)}`,
+      {
+        method: 'DELETE',
+        auth: true,
+        requireDriveToken: true,
+      }
+    );
+  },
+
+  deleteAllPhotos(confirm: true): Promise<{ deletedCount: number }> {
+    return apiRequest<{ deletedCount: number }>(
+      `/photos?confirm=${String(confirm)}`,
+      {
+        method: 'DELETE',
+        auth: true,
+        requireDriveToken: true,
+      }
+    );
+  },
+};

@@ -8,14 +8,28 @@ import { HomePage } from '@/pages/HomePage';
 import { LibraryPage } from '@/pages/LibraryPage';
 import { RecipeEditorPage } from '@/pages/RecipeEditorPage';
 import { ViewerPage } from '@/pages/ViewerPage';
+import { useAuthStore } from '@/store/useAuthStore';
 import { useDarkroomStore } from '@/store/useDarkroomStore';
 
 export function App() {
   const hydrate = useDarkroomStore((s) => s.hydrate);
+  const syncFromCloud = useDarkroomStore((s) => s.syncFromCloud);
+  const bootstrapSession = useAuthStore((s) => s.bootstrapSession);
 
   useEffect(() => {
-    void hydrate();
-  }, [hydrate]);
+    let active = true;
+    const init = async () => {
+      await hydrate();
+      const restored = await bootstrapSession();
+      if (active && restored) {
+        await syncFromCloud();
+      }
+    };
+    void init();
+    return () => {
+      active = false;
+    };
+  }, [hydrate, bootstrapSession, syncFromCloud]);
 
   return (
     <BrowserRouter>

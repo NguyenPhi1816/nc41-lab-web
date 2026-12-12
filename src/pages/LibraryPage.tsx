@@ -4,14 +4,15 @@ import {
   Download,
   Grid2x2,
   Grid3x3,
+  Loader2,
   Share2,
   Trash2,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
-import { BottomSheet } from '@/components/BottomSheet';
 import { StoredThumbImage } from '@/components/StoredThumbImage';
+import { useAuthStore } from '@/store/useAuthStore';
 import { useDarkroomStore } from '@/store/useDarkroomStore';
 import { FILM_STOCK_META } from '@/types/film';
 import { groupPhotosByDateLabel } from '@/utils/formatters';
@@ -19,17 +20,22 @@ import { groupPhotosByDateLabel } from '@/utils/formatters';
 export function LibraryPage() {
   const navigate = useNavigate();
   const recentEdits = useDarkroomStore((s) => s.recentEdits);
+  const photosMeta = useDarkroomStore((s) => s.photosMeta);
+  const isLoadingMorePhotos = useDarkroomStore((s) => s.isLoadingMorePhotos);
+  const loadMoreCloudPhotos = useDarkroomStore((s) => s.loadMoreCloudPhotos);
   const setViewerTarget = useDarkroomStore((s) => s.setViewerTarget);
   const shareRecentPhotos = useDarkroomStore((s) => s.shareRecentPhotos);
   const exportRecentPhotosBatch = useDarkroomStore(
     (s) => s.exportRecentPhotosBatch
   );
-  const deleteRecentEdits = useDarkroomStore((s) => s.deleteRecentEdits);
+  const requestDeleteRecentEdits = useDarkroomStore(
+    (s) => s.requestDeleteRecentEdits
+  );
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
 
   const [columns, setColumns] = useState<2 | 3>(3);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   const groups = useMemo(
     () => groupPhotosByDateLabel(recentEdits),
@@ -139,6 +145,7 @@ export function LibraryPage() {
                     >
                       <StoredThumbImage
                         storageKey={item.thumbnailKey}
+                        driveFileId={item.thumbnailDriveFileId}
                         alt={item.displayName}
                       />
                       <span className="font-mono-tech absolute bottom-1 left-1 rounded bg-black/75 px-1.5 py-0.5 text-[9px] text-white">
@@ -159,6 +166,20 @@ export function LibraryPage() {
               </div>
             </section>
           ))}
+
+          {isAuthenticated && photosMeta.page < photosMeta.totalPages && (
+            <button
+              type="button"
+              disabled={isLoadingMorePhotos}
+              onClick={() => void loadMoreCloudPhotos()}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#262626] bg-[#121212] py-3 text-xs font-semibold text-white active:opacity-80 disabled:opacity-50"
+            >
+              {isLoadingMorePhotos && (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              )}
+              Tải thêm ảnh ({recentEdits.length}/{photosMeta.total})
+            </button>
+          )}
         </div>
       )}
 
@@ -186,7 +207,12 @@ export function LibraryPage() {
             </button>
             <button
               type="button"
-              onClick={() => setConfirmDeleteOpen(true)}
+              onClick={() =>
+                requestDeleteRecentEdits(selectedTargets, () => {
+                  setSelectMode(false);
+                  setSelectedIds(new Set());
+                })
+              }
               className="flex h-9 w-9 items-center justify-center rounded-full border border-[#D93F3F]/40 bg-[#D93F3F]/15 text-[#FF6B6B]"
               aria-label="Delete"
             >
@@ -195,38 +221,6 @@ export function LibraryPage() {
           </div>
         </div>
       )}
-
-      <BottomSheet
-        open={confirmDeleteOpen}
-        onClose={() => setConfirmDeleteOpen(false)}
-        title="Delete Photos"
-      >
-        <p className="mb-4 text-xs text-[#B8B8B8]">
-          Xóa {selectedTargets.length} ảnh khỏi bộ nhớ trình duyệt? Hành động này
-          không thể hoàn tác.
-        </p>
-        <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={() => setConfirmDeleteOpen(false)}
-            className="flex-1 rounded-xl border border-[#262626] bg-[#1A1A1A] py-3 text-xs font-semibold text-white"
-          >
-            Hủy
-          </button>
-          <button
-            type="button"
-            onClick={async () => {
-              setConfirmDeleteOpen(false);
-              await deleteRecentEdits(selectedTargets);
-              setSelectMode(false);
-              setSelectedIds(new Set());
-            }}
-            className="flex-1 rounded-xl bg-[#D93F3F] py-3 text-xs font-semibold text-white"
-          >
-            Xóa vĩnh viễn
-          </button>
-        </div>
-      </BottomSheet>
     </div>
   );
 }

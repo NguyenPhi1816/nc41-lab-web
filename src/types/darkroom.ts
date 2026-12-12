@@ -51,4 +51,14 @@ export interface RecentEdit {
   source: PhotoSource;
   createdAt: number;
   updatedAt: number;
+  originalDriveFileId?: string | null;
+  originalFileName?: string | null;
+  originalMimeType?: string | null;
+  originalSizeBytes?: number | null;
+  originalContentPath?: string | null;
+  thumbnailDriveFileId?: string | null;
+  thumbnailMimeType?: string | null;
+  thumbnailSizeBytes?: number | null;
+  thumbnailContentPath?: string | null;
+  syncedToCloud?: boolean;
 }

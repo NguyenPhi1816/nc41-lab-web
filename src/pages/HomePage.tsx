@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  Cloud,
   FolderOpen,
   ImagePlus,
   LayoutGrid,
@@ -19,8 +20,10 @@ import { useNavigate } from 'react-router-dom';
 import { BottomSheet } from '@/components/BottomSheet';
 import { getFilmCanisterSrc } from '@/components/FilmCanister';
 import { StoredThumbImage } from '@/components/StoredThumbImage';
+import { isSafeHttpUrl } from '@/services/googleAuth';
+import { useAuthStore } from '@/store/useAuthStore';
 import { useDarkroomStore } from '@/store/useDarkroomStore';
-import type { CustomRecipe, RecentEdit } from '@/types/darkroom';
+import type { CustomRecipe } from '@/types/darkroom';
 import {
   DYNAMIC_RANGE_META,
   EFFECT_STRENGTH_META,
@@ -109,9 +112,18 @@ export function HomePage() {
   const duplicateRecipe = useDarkroomStore((s) => s.duplicateRecipe);
   const renameRecipe = useDarkroomStore((s) => s.renameRecipe);
   const deleteRecipe = useDarkroomStore((s) => s.deleteRecipe);
-  const deleteRecentEdits = useDarkroomStore((s) => s.deleteRecentEdits);
+  const requestDeleteRecentEdits = useDarkroomStore(
+    (s) => s.requestDeleteRecentEdits
+  );
   const clearRecentCache = useDarkroomStore((s) => s.clearRecentCache);
   const showToast = useDarkroomStore((s) => s.showToast);
+
+  const authUser = useAuthStore((s) => s.user);
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const hasDriveToken = useAuthStore((s) => s.hasDriveToken);
+  const isReconnectingDrive = useAuthStore((s) => s.isReconnectingDrive);
+  const setAccountSheetOpen = useAuthStore((s) => s.setAccountSheetOpen);
+  const reconnectGoogleDrive = useAuthStore((s) => s.reconnectGoogleDrive);
 
   const [actionSheetOpen, setActionSheetOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -125,8 +137,6 @@ export function HomePage() {
   } | null>(null);
   const [renameTarget, setRenameTarget] = useState<CustomRecipe | null>(null);
   const [renameText, setRenameText] = useState('');
-  const [deleteRecentTarget, setDeleteRecentTarget] =
-    useState<RecentEdit | null>(null);
 
   const toggleRecipeExpanded = (recipeId: string) => {
     setExpandedRecipeIds((prev) => ({
@@ -188,15 +198,75 @@ export function HomePage() {
             NC41 Lab
           </h1>
         </div>
-        <button
-          type="button"
-          onClick={() => setSettingsOpen(true)}
-          className="flex h-9 w-9 items-center justify-center rounded-full text-white active:bg-[#1A1A1A]"
-          aria-label="Settings"
-        >
-          <Settings className="h-5 w-5" />
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setAccountSheetOpen(true)}
+            className="relative flex h-8 items-center gap-1.5 rounded-full border border-[#262626] bg-[#121212] px-2.5 text-white active:bg-[#1A1A1A]"
+            aria-label={isAuthenticated ? 'Tài khoản Google' : 'Đăng nhập Google'}
+          >
+            {isAuthenticated && authUser ? (
+              <>
+                {authUser.avatarUrl && isSafeHttpUrl(authUser.avatarUrl) ? (
+                  <img
+                    src={authUser.avatarUrl}
+                    alt={authUser.displayName}
+                    referrerPolicy="no-referrer"
+                    className="h-5 w-5 rounded-full object-cover"
+                  />
+                ) : (
+                  <span className="font-mono-tech flex h-5 w-5 items-center justify-center rounded-full bg-white text-[10px] font-semibold text-black">
+                    {(authUser.displayName || authUser.email)
+                      .slice(0, 1)
+                      .toUpperCase()}
+                  </span>
+                )}
+                <span className="max-w-[76px] truncate text-[11px] font-medium text-white">
+                  {authUser.displayName.split(' ')[0]}
+                </span>
+                {!hasDriveToken && (
+                  <span
+                    className="h-2 w-2 rounded-full bg-amber-400"
+                    title="Cần kết nối lại Google Drive"
+                  />
+                )}
+              </>
+            ) : (
+              <>
+                <Cloud className="h-3.5 w-3.5 text-white" />
+                <span className="font-mono-tech text-[11px] font-medium text-white">
+                  Sign in
+                </span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            className="flex h-9 w-9 items-center justify-center rounded-full text-white active:bg-[#1A1A1A]"
+            aria-label="Settings"
+          >
+            <Settings className="h-5 w-5" />
+          </button>
+        </div>
       </header>
+
+      {isAuthenticated && !hasDriveToken && (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-amber-500/20 bg-amber-500/10 px-4 py-2">
+          <p className="truncate text-[11px] text-amber-200">
+            Kết nối lại Google Drive để xem và đồng bộ ảnh
+          </p>
+          <button
+            type="button"
+            disabled={isReconnectingDrive}
+            onClick={() => void reconnectGoogleDrive()}
+            className="shrink-0 rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-black active:opacity-85 disabled:opacity-50"
+          >
+            {isReconnectingDrive ? 'Đang nối...' : 'Kết nối'}
+          </button>
+        </div>
+      )}
 
       {/* Scrollable Body */}
       <main className="min-h-0 flex-1 overflow-y-auto pb-6 pt-4">
@@ -311,13 +381,14 @@ export function HomePage() {
                       >
                         <StoredThumbImage
                           storageKey={item.thumbnailKey}
+                          driveFileId={item.thumbnailDriveFileId}
                           alt={item.displayName}
                         />
                       </button>
 
                       <button
                         type="button"
-                        onClick={() => setDeleteRecentTarget(item)}
+                        onClick={() => requestDeleteRecentEdits([item])}
                         className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full bg-black/72 text-white"
                         aria-label="Delete photo"
                       >
@@ -572,38 +643,7 @@ export function HomePage() {
         </div>
       </BottomSheet>
 
-      {/* Confirm Delete Recent */}
-      <BottomSheet
-        open={Boolean(deleteRecentTarget)}
-        onClose={() => setDeleteRecentTarget(null)}
-      >
-        <div className="flex flex-col gap-3.5">
-          <h3 className="text-base font-semibold text-white">Delete Photo</h3>
-          <p className="text-xs text-[#7A7A7A]">
-            Remove "{deleteRecentTarget?.displayName}" from Recent edits?
-          </p>
-          <div className="flex gap-2.5">
-            <button
-              type="button"
-              onClick={() => setDeleteRecentTarget(null)}
-              className="flex-1 rounded-xl border border-[#262626] bg-[#1A1A1A] py-3 text-xs font-semibold text-white"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              onClick={async () => {
-                const target = deleteRecentTarget;
-                setDeleteRecentTarget(null);
-                if (target) await deleteRecentEdits([target]);
-              }}
-              className="flex-1 rounded-xl bg-[#D93F3F] py-3 text-xs font-semibold text-white"
-            >
-              Delete
-            </button>
-          </div>
-        </div>
-      </BottomSheet>
+      {/* Delete confirmation is handled centrally in DarkroomOverlays for Drive compliance */}
 
       {/* Recipe Overflow Menu Bottom Sheet (matches RecipeOverflowModal) */}
       <BottomSheet
@@ -781,6 +821,21 @@ export function HomePage() {
           <div className="border-t border-[#262626]" />
 
           <div className="flex flex-col gap-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-xs text-[#7A7A7A]">Account</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSettingsOpen(false);
+                  setAccountSheetOpen(true);
+                }}
+                className="font-mono-tech truncate text-xs font-medium text-white underline underline-offset-4"
+              >
+                {isAuthenticated && authUser
+                  ? authUser.email
+                  : 'Sign in with Google'}
+              </button>
+            </div>
             <div className="flex items-center justify-between">
               <span className="text-xs text-[#7A7A7A]">Engine</span>
               <span className="font-mono-tech text-xs font-medium text-white">

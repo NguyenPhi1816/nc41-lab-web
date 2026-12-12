@@ -24,7 +24,9 @@ export function ViewerPage() {
   const setViewerTarget = useDarkroomStore((s) => s.setViewerTarget);
   const openRecentInEditor = useDarkroomStore((s) => s.openRecentInEditor);
   const shareRecentPhotos = useDarkroomStore((s) => s.shareRecentPhotos);
-  const deleteRecentEdits = useDarkroomStore((s) => s.deleteRecentEdits);
+  const requestDeleteRecentEdits = useDarkroomStore(
+    (s) => s.requestDeleteRecentEdits
+  );
   const saveRecipeFromViewerPhoto = useDarkroomStore(
     (s) => s.saveRecipeFromViewerPhoto
   );
@@ -108,10 +110,11 @@ export function ViewerPage() {
 
         <button
           type="button"
-          onClick={async () => {
-            await deleteRecentEdits([currentPhoto]);
-            if (orderedList.length <= 1) navigate('/library');
-          }}
+          onClick={() =>
+            requestDeleteRecentEdits([currentPhoto], () => {
+              if (orderedList.length <= 1) navigate('/library');
+            })
+          }
           className="flex h-9 w-9 items-center justify-center rounded-full border border-[#262626] bg-[#121212] text-[#FF6B6B]"
           aria-label="Delete"
         >
@@ -123,6 +126,7 @@ export function ViewerPage() {
       <div className="relative flex min-h-0 flex-1 items-center justify-center bg-black p-2">
         <StoredThumbImage
           storageKey={currentPhoto.thumbnailKey}
+          driveFileId={currentPhoto.thumbnailDriveFileId}
           alt={currentPhoto.displayName}
           className="max-h-full max-w-full object-contain"
         />

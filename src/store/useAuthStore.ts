@@ -1,0 +1,340 @@
+import { create } from 'zustand';
+
+import { requestGoogleAccessToken } from '@/services/googleAuth';
+import {
+  ApiError,
+  clearAllInMemoryTokens,
+  hasActiveGoogleDriveToken,
+  nc41ApiClient,
+  registerApiClientHooks,
+  setInMemoryAuthTokens,
+  setInMemoryGoogleToken,
+} from '@/services/nc41ApiClient';
+import type {
+  AuthUser,
+  DriveQuotaResponse,
+  GoogleAuthConfigResponse,
+  HealthResponse,
+} from '@/types/api';
+
+interface AuthStoreState {
+  user: AuthUser | null;
+  isAuthenticated: boolean;
+  isRestoringSession: boolean;
+  isSigningIn: boolean;
+  isReconnectingDrive: boolean;
+  hasDriveToken: boolean;
+  driveReauthRequired: boolean;
+  driveReauthReason: string | null;
+  driveQuota: DriveQuotaResponse | null;
+  googleConfig: GoogleAuthConfigResponse | null;
+  health: HealthResponse | null;
+  authError: string | null;
+  accountSheetOpen: boolean;
+
+  setAccountSheetOpen: (open: boolean) => void;
+  clearAuthError: () => void;
+  dismissDriveReauth: () => void;
+  triggerDriveReauth: (reason: string) => void;
+
+  bootstrapSession: () => Promise<boolean>;
+  fetchGoogleConfig: () => Promise<GoogleAuthConfigResponse>;
+  signInWithGoogle: () => Promise<boolean>;
+  reconnectGoogleDrive: () => Promise<boolean>;
+  refreshProfile: () => Promise<AuthUser | null>;
+  updateProfile: (patch: {
+    displayName?: string;
+    avatarUrl?: string | null;
+  }) => Promise<AuthUser | null>;
+  refreshDriveQuota: () => Promise<DriveQuotaResponse | null>;
+  checkHealth: () => Promise<HealthResponse | null>;
+  signOut: () => Promise<void>;
+}
+
+let bootstrapPromise: Promise<boolean> | null = null;
+
+export const useAuthStore = create<AuthStoreState>((set, get) => {
+  registerApiClientHooks({
+    onSessionRefreshed: (session) => {
+      set({
+        user: session.user,
+        isAuthenticated: true,
+        hasDriveToken: hasActiveGoogleDriveToken(),
+      });
+    },
+    onSessionExpired: () => {
+      clearAllInMemoryTokens();
+      set({
+        user: null,
+        isAuthenticated: false,
+        hasDriveToken: false,
+        driveQuota: null,
+        driveReauthRequired: false,
+        driveReauthReason: null,
+      });
+    },
+    onDriveAuthRequired: (reason) => {
+      set({
+        hasDriveToken: false,
+        driveReauthRequired: true,
+        driveReauthReason: reason,
+      });
+    },
+  });
+
+  return {
+    user: null,
+    isAuthenticated: false,
+    isRestoringSession: false,
+    isSigningIn: false,
+    isReconnectingDrive: false,
+    hasDriveToken: false,
+    driveReauthRequired: false,
+    driveReauthReason: null,
+    driveQuota: null,
+    googleConfig: null,
+    health: null,
+    authError: null,
+    accountSheetOpen: false,
+
+    setAccountSheetOpen: (open) => set({ accountSheetOpen: open }),
+    clearAuthError: () => set({ authError: null }),
+    dismissDriveReauth: () =>
+      set({ driveReauthRequired: false, driveReauthReason: null }),
+    triggerDriveReauth: (reason) =>
+      set({
+        hasDriveToken: false,
+        driveReauthRequired: true,
+        driveReauthReason: reason,
+      }),
+
+    fetchGoogleConfig: async () => {
+      const cached = get().googleConfig;
+      if (cached) return cached;
+      const config = await nc41ApiClient.getGoogleAuthConfig();
+      set({ googleConfig: config });
+      return config;
+    },
+
+    bootstrapSession: async () => {
+      if (bootstrapPromise) return bootstrapPromise;
+      bootstrapPromise = (async () => {
+        set({ isRestoringSession: true });
+        try {
+          const refreshed = await nc41ApiClient.refresh();
+          if (refreshed?.user && refreshed.accessToken) {
+            set({
+              user: refreshed.user,
+              isAuthenticated: true,
+              hasDriveToken: hasActiveGoogleDriveToken(),
+              isRestoringSession: false,
+            });
+            return true;
+          }
+          set({
+            user: null,
+            isAuthenticated: false,
+            hasDriveToken: false,
+            isRestoringSession: false,
+          });
+          return false;
+        } catch {
+          set({
+            user: null,
+            isAuthenticated: false,
+            hasDriveToken: false,
+            isRestoringSession: false,
+          });
+          return false;
+        } finally {
+          bootstrapPromise = null;
+        }
+      })();
+      return bootstrapPromise;
+    },
+
+    signInWithGoogle: async () => {
+      if (get().isSigningIn) return false;
+      set({ isSigningIn: true, authError: null });
+      try {
+        const config = await get().fetchGoogleConfig();
+        const { accessToken: googleAccessToken, expiresInSec } =
+          await requestGoogleAccessToken(config, { prompt: 'consent' });
+
+        const session = await nc41ApiClient.loginWithGoogle(
+          googleAccessToken,
+          true
+        );
+
+        setInMemoryAuthTokens({
+          accessToken: session.accessToken,
+          refreshToken: session.refreshToken ?? null,
+        });
+        setInMemoryGoogleToken(googleAccessToken, expiresInSec);
+
+        set({
+          user: session.user,
+          isAuthenticated: true,
+          hasDriveToken: true,
+          driveReauthRequired: false,
+          driveReauthReason: null,
+          isSigningIn: false,
+          authError: null,
+        });
+
+        // Ensure Drive folders and fetch Drive quota in background
+        void (async () => {
+          try {
+            const folders = await nc41ApiClient.ensureDriveFolders();
+            set((state) => ({
+              user: state.user
+                ? {
+                    ...state.user,
+                    driveRootFolderId: folders.rootFolderId,
+                    driveOriginalsFolderId: folders.originalsFolderId,
+                    driveThumbnailsFolderId: folders.thumbnailsFolderId,
+                  }
+                : null,
+            }));
+          } catch {
+            // Non-blocking: login already ensured folders server-side
+          }
+          await get().refreshDriveQuota();
+        })();
+
+        return true;
+      } catch (err) {
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'Đăng nhập Google không thành công.';
+        set({
+          isSigningIn: false,
+          authError: message,
+        });
+        return false;
+      }
+    },
+
+    reconnectGoogleDrive: async () => {
+      if (get().isReconnectingDrive) return false;
+      set({ isReconnectingDrive: true, authError: null });
+      try {
+        const config = await get().fetchGoogleConfig();
+        const emailHint = get().user?.email;
+        const { accessToken: googleAccessToken, expiresInSec } =
+          await requestGoogleAccessToken(config, {
+            prompt: '',
+            loginHint: emailHint,
+          });
+
+        setInMemoryGoogleToken(googleAccessToken, expiresInSec);
+        set({
+          hasDriveToken: true,
+          driveReauthRequired: false,
+          driveReauthReason: null,
+          isReconnectingDrive: false,
+        });
+
+        // Ensure Drive folders & refresh quota now that Drive token is active
+        try {
+          const folders = await nc41ApiClient.ensureDriveFolders();
+          set((state) => ({
+            user: state.user
+              ? {
+                  ...state.user,
+                  driveRootFolderId: folders.rootFolderId,
+                  driveOriginalsFolderId: folders.originalsFolderId,
+                  driveThumbnailsFolderId: folders.thumbnailsFolderId,
+                }
+              : null,
+          }));
+        } catch {
+          // ignore if folders already ensured
+        }
+        await get().refreshDriveQuota();
+        return true;
+      } catch (err) {
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'Không thể kết nối lại Google Drive.';
+        set({
+          isReconnectingDrive: false,
+          authError: message,
+        });
+        return false;
+      }
+    },
+
+    refreshProfile: async () => {
+      if (!get().isAuthenticated) return null;
+      try {
+        const me = await nc41ApiClient.getMe();
+        set({ user: me });
+        return me;
+      } catch {
+        return null;
+      }
+    },
+
+    updateProfile: async (patch) => {
+      if (!get().isAuthenticated) return null;
+      try {
+        const updated = await nc41ApiClient.updateMe(patch);
+        set({ user: updated, authError: null });
+        return updated;
+      } catch (err) {
+        const message =
+          err instanceof ApiError || err instanceof Error
+            ? err.message
+            : 'Cập nhật hồ sơ thất bại.';
+        set({ authError: message });
+        return null;
+      }
+    },
+
+    refreshDriveQuota: async () => {
+      if (!get().isAuthenticated || !hasActiveGoogleDriveToken()) {
+        return null;
+      }
+      try {
+        const quota = await nc41ApiClient.getDriveQuota();
+        set({ driveQuota: quota });
+        return quota;
+      } catch {
+        return null;
+      }
+    },
+
+    checkHealth: async () => {
+      try {
+        const health = await nc41ApiClient.checkHealth();
+        set({ health });
+        return health;
+      } catch {
+        set({ health: null });
+        return null;
+      }
+    },
+
+    signOut: async () => {
+      try {
+        await nc41ApiClient.logout();
+      } catch {
+        // Proceed with local cleanup even if backend logout fails
+      } finally {
+        clearAllInMemoryTokens();
+        set({
+          user: null,
+          isAuthenticated: false,
+          hasDriveToken: false,
+          driveReauthRequired: false,
+          driveReauthReason: null,
+          driveQuota: null,
+          authError: null,
+        });
+      }
+    },
+  };
+});

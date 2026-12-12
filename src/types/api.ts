@@ -1,0 +1,219 @@
+import type {
+  DynamicRangeMode,
+  EffectStrength,
+  FilmStockId,
+  GrainMode,
+  GrainSizeMode,
+  WhiteBalanceMode,
+} from './film';
+import type { PhotoSource } from './darkroom';
+
+export interface HealthResponse {
+  status: string;
+  database: string;
+  timestamp: string;
+}
+
+export interface GoogleAuthConfigResponse {
+  clientId: string;
+  scopes: string[];
+  driveRootFolderName: string;
+}
+
+export interface AuthUser {
+  id: string;
+  googleId: string;
+  email: string;
+  displayName: string;
+  avatarUrl: string | null;
+  driveRootFolderId: string | null;
+  driveOriginalsFolderId: string | null;
+  driveThumbnailsFolderId: string | null;
+  storageUsedBytes: number | string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AuthSessionResponse {
+  user: AuthUser;
+  accessToken: string;
+  refreshToken?: string;
+}
+
+export interface DriveFoldersResponse {
+  rootFolderId: string;
+  originalsFolderId: string;
+  thumbnailsFolderId: string;
+}
+
+export interface DriveQuotaResponse {
+  limitBytes: number | string | null;
+  usageBytes: number | string;
+  usageInDriveBytes: number | string;
+  usageInDriveTrashBytes: number | string;
+  unlimited: boolean;
+  nc41UsedBytes: number | string;
+}
+
+export type UploadPurpose = 'original' | 'thumbnail';
+
+export interface UploadSessionRequest {
+  purpose: UploadPurpose;
+  fileName: string;
+  mimeType: string;
+  fileSizeBytes: number;
+}
+
+export interface UploadSessionResponse {
+  uploadUrl: string;
+  folderId: string;
+  purpose: UploadPurpose;
+  fileName: string;
+  mimeType: string;
+}
+
+export interface RecipePayload {
+  id?: string;
+  name: string;
+  filmStock: FilmStockId;
+  includeExposure?: boolean;
+  exposureEv?: number;
+  dynamicRange?: DynamicRangeMode;
+  highlightTone?: number;
+  shadowTone?: number;
+  color?: number;
+  colorChromeEffect?: EffectStrength;
+  colorChromeBlue?: EffectStrength;
+  wbMode?: WhiteBalanceMode;
+  wbKelvin?: number;
+  wbShiftRed?: number;
+  wbShiftBlue?: number;
+  clarity?: number;
+  sharpness?: number;
+  noiseReduction?: number;
+  grain?: GrainMode;
+  grainSize?: GrainSizeMode;
+}
+
+export interface ApiRecipe {
+  id: string;
+  userId?: string;
+  name: string;
+  filmStock: FilmStockId;
+  includeExposure: boolean;
+  exposureEv: number;
+  dynamicRange: DynamicRangeMode;
+  highlightTone: number;
+  shadowTone: number;
+  color: number;
+  colorChromeEffect: EffectStrength;
+  colorChromeBlue: EffectStrength;
+  wbMode: WhiteBalanceMode;
+  wbKelvin: number;
+  wbShiftRed: number;
+  wbShiftBlue: number;
+  clarity: number;
+  sharpness: number;
+  noiseReduction: number;
+  grain: GrainMode;
+  grainSize: GrainSizeMode;
+  createdAt: string | number;
+  updatedAt?: string | number;
+}
+
+export interface RecipesSyncResponse {
+  syncedCount: number;
+  recipes: ApiRecipe[];
+}
+
+export interface ApiPhotoParams {
+  exposure: number;
+  dynamicRange?: DynamicRangeMode;
+  tone: {
+    highlight: number;
+    shadow: number;
+  };
+  color: number;
+  colorChromeEffect?: EffectStrength;
+  colorChromeBlue?: EffectStrength;
+  wb: {
+    mode: WhiteBalanceMode;
+    kelvin: number;
+    shiftRed: number;
+    shiftBlue: number;
+  };
+  wbWhiteR: number;
+  wbWhiteG: number;
+  wbWhiteB: number;
+  wbAmbR: number;
+  wbAmbG: number;
+  wbAmbB: number;
+  clarity: number;
+  sharpness: number;
+  noiseReduction: number;
+  grain: GrainMode;
+  grainSize: GrainSizeMode;
+  lutStrength: number;
+  lutExpectsSrgb: boolean;
+}
+
+export interface ApiPhotoEdit {
+  id: string;
+  userId: string;
+  displayName: string;
+  exifSummary: string;
+  megapixelsText: string;
+  filmStock: FilmStockId;
+  params: Record<string, unknown>;
+  activeRecipeId: string | null;
+  source: PhotoSource;
+  originalDriveFileId: string;
+  originalFileName: string;
+  originalMimeType: string;
+  originalSizeBytes: number | string;
+  originalContentPath: string;
+  thumbnailDriveFileId: string | null;
+  thumbnailMimeType: string | null;
+  thumbnailSizeBytes: number | string | null;
+  thumbnailContentPath: string | null;
+  createdAt: string | number;
+  updatedAt: string | number;
+}
+
+export interface PhotosListResponse {
+  items: ApiPhotoEdit[];
+  meta: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}
+
+export interface CreatePhotoRequest {
+  displayName: string;
+  exifSummary: string;
+  megapixelsText: string;
+  filmStock: FilmStockId;
+  params: ApiPhotoParams;
+  activeRecipeId: string | null;
+  source: PhotoSource;
+  originalDriveFileId: string;
+  originalFileName: string;
+  originalMimeType: string;
+  originalSizeBytes: number;
+  thumbnailDriveFileId?: string | null;
+  thumbnailMimeType?: string | null;
+  thumbnailSizeBytes?: number | null;
+}
+
+export interface UpdatePhotoRequest {
+  displayName?: string;
+  filmStock?: FilmStockId;
+  params?: ApiPhotoParams;
+  activeRecipeId?: string | null;
+  thumbnailDriveFileId?: string | null;
+  thumbnailMimeType?: string | null;
+  thumbnailSizeBytes?: number | null;
+  confirmReplaceThumbnail?: boolean;
+}
