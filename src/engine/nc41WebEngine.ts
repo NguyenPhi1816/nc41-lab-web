@@ -1,0 +1,129 @@
+import { fetchAndParseCubeLut, type ParsedCubeLut } from './cubeLutParser';
+import type { INc41WebEngine, WebExportOptions, WebThumbnailOptions } from './nc41Engine.interface';
+import type { DecodedRawBuffer } from './rawDecoder.types';
+import { rawDecoderClient } from './rawDecoderClient';
+import { WebGLFilmRenderer } from './webglFilmRenderer';
+import { exportJpegWithWebGL2 } from './webglOffscreenExporter';
+import {
+  DEFAULT_FILM_PARAMS,
+  type CubeLutInfo,
+  type EditorViewport,
+  type FilmParams,
+  type LutEntry,
+  type RawDecodeInfo,
+} from '@/types/film';
+import { getOfficialLutEntries } from '@/utils/formatters';
+
+class Nc41WebEngine implements INc41WebEngine {
+  private renderer: WebGLFilmRenderer | null = null;
+  private activeDecoded: DecodedRawBuffer | null = null;
+  private activeLut: ParsedCubeLut | null = null;
+  private activeParams: FilmParams = { ...DEFAULT_FILM_PARAMS };
+
+  listOfficialLuts(): LutEntry[] {
+    return getOfficialLutEntries();
+  }
+
+  attachCanvas(canvas: HTMLCanvasElement): void {
+    this.renderer?.dispose();
+    this.renderer = new WebGLFilmRenderer(canvas);
+    if (this.activeDecoded) {
+      this.renderer.uploadRawImage(this.activeDecoded);
+    }
+    if (this.activeLut) {
+      this.renderer.setLut(this.activeLut);
+    }
+    this.renderer.updateParams(this.activeParams);
+  }
+
+  detachCanvas(): void {
+    this.renderer?.dispose();
+    this.renderer = null;
+  }
+
+  resizeCanvas(width: number, height: number): void {
+    this.renderer?.resize(width, height);
+  }
+
+  async loadRawIntoEditor(
+    file: Blob,
+    fileName: string,
+    halfSize: boolean
+  ): Promise<RawDecodeInfo> {
+    const decoded = await rawDecoderClient.decodeFile(file, fileName, halfSize);
+    this.activeDecoded = decoded;
+    this.renderer?.uploadRawImage(decoded);
+    return decoded.info;
+  }
+
+  async setEditorLut(assetPath: string | null): Promise<CubeLutInfo | null> {
+    if (!assetPath) {
+      this.activeLut = null;
+      this.renderer?.setLut(null);
+      return null;
+    }
+    const lut = await fetchAndParseCubeLut(assetPath);
+    this.activeLut = lut;
+    this.renderer?.setLut(lut);
+    return {
+      name: lut.name,
+      size: lut.size,
+      domainMin: lut.domainMin,
+      domainMax: lut.domainMax,
+      isLinearInputDefault: lut.isLinearInputDefault,
+    };
+  }
+
+  updateEditorParams(params: Partial<FilmParams>): void {
+    this.activeParams = { ...this.activeParams, ...params };
+    this.renderer?.updateParams(this.activeParams);
+  }
+
+  setEditorViewport(zoom: number, panX: number, panY: number): EditorViewport {
+    if (!this.renderer) {
+      return { zoom: Math.max(1, zoom), panX: 0, panY: 0 };
+    }
+    return this.renderer.setViewport(zoom, panX, panY);
+  }
+
+  async exportJpeg(options: WebExportOptions): Promise<Blob> {
+    const decoded = await rawDecoderClient.decodeFile(
+      options.file,
+      options.fileName,
+      false
+    );
+    const lut = options.lutAssetPath
+      ? await fetchAndParseCubeLut(options.lutAssetPath)
+      : null;
+    const params: FilmParams = {
+      ...DEFAULT_FILM_PARAMS,
+      ...options.params,
+    };
+    return exportJpegWithWebGL2(decoded, lut, params, {
+      quality: options.quality ?? 0.94,
+      cropZoom: options.cropZoom,
+      targetAspectRatio: options.targetAspectRatio,
+    });
+  }
+
+  async renderThumbnail(options: WebThumbnailOptions): Promise<Blob> {
+    const decoded = await rawDecoderClient.decodeFile(
+      options.file,
+      options.fileName,
+      options.halfSize ?? true
+    );
+    const lut = options.lutAssetPath
+      ? await fetchAndParseCubeLut(options.lutAssetPath)
+      : null;
+    const params: FilmParams = {
+      ...DEFAULT_FILM_PARAMS,
+      ...options.params,
+    };
+    return exportJpegWithWebGL2(decoded, lut, params, {
+      quality: 0.85,
+      maxEdge: options.maxEdge ?? 480,
+    });
+  }
+}
+
+export const nc41WebEngine = new Nc41WebEngine();

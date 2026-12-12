@@ -1,0 +1,41 @@
+import type {
+  CubeLutInfo,
+  EditorViewport,
+  FilmParams,
+  LutEntry,
+  RawDecodeInfo,
+} from '@/types/film';
+
+export interface WebExportOptions {
+  file: Blob;
+  fileName: string;
+  lutAssetPath?: string | null;
+  params?: Partial<FilmParams>;
+  quality?: number;
+  cropZoom?: number;
+  targetAspectRatio?: number;
+}
+
+export interface WebThumbnailOptions {
+  file: Blob;
+  fileName: string;
+  lutAssetPath?: string | null;
+  params?: Partial<FilmParams>;
+  maxEdge?: number;
+  halfSize?: boolean;
+}
+
+/**
+ * Abstraction for the Web NC41 Engine (implemented in Phase 2 & 3 with WASM + WebGL2).
+ */
+export interface INc41WebEngine {
+  listOfficialLuts(): LutEntry[];
+  attachCanvas(canvas: HTMLCanvasElement): void;
+  detachCanvas(): void;
+  loadRawIntoEditor(file: Blob, fileName: string, halfSize: boolean): Promise<RawDecodeInfo>;
+  setEditorLut(assetPath: string | null): Promise<CubeLutInfo | null>;
+  updateEditorParams(params: Partial<FilmParams>): void;
+  setEditorViewport(zoom: number, panX: number, panY: number): EditorViewport;
+  exportJpeg(options: WebExportOptions): Promise<Blob>;
+  renderThumbnail(options: WebThumbnailOptions): Promise<Blob>;
+}

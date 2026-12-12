@@ -1,0 +1,232 @@
+import {
+  ArrowLeft,
+  CheckSquare,
+  Download,
+  Grid2x2,
+  Grid3x3,
+  Share2,
+  Trash2,
+} from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+
+import { BottomSheet } from '@/components/BottomSheet';
+import { StoredThumbImage } from '@/components/StoredThumbImage';
+import { useDarkroomStore } from '@/store/useDarkroomStore';
+import { FILM_STOCK_META } from '@/types/film';
+import { groupPhotosByDateLabel } from '@/utils/formatters';
+
+export function LibraryPage() {
+  const navigate = useNavigate();
+  const recentEdits = useDarkroomStore((s) => s.recentEdits);
+  const setViewerTarget = useDarkroomStore((s) => s.setViewerTarget);
+  const shareRecentPhotos = useDarkroomStore((s) => s.shareRecentPhotos);
+  const exportRecentPhotosBatch = useDarkroomStore(
+    (s) => s.exportRecentPhotosBatch
+  );
+  const deleteRecentEdits = useDarkroomStore((s) => s.deleteRecentEdits);
+
+  const [columns, setColumns] = useState<2 | 3>(3);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+
+  const groups = useMemo(
+    () => groupPhotosByDateLabel(recentEdits),
+    [recentEdits]
+  );
+
+  const selectedTargets = useMemo(
+    () => recentEdits.filter((e) => selectedIds.has(e.id)),
+    [recentEdits, selectedIds]
+  );
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  return (
+    <div className="flex min-h-dvh flex-col bg-black px-4 pb-24 pt-3">
+      <header className="mb-4 flex items-center justify-between border-b border-[#262626] pb-3">
+        <button
+          type="button"
+          onClick={() => navigate('/')}
+          className="flex h-9 w-9 items-center justify-center rounded-full border border-[#262626] bg-[#121212] text-white"
+          aria-label="Back"
+        >
+          <ArrowLeft className="h-4 w-4" />
+        </button>
+
+        <span className="font-mono-tech text-xs font-semibold tracking-wider text-white">
+          LIBRARY ({recentEdits.length})
+        </span>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setColumns((c) => (c === 2 ? 3 : 2))}
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-[#262626] bg-[#121212] text-white"
+            aria-label="Toggle Grid Columns"
+          >
+            {columns === 2 ? (
+              <Grid3x3 className="h-4 w-4" />
+            ) : (
+              <Grid2x2 className="h-4 w-4" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSelectMode((v) => !v);
+              setSelectedIds(new Set());
+            }}
+            className={`flex h-9 w-9 items-center justify-center rounded-full border ${
+              selectMode
+                ? 'border-white bg-white text-black'
+                : 'border-[#262626] bg-[#121212] text-white'
+            }`}
+            aria-label="Select Multiple"
+          >
+            <CheckSquare className="h-4 w-4" />
+          </button>
+        </div>
+      </header>
+
+      {groups.length === 0 ? (
+        <div className="flex flex-1 items-center justify-center text-center">
+          <p className="font-mono-tech text-xs text-[#7A7A7A]">
+            Chưa có ảnh nào trong thư viện.
+          </p>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-6">
+          {groups.map((group) => (
+            <section key={group.label}>
+              <h2 className="font-mono-tech mb-2.5 text-[11px] font-semibold tracking-widest text-[#7A7A7A]">
+                {group.label}
+              </h2>
+              <div
+                className={`grid gap-1.5 ${
+                  columns === 2 ? 'grid-cols-2' : 'grid-cols-3'
+                }`}
+              >
+                {group.items.map((item) => {
+                  const isSelected = selectedIds.has(item.id);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        if (selectMode) {
+                          toggleSelect(item.id);
+                        } else {
+                          setViewerTarget(
+                            item.id,
+                            recentEdits.map((e) => e.id)
+                          );
+                          navigate('/viewer');
+                        }
+                      }}
+                      className={`relative aspect-square overflow-hidden rounded-lg border bg-[#121212] ${
+                        isSelected ? 'border-2 border-white' : 'border-[#262626]'
+                      }`}
+                    >
+                      <StoredThumbImage
+                        storageKey={item.thumbnailKey}
+                        alt={item.displayName}
+                      />
+                      <span className="font-mono-tech absolute bottom-1 left-1 rounded bg-black/75 px-1.5 py-0.5 text-[9px] text-white">
+                        {FILM_STOCK_META[item.filmStock].canisterTitle}
+                      </span>
+                      {selectMode && (
+                        <span
+                          className={`absolute right-1.5 top-1.5 h-4 w-4 rounded-full border ${
+                            isSelected
+                              ? 'border-black bg-white'
+                              : 'border-white/70 bg-black/50'
+                          }`}
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          ))}
+        </div>
+      )}
+
+      {selectMode && selectedTargets.length > 0 && (
+        <div className="fixed bottom-4 left-1/2 z-30 flex w-[calc(100%-32px)] max-w-[448px] -translate-x-1/2 items-center justify-between rounded-2xl border border-[#2A2A2A] bg-[#141414] px-4 py-3 shadow-2xl">
+          <span className="font-mono-tech text-xs text-white">
+            {selectedTargets.length} selected
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void shareRecentPhotos(selectedTargets)}
+              className="flex h-9 w-9 items-center justify-center rounded-full border border-[#262626] bg-[#1A1A1A] text-white"
+              aria-label="Share"
+            >
+              <Share2 className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void exportRecentPhotosBatch(selectedTargets)}
+              className="flex h-9 w-9 items-center justify-center rounded-full border border-[#262626] bg-[#1A1A1A] text-white"
+              aria-label="Export"
+            >
+              <Download className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmDeleteOpen(true)}
+              className="flex h-9 w-9 items-center justify-center rounded-full border border-[#D93F3F]/40 bg-[#D93F3F]/15 text-[#FF6B6B]"
+              aria-label="Delete"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      <BottomSheet
+        open={confirmDeleteOpen}
+        onClose={() => setConfirmDeleteOpen(false)}
+        title="Delete Photos"
+      >
+        <p className="mb-4 text-xs text-[#B8B8B8]">
+          Xóa {selectedTargets.length} ảnh khỏi bộ nhớ trình duyệt? Hành động này
+          không thể hoàn tác.
+        </p>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => setConfirmDeleteOpen(false)}
+            className="flex-1 rounded-xl border border-[#262626] bg-[#1A1A1A] py-3 text-xs font-semibold text-white"
+          >
+            Hủy
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              setConfirmDeleteOpen(false);
+              await deleteRecentEdits(selectedTargets);
+              setSelectMode(false);
+              setSelectedIds(new Set());
+            }}
+            className="flex-1 rounded-xl bg-[#D93F3F] py-3 text-xs font-semibold text-white"
+          >
+            Xóa vĩnh viễn
+          </button>
+        </div>
+      </BottomSheet>
+    </div>
+  );
+}
