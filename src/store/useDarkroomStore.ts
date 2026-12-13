@@ -311,6 +311,48 @@ interface DarkroomStoreState {
 
 const viewerPreviewJobs = new Map<string, Promise<string | null>>();
 
+async function createFallbackRawThumbnail(
+  fileName: string
+): Promise<Blob | null> {
+  if (typeof document === 'undefined') return null;
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = 540;
+    canvas.height = 360;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.fillStyle = '#121212';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.strokeStyle = '#262626';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(16, 16, canvas.width - 32, canvas.height - 32);
+
+    const ext = fileName.includes('.')
+      ? fileName.slice(fileName.lastIndexOf('.') + 1).toUpperCase()
+      : 'RAW';
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '600 28px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(ext, canvas.width / 2, canvas.height / 2 - 14);
+
+    ctx.fillStyle = '#8A8A8A';
+    ctx.font = '500 14px monospace';
+    const label =
+      fileName.length > 32 ? `${fileName.slice(0, 29)}...` : fileName;
+    ctx.fillText(label, canvas.width / 2, canvas.height / 2 + 22);
+
+    return await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob((blob) => resolve(blob), 'image/jpeg', 0.85);
+    });
+  } catch {
+    return null;
+  }
+}
+
 function formatDriveImportError(err: unknown): {
   code?: number;
   isAuthExpired: boolean;
@@ -476,41 +518,54 @@ async function runDriveImportQueue(
         const lutEntry = deps.resolveLutEntryForStock(targetStock);
         const lutAssetPath = lutEntry?.assetPath ?? null;
 
-        const processed = await nc41WebEngine.decodeAndRenderThumbnail({
-          file: importedFile,
-          fileName: resolvedFileName,
-          lutAssetPath,
-          maxEdge: 540,
-          halfSize: true,
-          resolveParams: ({ info, lutExpectsSrgb }) => {
-            const autoDr =
-              info.dynamicRange >= 350
-                ? DynamicRangeMode.DR400
-                : info.dynamicRange >= 180
-                  ? DynamicRangeMode.DR200
-                  : DynamicRangeMode.DR100;
+        let exifSummary = 'RAW';
+        let megapixelsText = 'RAW';
+        let finalParams: FilmParams = recipeToApply
+          ? applyRecipeToFilmParams(recipeToApply, createFilmParams())
+          : createFilmParams();
+        let thumbBlob: Blob | null = null;
 
-            const baseWithWb = createFilmParams({
-              dynamicRange: autoDr,
-              wbWhiteR: info.wbWhiteR,
-              wbWhiteG: info.wbWhiteG,
-              wbWhiteB: info.wbWhiteB,
-              wbAmbR: info.wbAmbR,
-              wbAmbG: info.wbAmbG,
-              wbAmbB: info.wbAmbB,
-              lutExpectsSrgb,
-            });
+        try {
+          const processed = await nc41WebEngine.decodeAndRenderThumbnail({
+            file: importedFile,
+            fileName: resolvedFileName,
+            lutAssetPath,
+            maxEdge: 540,
+            halfSize: true,
+            resolveParams: ({ info, lutExpectsSrgb }) => {
+              const autoDr =
+                info.dynamicRange >= 350
+                  ? DynamicRangeMode.DR400
+                  : info.dynamicRange >= 180
+                    ? DynamicRangeMode.DR200
+                    : DynamicRangeMode.DR100;
 
-            return recipeToApply
-              ? applyRecipeToFilmParams(recipeToApply, baseWithWb)
-              : baseWithWb;
-          },
-        });
+              const baseWithWb = createFilmParams({
+                dynamicRange: autoDr,
+                wbWhiteR: info.wbWhiteR,
+                wbWhiteG: info.wbWhiteG,
+                wbWhiteB: info.wbWhiteB,
+                wbAmbR: info.wbAmbR,
+                wbAmbG: info.wbAmbG,
+                wbAmbB: info.wbAmbB,
+                lutExpectsSrgb,
+              });
 
-        const exifSummary = processed.info.exifSummary || 'RAW';
-        const megapixelsText = processed.info.megapixelsText || '24MP';
-        const finalParams = processed.params;
-        const thumbBlob = processed.thumbBlob;
+              return recipeToApply
+                ? applyRecipeToFilmParams(recipeToApply, baseWithWb)
+                : baseWithWb;
+            },
+          });
+
+          exifSummary = processed.info.exifSummary || 'RAW';
+          megapixelsText = processed.info.megapixelsText || '24MP';
+          finalParams = processed.params;
+          thumbBlob = processed.thumbBlob;
+        } catch {
+          // If neither WASM nor embedded preview could decode this RAW file,
+          // still generate a clean fallback thumbnail and save the imported original.
+          thumbBlob = await createFallbackRawThumbnail(resolvedFileName);
+        }
 
         // Step 3: Upload thumbnail ONLY (original is already in NC41 Lab/originals)
         let thumbnailDriveFileId: string | null = null;
