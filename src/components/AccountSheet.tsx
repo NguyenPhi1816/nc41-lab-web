@@ -204,13 +204,6 @@ export function AccountSheet() {
     .slice(0, 2)
     .toUpperCase();
 
-  const limitNum = Number(driveQuota?.limitBytes ?? 0);
-  const usageNum = Number(driveQuota?.usageBytes ?? 0);
-  const quotaPct =
-    driveQuota && !driveQuota.unlimited && limitNum > 0
-      ? Math.min(100, Math.round((usageNum / limitNum) * 100))
-      : 0;
-
   return (
     <BottomSheet
       open={open}
@@ -452,28 +445,6 @@ export function AccountSheet() {
                     )}
                   </span>
                 </div>
-                {driveQuota && (
-                  <>
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-[#7A7A7A]">Tổng Google Drive</span>
-                      <span className="font-mono-tech text-[#B8B8B8]">
-                        {driveQuota.unlimited
-                          ? `${formatBytes(driveQuota.usageBytes)} / Không giới hạn`
-                          : `${formatBytes(driveQuota.usageBytes)} / ${formatBytes(driveQuota.limitBytes)}`}
-                      </span>
-                    </div>
-                    {!driveQuota.unlimited && limitNum > 0 && (
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#242424]">
-                        <div
-                          className={`h-full rounded-full transition-all ${
-                            quotaPct >= 90 ? 'bg-[#D93F3F]' : 'bg-white'
-                          }`}
-                          style={{ width: `${quotaPct}%` }}
-                        />
-                      </div>
-                    )}
-                  </>
-                )}
               </div>
             )}
           </div>

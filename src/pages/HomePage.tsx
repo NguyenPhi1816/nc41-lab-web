@@ -557,23 +557,6 @@ export function HomePage() {
             </div>
           </div>
         )}
-
-        {/* Public Legal Links Footer (Google OAuth Verification) */}
-        <footer className="mt-8 flex items-center justify-center gap-3 border-t border-[#1F1F1F] px-4 pt-5 text-[11px] text-[#7A7A7A]">
-          <Link
-            to="/privacy"
-            className="underline underline-offset-4 transition-colors hover:text-white"
-          >
-            Privacy Policy
-          </Link>
-          <span aria-hidden="true">·</span>
-          <Link
-            to="/terms"
-            className="underline underline-offset-4 transition-colors hover:text-white"
-          >
-            Terms of Service
-          </Link>
-        </footer>
       </main>
 
       {/* Bottom Navigation Bar (matches RN bottomBar) */}
