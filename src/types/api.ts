@@ -19,6 +19,19 @@ export interface GoogleAuthConfigResponse {
   pickerAppId?: string;
   scopes: string[];
   driveRootFolderName: string;
+  supportsOfflineDrive?: boolean;
+}
+
+export interface DriveTokenResponse {
+  accessToken: string;
+  expiresAt: string;
+  expiresInSeconds: number;
+}
+
+export interface DisconnectDriveResponse {
+  disconnected?: boolean;
+  driveConnected?: boolean;
+  user?: AuthUser;
 }
 
 export interface DriveImportRequest {
@@ -45,6 +58,7 @@ export interface AuthUser {
   driveRootFolderId: string | null;
   driveOriginalsFolderId: string | null;
   driveThumbnailsFolderId: string | null;
+  driveConnected?: boolean;
   storageUsedBytes: number | string;
   createdAt: string;
   updatedAt: string;

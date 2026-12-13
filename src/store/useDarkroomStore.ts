@@ -8,9 +8,8 @@ import {
 import {
   ApiError,
   filmParamsToApiParams,
-  getInMemoryGoogleToken,
-  hasActiveGoogleDriveToken,
   inferPhotoMimeType,
+  isDriveAccessAvailable,
   mapApiPhotoToRecentEdit,
   mapApiRecipeToCustomRecipe,
   mapCustomRecipeToPayload,
@@ -353,6 +352,26 @@ async function createFallbackRawThumbnail(
   }
 }
 
+function extractBackendMessage(err: ApiError): string | null {
+  if (err.details && typeof err.details === 'object') {
+    const raw = (err.details as { message?: unknown }).message;
+    if (Array.isArray(raw)) {
+      const joined = raw
+        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        .map((item) => item.trim())
+        .join('; ');
+      if (joined) return joined;
+    } else if (typeof raw === 'string' && raw.trim().length > 0) {
+      return raw.trim();
+    }
+  }
+  const direct = err.message?.trim();
+  if (direct && !/^HTTP\s+\d{3}(\s|$)/i.test(direct)) {
+    return direct;
+  }
+  return null;
+}
+
 function formatDriveImportError(err: unknown): {
   code?: number;
   isAuthExpired: boolean;
@@ -364,6 +383,7 @@ function formatDriveImportError(err: unknown): {
         code: 400,
         isAuthExpired: false,
         message:
+          extractBackendMessage(err) ||
           'File không được hỗ trợ (không phải ảnh/RAW, là SVG, thư mục, Google Docs hoặc đang ở thùng rác).',
       };
     }
@@ -461,10 +481,10 @@ async function runDriveImportQueue(
       if (!item || item.step !== 'queued') continue;
 
       try {
-        if (!getInMemoryGoogleToken()) {
+        if (!isDriveAccessAvailable()) {
           throw new ApiError(
             401,
-            'Phiên Google Drive đã hết hạn. Vui lòng đăng nhập lại Google.',
+            'Phiên Google Drive đã hết hạn. Vui lòng kết nối lại Google.',
             { isDriveAuthError: true }
           );
         }
@@ -780,7 +800,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
       return null;
     }
 
-    if (!hasActiveGoogleDriveToken()) {
+    if (!isDriveAccessAvailable()) {
       useAuthStore
         .getState()
         .triggerDriveReauth(
@@ -915,7 +935,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
     source: PhotoSource;
   }): Promise<RecentEdit | null> => {
     if (!isCloudSignedIn()) return null;
-    if (!hasActiveGoogleDriveToken()) {
+    if (!isDriveAccessAvailable()) {
       useAuthStore
         .getState()
         .triggerDriveReauth(
@@ -1286,7 +1306,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
       (t) => Boolean(t.syncedToCloud || t.originalDriveFileId) && isCloudSignedIn()
     );
 
-    if (cloudTargets.length > 0 && !hasActiveGoogleDriveToken()) {
+    if (cloudTargets.length > 0 && !isDriveAccessAvailable()) {
       useAuthStore
         .getState()
         .triggerDriveReauth(
@@ -1675,7 +1695,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
 
       if (pending.type === 'CLEAR_ALL_PHOTOS') {
         if (!isCloudSignedIn()) return;
-        if (!hasActiveGoogleDriveToken()) {
+        if (!isDriveAccessAvailable()) {
           useAuthStore
             .getState()
             .triggerDriveReauth(
@@ -1716,7 +1736,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
           pending.onDone?.();
           return;
         }
-        if (!hasActiveGoogleDriveToken()) {
+        if (!isDriveAccessAvailable()) {
           useAuthStore
             .getState()
             .triggerDriveReauth(
@@ -1989,19 +2009,18 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
       if (!current || current.isRunning) return;
 
       await runWithServerReady(async () => {
-        const { accessToken, justSignedIn } =
-          await useAuthStore.getState().ensureGoogleDriveAccessToken();
-        if (!accessToken) {
+        const authStore = useAuthStore.getState();
+        const ok = authStore.isAuthenticated
+          ? await authStore.reconnectGoogleDrive()
+          : await authStore.signInWithGoogle();
+        if (!ok) {
           const authErr = useAuthStore.getState().authError;
           if (authErr) {
             showToast(authErr);
           }
           return;
         }
-        if (justSignedIn) {
-          void get().syncAfterLogin({ syncGuestRecipes: true });
-        }
-        showToast('Đã làm mới phiên Google Drive');
+        showToast('Đã kết nối lại Google Drive');
         await get().retryFailedDriveImports();
       });
     },
@@ -2269,7 +2288,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
           snap.hasUnsavedThumbChanges &&
           newThumbBlob &&
           !existing.thumbnailDriveFileId &&
-          hasActiveGoogleDriveToken()
+          isDriveAccessAvailable()
         ) {
           // No old thumbnail on Drive to delete -> upload new thumbnail directly
           try {

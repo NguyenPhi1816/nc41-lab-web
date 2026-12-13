@@ -1,6 +1,7 @@
 import {
   Check,
   Cloud,
+  CloudOff,
   CloudUpload,
   Edit3,
   HardDrive,
@@ -38,12 +39,14 @@ export function AccountSheet() {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const isSigningIn = useAuthStore((s) => s.isSigningIn);
   const isReconnectingDrive = useAuthStore((s) => s.isReconnectingDrive);
+  const isDisconnectingDrive = useAuthStore((s) => s.isDisconnectingDrive);
   const hasDriveToken = useAuthStore((s) => s.hasDriveToken);
   const driveQuota = useAuthStore((s) => s.driveQuota);
   const authError = useAuthStore((s) => s.authError);
   const clearAuthError = useAuthStore((s) => s.clearAuthError);
   const signInWithGoogle = useAuthStore((s) => s.signInWithGoogle);
   const reconnectGoogleDrive = useAuthStore((s) => s.reconnectGoogleDrive);
+  const disconnectGoogleDrive = useAuthStore((s) => s.disconnectGoogleDrive);
   const refreshProfile = useAuthStore((s) => s.refreshProfile);
   const updateProfile = useAuthStore((s) => s.updateProfile);
   const refreshDriveQuota = useAuthStore((s) => s.refreshDriveQuota);
@@ -68,7 +71,7 @@ export function AccountSheet() {
   const [savingName, setSavingName] = useState(false);
   const [uploadingUnsynced, setUploadingUnsynced] = useState(false);
   const [waitingAction, setWaitingAction] = useState<
-    'signin' | 'reconnect' | 'sync' | 'upload' | 'quota' | null
+    'signin' | 'reconnect' | 'disconnect' | 'sync' | 'upload' | 'quota' | null
   >(null);
 
   const unsyncedEdits = recentEdits.filter(
@@ -112,6 +115,22 @@ export function AccountSheet() {
       });
     } finally {
       setWaitingAction((cur) => (cur === 'reconnect' ? null : cur));
+    }
+  };
+
+  const handleDisconnectDrive = async () => {
+    if (isDisconnectingDrive || waitingAction === 'disconnect') return;
+    setWaitingAction('disconnect');
+    try {
+      await runWithServerReady(async () => {
+        setWaitingAction(null);
+        const ok = await disconnectGoogleDrive();
+        if (ok) {
+          showToast('Đã ngắt kết nối Google Drive');
+        }
+      });
+    } finally {
+      setWaitingAction((cur) => (cur === 'disconnect' ? null : cur));
     }
   };
 
@@ -413,9 +432,9 @@ export function AccountSheet() {
             {!hasDriveToken ? (
               <div className="flex flex-col gap-2.5">
                 <p className="text-[11px] leading-relaxed text-[#9A9A9A]">
-                  Token truy cập Google Drive chỉ giữ trong bộ nhớ tạm để bảo
-                  mật. Bấm nút bên dưới để tải ảnh, upload hoặc xóa file trên
-                  Drive.
+                  Kết nối Google Drive để tự động đồng bộ ảnh gốc, thumbnail và
+                  import ảnh trực tiếp từ Drive mà không cần xác thực lại sau mỗi
+                  lần tải lại trang.
                 </p>
                 <button
                   type="button"
@@ -432,11 +451,11 @@ export function AccountSheet() {
                   )}
                   {waitingAction === 'reconnect'
                     ? 'Đang kết nối máy chủ...'
-                    : 'Kết nối lại Google Drive'}
+                    : 'Kết nối Google Drive'}
                 </button>
               </div>
             ) : (
-              <div className="flex flex-col gap-2">
+              <div className="flex flex-col gap-2.5">
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="text-[#7A7A7A]">NC41 Lab đã dùng</span>
                   <span className="font-mono-tech font-medium text-white">
@@ -445,6 +464,23 @@ export function AccountSheet() {
                     )}
                   </span>
                 </div>
+                <button
+                  type="button"
+                  disabled={
+                    isDisconnectingDrive || waitingAction === 'disconnect'
+                  }
+                  onClick={() => void handleDisconnectDrive()}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#262626] bg-[#1A1A1A] py-2 text-[11px] font-medium text-[#B8B8B8] active:opacity-80 disabled:opacity-50"
+                >
+                  {isDisconnectingDrive || waitingAction === 'disconnect' ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <CloudOff className="h-3 w-3" />
+                  )}
+                  {isDisconnectingDrive || waitingAction === 'disconnect'
+                    ? 'Đang ngắt kết nối...'
+                    : 'Ngắt kết nối Google Drive'}
+                </button>
               </div>
             )}
           </div>

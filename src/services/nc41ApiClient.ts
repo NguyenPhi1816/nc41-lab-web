@@ -5,10 +5,12 @@ import type {
   AuthSessionResponse,
   AuthUser,
   CreatePhotoRequest,
+  DisconnectDriveResponse,
   DriveFoldersResponse,
   DriveImportRequest,
   DriveImportResponse,
   DriveQuotaResponse,
+  DriveTokenResponse,
   GoogleAuthConfigResponse,
   HealthResponse,
   PhotosListResponse,
@@ -68,6 +70,7 @@ interface TokenMemoryState {
   refreshToken: string | null;
   googleAccessToken: string | null;
   googleTokenExpiresAt: number | null;
+  serverDriveConnected: boolean;
 }
 
 const tokenMemory: TokenMemoryState = {
@@ -75,6 +78,7 @@ const tokenMemory: TokenMemoryState = {
   refreshToken: null,
   googleAccessToken: null,
   googleTokenExpiresAt: null,
+  serverDriveConnected: false,
 };
 
 interface AuthClientHooks {
@@ -100,14 +104,41 @@ export function setInMemoryAuthTokens(params: {
   }
 }
 
+export function setServerDriveConnected(connected: boolean): void {
+  tokenMemory.serverDriveConnected = Boolean(connected);
+}
+
+export function isServerDriveConnected(): boolean {
+  return tokenMemory.serverDriveConnected;
+}
+
 export function setInMemoryGoogleToken(
   token: string | null,
-  expiresInSec = 3500
+  expiresInSecOrAt: number | string = 3500
 ): void {
+  if (!token) {
+    tokenMemory.googleAccessToken = null;
+    tokenMemory.googleTokenExpiresAt = null;
+    return;
+  }
+
+  let expiresAtMs: number;
+  if (typeof expiresInSecOrAt === 'string') {
+    const parsed = Date.parse(expiresInSecOrAt);
+    expiresAtMs =
+      Number.isFinite(parsed) && parsed > Date.now()
+        ? parsed
+        : Date.now() + 3500 * 1000;
+  } else {
+    const sec =
+      Number.isFinite(expiresInSecOrAt) && expiresInSecOrAt > 0
+        ? expiresInSecOrAt
+        : 3500;
+    expiresAtMs = Date.now() + sec * 1000;
+  }
+
   tokenMemory.googleAccessToken = token;
-  tokenMemory.googleTokenExpiresAt = token
-    ? Date.now() + Math.max(60, expiresInSec - 60) * 1000
-    : null;
+  tokenMemory.googleTokenExpiresAt = expiresAtMs;
 }
 
 export function clearAllInMemoryTokens(): void {
@@ -115,27 +146,40 @@ export function clearAllInMemoryTokens(): void {
   tokenMemory.refreshToken = null;
   tokenMemory.googleAccessToken = null;
   tokenMemory.googleTokenExpiresAt = null;
+  tokenMemory.serverDriveConnected = false;
 }
 
 export function getInMemoryAccessToken(): string | null {
   return tokenMemory.accessToken;
 }
 
-export function getInMemoryGoogleToken(): string | null {
+export function getFreshInMemoryGoogleToken(
+  minRemainingMs = 120_000
+): string | null {
   if (!tokenMemory.googleAccessToken) return null;
   if (
     tokenMemory.googleTokenExpiresAt &&
-    Date.now() >= tokenMemory.googleTokenExpiresAt
+    Date.now() + minRemainingMs >= tokenMemory.googleTokenExpiresAt
   ) {
-    tokenMemory.googleAccessToken = null;
-    tokenMemory.googleTokenExpiresAt = null;
+    if (Date.now() >= tokenMemory.googleTokenExpiresAt) {
+      tokenMemory.googleAccessToken = null;
+      tokenMemory.googleTokenExpiresAt = null;
+    }
     return null;
   }
   return tokenMemory.googleAccessToken;
 }
 
+export function getInMemoryGoogleToken(): string | null {
+  return getFreshInMemoryGoogleToken(60_000);
+}
+
 export function hasActiveGoogleDriveToken(): boolean {
   return Boolean(getInMemoryGoogleToken());
+}
+
+export function isDriveAccessAvailable(): boolean {
+  return Boolean(tokenMemory.serverDriveConnected || getInMemoryGoogleToken());
 }
 
 // =========================================================================
@@ -148,6 +192,7 @@ interface RequestOptions {
   auth?: boolean;
   requireDriveToken?: boolean;
   includeDriveTokenIfPresent?: boolean;
+  isDriveEndpoint?: boolean;
   responseType?: 'json' | 'blob';
   signal?: AbortSignal;
 }
@@ -166,7 +211,7 @@ async function parseErrorPayload(res: Response): Promise<{
       error?: string;
     };
     const msg = Array.isArray(parsed.message)
-      ? parsed.message.join(', ')
+      ? parsed.message.join('; ')
       : parsed.message || parsed.error || text;
     return { message: msg, details: parsed };
   } catch {
@@ -179,7 +224,10 @@ function looksLikeDriveTokenMessage(message: string): boolean {
   return (
     lower.includes('google') ||
     lower.includes('drive') ||
-    lower.includes('x-google-access-token')
+    lower.includes('x-google-access-token') ||
+    lower.includes('refresh token') ||
+    lower.includes('revoked') ||
+    lower.includes('thu hồi')
   );
 }
 
@@ -220,6 +268,9 @@ export async function refreshAuthSession(): Promise<AuthSessionResponse | null> 
         accessToken: data.accessToken,
         refreshToken: data.refreshToken ?? tokenMemory.refreshToken,
       });
+      if (typeof data.user.driveConnected === 'boolean') {
+        setServerDriveConnected(data.user.driveConnected);
+      }
       clientHooks.onSessionRefreshed?.(data);
       return data;
     } catch {
@@ -243,9 +294,13 @@ async function apiRequest<T>(
     auth = true,
     requireDriveToken = false,
     includeDriveTokenIfPresent = false,
+    isDriveEndpoint = false,
     responseType = 'json',
     signal,
   } = options;
+
+  const isDriveRoute =
+    requireDriveToken || includeDriveTokenIfPresent || isDriveEndpoint;
 
   const headers: Record<string, string> = {};
   if (body !== undefined) {
@@ -267,16 +322,24 @@ async function apiRequest<T>(
     headers['Authorization'] = `Bearer ${jwt}`;
   }
 
+  // When backend manages offline Drive tokens (user.driveConnected === true),
+  // omit X-Google-Access-Token so the backend uses its encrypted refresh token automatically.
   const googleToken = getInMemoryGoogleToken();
   if (requireDriveToken) {
-    if (!googleToken) {
-      const reason =
-        'Phiên kết nối Google Drive đã hết hạn hoặc chưa được cấp quyền lại.';
-      clientHooks.onDriveAuthRequired?.(reason);
-      throw new ApiError(401, reason, { isDriveAuthError: true });
+    if (!tokenMemory.serverDriveConnected) {
+      if (!googleToken) {
+        const reason =
+          'Kết nối Google Drive đã hết hạn hoặc chưa được cấp quyền.';
+        clientHooks.onDriveAuthRequired?.(reason);
+        throw new ApiError(401, reason, { isDriveAuthError: true });
+      }
+      headers['X-Google-Access-Token'] = googleToken;
     }
-    headers['X-Google-Access-Token'] = googleToken;
-  } else if (includeDriveTokenIfPresent && googleToken) {
+  } else if (
+    includeDriveTokenIfPresent &&
+    !tokenMemory.serverDriveConnected &&
+    googleToken
+  ) {
     headers['X-Google-Access-Token'] = googleToken;
   }
 
@@ -309,15 +372,13 @@ async function apiRequest<T>(
   if (res.status === 401 && auth) {
     const errPayload = await parseErrorPayload(res);
 
-    // If the error is explicitly about Google Drive token, don't kill the app JWT session
-    if (
-      (requireDriveToken || includeDriveTokenIfPresent) &&
-      looksLikeDriveTokenMessage(errPayload.message)
-    ) {
+    // If the error is explicitly about Google Drive token/connection, don't kill the app JWT session
+    if (isDriveRoute && looksLikeDriveTokenMessage(errPayload.message)) {
       setInMemoryGoogleToken(null);
+      setServerDriveConnected(false);
       const reason =
-        'Google Drive token đã hết hạn. Vui lòng kết nối lại Google để tiếp tục.';
-      clientHooks.onDriveAuthRequired?.(reason);
+        'Kết nối Google Drive đã hết hạn hoặc đã bị thu hồi. Vui lòng kết nối lại Google để tiếp tục.';
+      clientHooks.onDriveAuthRequired?.(errPayload.message || reason);
       throw new ApiError(401, errPayload.message || reason, {
         isDriveAuthError: true,
         details: errPayload.details,
@@ -338,12 +399,13 @@ async function apiRequest<T>(
       );
     }
 
-    // After JWT refresh succeeded, a second 401 on a Drive-enabled route indicates Drive token expiry
-    if (requireDriveToken || includeDriveTokenIfPresent) {
+    // After JWT refresh succeeded, a second 401 on a Drive-enabled route indicates Drive token expiry/revocation
+    if (isDriveRoute) {
       setInMemoryGoogleToken(null);
+      setServerDriveConnected(false);
       const reason =
-        'Google Drive token đã hết hạn. Vui lòng kết nối lại Google.';
-      clientHooks.onDriveAuthRequired?.(reason);
+        'Kết nối Google Drive đã hết hạn hoặc đã bị thu hồi. Vui lòng kết nối lại Google.';
+      clientHooks.onDriveAuthRequired?.(errPayload.message || reason);
       throw new ApiError(401, errPayload.message || reason, {
         isDriveAuthError: true,
         details: errPayload.details,
@@ -760,6 +822,32 @@ export const nc41ApiClient = {
       method: 'POST',
       auth: false,
       body: { googleAccessToken, useCookie },
+    });
+  },
+
+  loginWithGoogleCode(
+    authorizationCode: string,
+    useCookie = true
+  ): Promise<AuthSessionResponse> {
+    return apiRequest<AuthSessionResponse>('/auth/google', {
+      method: 'POST',
+      auth: false,
+      body: { authorizationCode, useCookie },
+    });
+  },
+
+  getDriveAccessToken(): Promise<DriveTokenResponse> {
+    return apiRequest<DriveTokenResponse>('/auth/google/drive-token', {
+      method: 'GET',
+      auth: true,
+      isDriveEndpoint: true,
+    });
+  },
+
+  disconnectGoogleDrive(): Promise<DisconnectDriveResponse> {
+    return apiRequest<DisconnectDriveResponse>('/auth/google/disconnect', {
+      method: 'POST',
+      auth: true,
     });
   },
 

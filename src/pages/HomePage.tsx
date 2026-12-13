@@ -127,8 +127,10 @@ export function HomePage() {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const hasDriveToken = useAuthStore((s) => s.hasDriveToken);
   const isReconnectingDrive = useAuthStore((s) => s.isReconnectingDrive);
+  const isDisconnectingDrive = useAuthStore((s) => s.isDisconnectingDrive);
   const setAccountSheetOpen = useAuthStore((s) => s.setAccountSheetOpen);
   const reconnectGoogleDrive = useAuthStore((s) => s.reconnectGoogleDrive);
+  const disconnectGoogleDrive = useAuthStore((s) => s.disconnectGoogleDrive);
   const runWithServerReady = useBackendStore((s) => s.runWithServerReady);
 
   const [actionSheetOpen, setActionSheetOpen] = useState(false);
@@ -870,6 +872,46 @@ export function HomePage() {
                   : 'Sign in with Google'}
               </button>
             </div>
+            {isAuthenticated && (
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs text-[#7A7A7A]">Google Drive</span>
+                {hasDriveToken ? (
+                  <button
+                    type="button"
+                    disabled={isDisconnectingDrive}
+                    onClick={() =>
+                      void runWithServerReady(async () => {
+                        const ok = await disconnectGoogleDrive();
+                        if (ok) {
+                          showToast('Đã ngắt kết nối Google Drive');
+                        }
+                      })
+                    }
+                    className="font-mono-tech text-xs font-medium text-[#FF8A8A] underline underline-offset-4 disabled:opacity-50"
+                  >
+                    {isDisconnectingDrive
+                      ? 'Đang ngắt kết nối...'
+                      : 'Ngắt kết nối Drive'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={isReconnectingDrive}
+                    onClick={() =>
+                      void runWithServerReady(async () => {
+                        const ok = await reconnectGoogleDrive();
+                        if (ok) {
+                          showToast('Đã kết nối lại Google Drive');
+                        }
+                      })
+                    }
+                    className="font-mono-tech text-xs font-medium text-amber-300 underline underline-offset-4 disabled:opacity-50"
+                  >
+                    {isReconnectingDrive ? 'Đang kết nối...' : 'Kết nối lại'}
+                  </button>
+                )}
+              </div>
+            )}
             <div className="flex items-center justify-between">
               <span className="text-xs text-[#7A7A7A]">Engine</span>
               <span className="font-mono-tech text-xs font-medium text-white">
