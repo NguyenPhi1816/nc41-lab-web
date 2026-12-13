@@ -127,8 +127,16 @@ export function ViewerPage() {
         <StoredThumbImage
           storageKey={currentPhoto.thumbnailKey}
           driveFileId={currentPhoto.thumbnailDriveFileId}
+          contentPath={currentPhoto.thumbnailContentPath}
+          originalDriveFileId={currentPhoto.originalDriveFileId}
+          originalContentPath={currentPhoto.originalContentPath}
+          originalFileName={
+            currentPhoto.originalFileName || currentPhoto.displayName
+          }
+          originalMimeType={currentPhoto.originalMimeType}
           alt={currentPhoto.displayName}
           className="max-h-full max-w-full object-contain"
+          compact={false}
         />
 
         {orderedList.length > 1 && (

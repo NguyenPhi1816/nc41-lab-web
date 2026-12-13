@@ -43,6 +43,64 @@ export function getApiBaseUrl(): string {
   return raw.replace(/\/+$/, '');
 }
 
+/**
+ * Safely resolves an API path (whether prefixed with `/api/v1/...` or relative like `/photos`)
+ * against `VITE_API_BASE_URL`, avoiding duplicated `/api/v1/api/v1/...` segments.
+ */
+export function resolveApiUrl(path: string): string {
+  const trimmed = path.trim();
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+
+  const base = getApiBaseUrl();
+  const normalizedPath = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+
+  if (normalizedPath === '/api/v1' || normalizedPath.startsWith('/api/v1/')) {
+    if (base.endsWith('/api/v1')) {
+      return `${base}${normalizedPath.slice('/api/v1'.length)}`;
+    }
+    try {
+      const apiOrigin = new URL(base).origin;
+      return new URL(normalizedPath, apiOrigin).toString();
+    } catch {
+      return `${base}${normalizedPath}`;
+    }
+  }
+
+  return `${base}${normalizedPath}`;
+}
+
+const NON_WEB_RAW_MIME_SUBSTRINGS = [
+  'fuji',
+  'raf',
+  'dng',
+  'canon',
+  'cr2',
+  'cr3',
+  'nikon',
+  'nef',
+  'sony',
+  'arw',
+  'olympus',
+  'orf',
+  'panasonic',
+  'rw2',
+  'dcraw',
+  'raw',
+  'tiff',
+];
+
+export function isWebRenderableImageContentType(
+  contentType: string | null | undefined
+): boolean {
+  if (!contentType) return false;
+  const clean = contentType.split(';')[0].trim().toLowerCase();
+  if (!clean.startsWith('image/')) return false;
+  if (clean === 'image/svg+xml') return false;
+  return !NON_WEB_RAW_MIME_SUBSTRINGS.some((token) => clean.includes(token));
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly isDriveAuthError: boolean;
@@ -237,6 +295,7 @@ interface RequestOptions {
   includeDriveTokenIfPresent?: boolean;
   isDriveEndpoint?: boolean;
   responseType?: 'json' | 'blob';
+  expectWebImage?: boolean;
   signal?: AbortSignal;
 }
 
@@ -347,6 +406,7 @@ async function apiRequest<T>(
     includeDriveTokenIfPresent = false,
     isDriveEndpoint = false,
     responseType = 'json',
+    expectWebImage = false,
     signal,
   } = options;
 
@@ -394,24 +454,7 @@ async function apiRequest<T>(
     headers['X-Google-Access-Token'] = googleToken;
   }
 
-  const base = getApiBaseUrl();
-  let url: string;
-  if (/^https?:\/\//i.test(path)) {
-    url = path;
-  } else {
-    const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-    if (base.endsWith('/api/v1') && normalizedPath.startsWith('/api/v1/')) {
-      url = `${base}${normalizedPath.slice('/api/v1'.length)}`;
-    } else if (normalizedPath.startsWith('/api/v1/')) {
-      try {
-        url = new URL(normalizedPath, `${base}/`).toString();
-      } catch {
-        url = `${base}${normalizedPath}`;
-      }
-    } else {
-      url = `${base}${normalizedPath}`;
-    }
-  }
+  const url = resolveApiUrl(path);
   const res = await fetch(url, {
     method,
     credentials: 'include',
@@ -477,7 +520,32 @@ async function apiRequest<T>(
   }
 
   if (responseType === 'blob') {
-    return (await res.blob()) as unknown as T;
+    const rawContentType = res.headers.get('content-type');
+    const cleanContentType = rawContentType
+      ? rawContentType.split(';')[0].trim().toLowerCase()
+      : '';
+
+    if (expectWebImage && !isWebRenderableImageContentType(cleanContentType)) {
+      throw new ApiError(
+        415,
+        `Phản hồi không phải ảnh hợp lệ (${cleanContentType || 'unknown'}).`
+      );
+    }
+
+    const blob = await res.blob();
+    if (blob.size === 0) {
+      throw new ApiError(502, 'Tệp tải về từ Google Drive bị rỗng.');
+    }
+
+    if (
+      expectWebImage &&
+      cleanContentType.startsWith('image/') &&
+      (!blob.type || blob.type === 'application/octet-stream')
+    ) {
+      return new Blob([blob], { type: cleanContentType }) as unknown as T;
+    }
+
+    return blob as unknown as T;
   }
 
   if (res.status === 204) {
@@ -841,10 +909,7 @@ export function inferPhotoMimeType(fileName: string, fallbackType?: string): str
 export const nc41ApiClient = {
   // Health (simple GET without custom headers or credentials to avoid preflight)
   async checkHealth(signal?: AbortSignal): Promise<HealthResponse> {
-    const base = getApiBaseUrl();
-    const url = base.endsWith('/api/v1')
-      ? `${base}/health`
-      : `${base}/api/v1/health`;
+    const url = resolveApiUrl('/api/v1/health');
     const res = await fetch(url, {
       method: 'GET',
       signal,
@@ -975,7 +1040,7 @@ export const nc41ApiClient = {
 
   fetchDriveFileBlob(fileId: string, signal?: AbortSignal): Promise<Blob> {
     return apiRequest<Blob>(
-      `/media/drive/files/${encodeURIComponent(fileId)}`,
+      `/api/v1/media/drive/files/${encodeURIComponent(fileId)}`,
       {
         method: 'GET',
         auth: true,
@@ -995,12 +1060,42 @@ export const nc41ApiClient = {
     const targetPath =
       trimmed.startsWith('/') && !trimmed.startsWith('//')
         ? trimmed
-        : `/media/drive/files/${encodeURIComponent(fallbackFileId)}`;
+        : `/api/v1/media/drive/files/${encodeURIComponent(fallbackFileId)}`;
     return apiRequest<Blob>(targetPath, {
       method: 'GET',
       auth: true,
       requireDriveToken: true,
       responseType: 'blob',
+      signal,
+    });
+  },
+
+  fetchDriveImageBlob(
+    driveFileId: string | null | undefined,
+    contentPath?: string | null,
+    signal?: AbortSignal
+  ): Promise<Blob> {
+    const trimmedPath =
+      typeof contentPath === 'string' ? contentPath.trim() : '';
+    let targetPath: string | null = null;
+    if (trimmedPath.startsWith('/') && !trimmedPath.startsWith('//')) {
+      targetPath = trimmedPath;
+    } else if (driveFileId && driveFileId.trim().length > 0) {
+      targetPath = `/api/v1/media/drive/files/${encodeURIComponent(driveFileId.trim())}`;
+    }
+
+    if (!targetPath) {
+      return Promise.reject(
+        new ApiError(400, 'Thiếu thông tin tệp ảnh Google Drive.')
+      );
+    }
+
+    return apiRequest<Blob>(targetPath, {
+      method: 'GET',
+      auth: true,
+      requireDriveToken: true,
+      responseType: 'blob',
+      expectWebImage: true,
       signal,
     });
   },

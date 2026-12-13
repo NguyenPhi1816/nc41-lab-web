@@ -811,7 +811,10 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
 
     try {
       const { executed, result: blob } = await runWithServerReady(() =>
-        nc41ApiClient.fetchDriveFileBlob(edit.originalDriveFileId!)
+        nc41ApiClient.fetchDriveFileBlobByPath(
+          edit.originalContentPath,
+          edit.originalDriveFileId!
+        )
       );
       if (!executed || !blob) {
         return null;

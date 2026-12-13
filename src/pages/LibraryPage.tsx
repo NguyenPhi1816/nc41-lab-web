@@ -188,9 +188,10 @@ export function LibraryPage() {
                 {group.items.map((item) => {
                   const isSelected = selectedIds.has(item.id);
                   return (
-                    <button
+                    <div
                       key={item.id}
-                      type="button"
+                      role="button"
+                      tabIndex={0}
                       onClick={() => {
                         if (selectMode) {
                           toggleSelect(item.id);
@@ -202,28 +203,50 @@ export function LibraryPage() {
                           navigate('/viewer');
                         }
                       }}
-                      className={`relative aspect-square overflow-hidden rounded-lg border bg-[#121212] ${
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          if (selectMode) {
+                            toggleSelect(item.id);
+                          } else {
+                            setViewerTarget(
+                              item.id,
+                              recentEdits.map((e) => e.id)
+                            );
+                            navigate('/viewer');
+                          }
+                        }
+                      }}
+                      className={`relative aspect-square cursor-pointer overflow-hidden rounded-lg border bg-[#121212] ${
                         isSelected ? 'border-2 border-white' : 'border-[#262626]'
                       }`}
                     >
                       <StoredThumbImage
                         storageKey={item.thumbnailKey}
                         driveFileId={item.thumbnailDriveFileId}
+                        contentPath={item.thumbnailContentPath}
+                        originalDriveFileId={item.originalDriveFileId}
+                        originalContentPath={item.originalContentPath}
+                        originalFileName={
+                          item.originalFileName || item.displayName
+                        }
+                        originalMimeType={item.originalMimeType}
                         alt={item.displayName}
+                        compact
                       />
-                      <span className="font-mono-tech absolute bottom-1 left-1 rounded bg-black/75 px-1.5 py-0.5 text-[9px] text-white">
+                      <span className="font-mono-tech pointer-events-none absolute bottom-1 left-1 rounded bg-black/75 px-1.5 py-0.5 text-[9px] text-white">
                         {FILM_STOCK_META[item.filmStock].canisterTitle}
                       </span>
                       {selectMode && (
                         <span
-                          className={`absolute right-1.5 top-1.5 h-4 w-4 rounded-full border ${
+                          className={`pointer-events-none absolute right-1.5 top-1.5 h-4 w-4 rounded-full border ${
                             isSelected
                               ? 'border-black bg-white'
                               : 'border-white/70 bg-black/50'
                           }`}
                         />
                       )}
-                    </button>
+                    </div>
                   );
                 })}
               </div>

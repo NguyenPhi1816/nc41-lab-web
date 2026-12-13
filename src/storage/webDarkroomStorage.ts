@@ -31,6 +31,15 @@ function getDb(): Promise<IDBPDatabase> {
   return dbPromise;
 }
 
+function supportsOpfsCreateWritable(): boolean {
+  try {
+    if (typeof FileSystemFileHandle === 'undefined') return false;
+    return typeof FileSystemFileHandle.prototype?.createWritable === 'function';
+  } catch {
+    return false;
+  }
+}
+
 async function getOpfsDir(): Promise<FileSystemDirectoryHandle | null> {
   if (
     typeof navigator === 'undefined' ||
@@ -48,6 +57,27 @@ async function getOpfsDir(): Promise<FileSystemDirectoryHandle | null> {
 }
 
 const objectUrlCache = new Map<string, string>();
+type BinaryStorageChangeListener = (key: string | null) => void;
+const binaryStorageChangeListeners = new Set<BinaryStorageChangeListener>();
+
+export function subscribeBinaryStorageChanges(
+  listener: BinaryStorageChangeListener
+): () => void {
+  binaryStorageChangeListeners.add(listener);
+  return () => {
+    binaryStorageChangeListeners.delete(listener);
+  };
+}
+
+function notifyBinaryStorageChange(key: string | null): void {
+  for (const listener of binaryStorageChangeListeners) {
+    try {
+      listener(key);
+    } catch {
+      // ignore listener errors
+    }
+  }
+}
 
 class WebDarkroomStorage implements IDarkroomWebStorage {
   async loadRecipes(): Promise<CustomRecipe[]> {
@@ -77,6 +107,10 @@ class WebDarkroomStorage implements IDarkroomWebStorage {
   }
 
   async saveBinaryFile(key: string, blob: Blob): Promise<void> {
+    if (!blob || blob.size === 0) {
+      return;
+    }
+
     const prevUrl = objectUrlCache.get(key);
     if (prevUrl) {
       URL.revokeObjectURL(prevUrl);
@@ -84,20 +118,27 @@ class WebDarkroomStorage implements IDarkroomWebStorage {
     }
 
     const opfsDir = await getOpfsDir();
-    if (opfsDir) {
+    if (opfsDir && supportsOpfsCreateWritable()) {
       try {
         const fileHandle = await opfsDir.getFileHandle(key, { create: true });
         const writable = await fileHandle.createWritable();
         await writable.write(blob);
         await writable.close();
+        notifyBinaryStorageChange(key);
         return;
       } catch {
-        // Fallback to IndexedDB below
+        // Clean up any partial/0-byte OPFS entry before falling back to IndexedDB
+        await opfsDir.removeEntry(key).catch(() => {});
       }
+    } else if (opfsDir) {
+      // On iOS Safari/Chrome WebKit, createWritable is unsupported on the main thread.
+      // Remove any stale 0-byte OPFS entry so loadBinaryFile always reads IndexedDB.
+      await opfsDir.removeEntry(key).catch(() => {});
     }
 
     const db = await getDb();
     await db.put(STORE_FILES, blob, key);
+    notifyBinaryStorageChange(key);
   }
 
   async loadBinaryFile(key: string): Promise<Blob | null> {
@@ -105,7 +146,12 @@ class WebDarkroomStorage implements IDarkroomWebStorage {
     if (opfsDir) {
       try {
         const fileHandle = await opfsDir.getFileHandle(key);
-        return await fileHandle.getFile();
+        const file = await fileHandle.getFile();
+        if (file && file.size > 0) {
+          return file;
+        }
+        // Evict stale 0-byte OPFS entry (e.g. left by iOS WebKit when createWritable threw)
+        await opfsDir.removeEntry(key).catch(() => {});
       } catch {
         // Check IndexedDB fallback
       }
@@ -113,7 +159,10 @@ class WebDarkroomStorage implements IDarkroomWebStorage {
 
     const db = await getDb();
     const blob = (await db.get(STORE_FILES, key)) as Blob | undefined;
-    return blob ?? null;
+    if (blob && blob.size > 0) {
+      return blob;
+    }
+    return null;
   }
 
   async getObjectUrl(key: string): Promise<string | null> {
@@ -146,6 +195,7 @@ class WebDarkroomStorage implements IDarkroomWebStorage {
 
     const db = await getDb();
     await db.delete(STORE_FILES, key);
+    notifyBinaryStorageChange(key);
   }
 
   async estimateCacheSizeMb(): Promise<number> {
@@ -208,6 +258,7 @@ class WebDarkroomStorage implements IDarkroomWebStorage {
     const db = await getDb();
     await db.clear(STORE_FILES);
     await db.put(STORE_META, [], KEY_RECENTS);
+    notifyBinaryStorageChange(null);
   }
 }
 

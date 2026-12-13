@@ -386,20 +386,36 @@ export function HomePage() {
                       key={item.id}
                       className="relative aspect-[4/5] overflow-hidden rounded-xl border border-[#262626] bg-[#121212]"
                     >
-                      <button
-                        type="button"
+                      <div
+                        role="button"
+                        tabIndex={0}
                         onClick={() => {
                           setViewerTarget(item.id, null);
                           navigate('/viewer');
                         }}
-                        className="block h-full w-full"
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setViewerTarget(item.id, null);
+                            navigate('/viewer');
+                          }
+                        }}
+                        className="block h-full w-full cursor-pointer"
                       >
                         <StoredThumbImage
                           storageKey={item.thumbnailKey}
                           driveFileId={item.thumbnailDriveFileId}
+                          contentPath={item.thumbnailContentPath}
+                          originalDriveFileId={item.originalDriveFileId}
+                          originalContentPath={item.originalContentPath}
+                          originalFileName={
+                            item.originalFileName || item.displayName
+                          }
+                          originalMimeType={item.originalMimeType}
                           alt={item.displayName}
+                          compact
                         />
-                      </button>
+                      </div>
 
                       <button
                         type="button"
