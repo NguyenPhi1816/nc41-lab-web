@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 
 import { DarkroomOverlays } from '@/components/DarkroomOverlays';
@@ -14,6 +14,8 @@ import { ViewerPage } from '@/pages/ViewerPage';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useBackendStore } from '@/store/useBackendStore';
 import { useDarkroomStore } from '@/store/useDarkroomStore';
+
+let startupSessionRestoreStarted = false;
 
 function DarkroomAppShell() {
   return (
@@ -36,7 +38,6 @@ export function App() {
   const syncFromCloud = useDarkroomStore((s) => s.syncFromCloud);
   const bootstrapSession = useAuthStore((s) => s.bootstrapSession);
   const backendStatus = useBackendStore((s) => s.status);
-  const hasBootstrappedSessionRef = useRef(false);
 
   // Fire-and-forget warm-up on launch; never blocks offline/guest editing
   useBackendWarmup();
@@ -46,28 +47,22 @@ export function App() {
     void hydrate();
   }, [hydrate]);
 
-  // Silently restore existing session & sync once backend reports ready
+  // Silently restore existing session & sync once backend reports ready (single-flight across StrictMode)
   useEffect(() => {
-    if (backendStatus !== 'ready' || hasBootstrappedSessionRef.current) {
+    if (backendStatus !== 'ready' || startupSessionRestoreStarted) {
       return;
     }
-    hasBootstrappedSessionRef.current = true;
+    startupSessionRestoreStarted = true;
 
-    let active = true;
-    const restore = async () => {
+    void (async () => {
       if (useAuthStore.getState().isAuthenticated) {
         return;
       }
       const restored = await bootstrapSession();
-      if (active && restored) {
+      if (restored) {
         await syncFromCloud();
       }
-    };
-    void restore();
-
-    return () => {
-      active = false;
-    };
+    })();
   }, [backendStatus, bootstrapSession, syncFromCloud]);
 
   return (

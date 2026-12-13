@@ -8,6 +8,7 @@ import {
   ApiError,
   clearAllInMemoryTokens,
   getFreshInMemoryGoogleToken,
+  getInMemoryAccessToken,
   getInMemoryGoogleToken,
   hasActiveGoogleDriveToken,
   isDriveAccessAvailable,
@@ -176,10 +177,27 @@ export const useAuthStore = create<AuthStoreState>((set, get) => {
     },
 
     bootstrapSession: async () => {
+      if (get().isAuthenticated && getInMemoryAccessToken()) {
+        return true;
+      }
       if (bootstrapPromise) return bootstrapPromise;
+
       bootstrapPromise = (async () => {
         set({ isRestoringSession: true });
         try {
+          if (useBackendStore.getState().status !== 'ready') {
+            const ready = await ensureServerReady();
+            if (!ready) {
+              set({ isRestoringSession: false });
+              return false;
+            }
+          }
+
+          if (get().isAuthenticated && getInMemoryAccessToken()) {
+            set({ isRestoringSession: false });
+            return true;
+          }
+
           const refreshed = await nc41ApiClient.refresh();
           if (refreshed?.user && refreshed.accessToken) {
             const serverConnected = isUserDriveConnected(refreshed.user);
@@ -203,6 +221,9 @@ export const useAuthStore = create<AuthStoreState>((set, get) => {
             user: null,
             isAuthenticated: false,
             hasDriveToken: false,
+            driveQuota: null,
+            driveReauthRequired: false,
+            driveReauthReason: null,
             isRestoringSession: false,
           });
           return false;
@@ -212,6 +233,9 @@ export const useAuthStore = create<AuthStoreState>((set, get) => {
             user: null,
             isAuthenticated: false,
             hasDriveToken: false,
+            driveQuota: null,
+            driveReauthRequired: false,
+            driveReauthReason: null,
             isRestoringSession: false,
           });
           return false;

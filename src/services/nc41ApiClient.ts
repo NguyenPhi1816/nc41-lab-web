@@ -62,8 +62,48 @@ export class ApiError extends Error {
 }
 
 // =========================================================================
-// In-Memory Token Store (Never written to localStorage or sessionStorage)
+// Token Store (accessToken & googleAccessToken strictly in RAM;
+// refreshToken persisted in localStorage as iOS third-party cookie fallback)
 // =========================================================================
+
+const REFRESH_TOKEN_STORAGE_KEY = 'nc41_refresh_token';
+
+function normalizeToken(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+export function readStoredRefreshToken(): string | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return null;
+    }
+    return normalizeToken(window.localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY));
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredRefreshToken(token: string | null): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return;
+    }
+    const normalized = normalizeToken(token);
+    if (normalized) {
+      window.localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, normalized);
+    } else {
+      window.localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors (e.g. Safari Private Mode or restricted storage)
+  }
+}
+
+export function clearStoredRefreshToken(): void {
+  writeStoredRefreshToken(null);
+}
 
 interface TokenMemoryState {
   accessToken: string | null;
@@ -100,7 +140,9 @@ export function setInMemoryAuthTokens(params: {
 }): void {
   tokenMemory.accessToken = params.accessToken;
   if (params.refreshToken !== undefined) {
-    tokenMemory.refreshToken = params.refreshToken;
+    const normalizedRefresh = normalizeToken(params.refreshToken);
+    tokenMemory.refreshToken = normalizedRefresh;
+    writeStoredRefreshToken(normalizedRefresh);
   }
 }
 
@@ -147,6 +189,7 @@ export function clearAllInMemoryTokens(): void {
   tokenMemory.googleAccessToken = null;
   tokenMemory.googleTokenExpiresAt = null;
   tokenMemory.serverDriveConnected = false;
+  clearStoredRefreshToken();
 }
 
 export function getInMemoryAccessToken(): string | null {
@@ -238,12 +281,12 @@ export async function refreshAuthSession(): Promise<AuthSessionResponse | null> 
 
   inflightRefreshPromise = (async () => {
     try {
-      const body: { refreshToken?: string; useCookie: boolean } = {
-        useCookie: true,
-      };
-      if (tokenMemory.refreshToken) {
-        body.refreshToken = tokenMemory.refreshToken;
-      }
+      const storedRefreshToken =
+        readStoredRefreshToken() ?? normalizeToken(tokenMemory.refreshToken);
+      const body: { refreshToken?: string; useCookie: boolean } =
+        storedRefreshToken
+          ? { refreshToken: storedRefreshToken, useCookie: true }
+          : { useCookie: true };
 
       const res = await fetch(`${getApiBaseUrl()}/auth/refresh`, {
         method: 'POST',
@@ -254,9 +297,14 @@ export async function refreshAuthSession(): Promise<AuthSessionResponse | null> 
         body: JSON.stringify(body),
       });
 
+      if (res.status === 401) {
+        clearAllInMemoryTokens();
+        clientHooks.onSessionExpired?.();
+        return null;
+      }
+
       if (!res.ok) {
         tokenMemory.accessToken = null;
-        tokenMemory.refreshToken = null;
         return null;
       }
 
@@ -264,9 +312,12 @@ export async function refreshAuthSession(): Promise<AuthSessionResponse | null> 
       if (!data?.accessToken || !data?.user) {
         return null;
       }
+
+      const rotatedRefreshToken =
+        normalizeToken(data.refreshToken) ?? storedRefreshToken;
       setInMemoryAuthTokens({
         accessToken: data.accessToken,
-        refreshToken: data.refreshToken ?? tokenMemory.refreshToken,
+        refreshToken: rotatedRefreshToken,
       });
       if (typeof data.user.driveConnected === 'boolean') {
         setServerDriveConnected(data.user.driveConnected);
@@ -853,16 +904,21 @@ export const nc41ApiClient = {
 
   refresh: refreshAuthSession,
 
-  logout(): Promise<{ success: boolean }> {
-    const body: { refreshToken?: string } = {};
-    if (tokenMemory.refreshToken) {
-      body.refreshToken = tokenMemory.refreshToken;
+  async logout(): Promise<{ success: boolean }> {
+    const storedRefreshToken =
+      readStoredRefreshToken() ?? normalizeToken(tokenMemory.refreshToken);
+    const body: { refreshToken?: string } = storedRefreshToken
+      ? { refreshToken: storedRefreshToken }
+      : {};
+    try {
+      return await apiRequest<{ success: boolean }>('/auth/logout', {
+        method: 'POST',
+        auth: false,
+        body,
+      });
+    } finally {
+      clearAllInMemoryTokens();
     }
-    return apiRequest<{ success: boolean }>('/auth/logout', {
-      method: 'POST',
-      auth: false,
-      body,
-    });
   },
 
   getMe(): Promise<AuthUser> {
