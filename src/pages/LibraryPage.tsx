@@ -2,15 +2,19 @@ import {
   ArrowLeft,
   CheckSquare,
   Download,
+  FolderOpen,
   Grid2x2,
   Grid3x3,
+  HardDrive,
+  ImagePlus,
   Loader2,
   Share2,
   Trash2,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
+import { BottomSheet } from '@/components/BottomSheet';
 import { StoredThumbImage } from '@/components/StoredThumbImage';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useDarkroomStore } from '@/store/useDarkroomStore';
@@ -19,10 +23,15 @@ import { groupPhotosByDateLabel } from '@/utils/formatters';
 
 export function LibraryPage() {
   const navigate = useNavigate();
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const recentEdits = useDarkroomStore((s) => s.recentEdits);
   const photosMeta = useDarkroomStore((s) => s.photosMeta);
   const isLoadingMorePhotos = useDarkroomStore((s) => s.isLoadingMorePhotos);
   const loadMoreCloudPhotos = useDarkroomStore((s) => s.loadMoreCloudPhotos);
+  const openFileInEditor = useDarkroomStore((s) => s.openFileInEditor);
+  const startGoogleDriveImport = useDarkroomStore(
+    (s) => s.startGoogleDriveImport
+  );
   const setViewerTarget = useDarkroomStore((s) => s.setViewerTarget);
   const shareRecentPhotos = useDarkroomStore((s) => s.shareRecentPhotos);
   const exportRecentPhotosBatch = useDarkroomStore(
@@ -36,6 +45,19 @@ export function LibraryPage() {
   const [columns, setColumns] = useState<2 | 3>(3);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [importSheetOpen, setImportSheetOpen] = useState(false);
+
+  const handleFileSelected = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const ok = await openFileInEditor(file);
+    if (ok) {
+      navigate('/editor');
+    }
+  };
 
   const groups = useMemo(
     () => groupPhotosByDateLabel(recentEdits),
@@ -58,6 +80,14 @@ export function LibraryPage() {
 
   return (
     <div className="flex min-h-dvh flex-col bg-black px-4 pb-24 pt-3">
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".raf,.dng,.cr2,.cr3,.nef,.arw,.orf,.rw2,image/*"
+        className="hidden"
+        onChange={handleFileSelected}
+      />
+
       <header className="mb-4 flex items-center justify-between border-b border-[#262626] pb-3">
         <button
           type="button"
@@ -73,6 +103,15 @@ export function LibraryPage() {
         </span>
 
         <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setImportSheetOpen(true)}
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-[#262626] bg-[#121212] text-white active:bg-[#1A1A1A]"
+            aria-label="Import ảnh"
+          >
+            <ImagePlus className="h-4 w-4" />
+          </button>
+
           <button
             type="button"
             onClick={() => setColumns((c) => (c === 2 ? 3 : 2))}
@@ -105,10 +144,34 @@ export function LibraryPage() {
       </header>
 
       {groups.length === 0 ? (
-        <div className="flex flex-1 items-center justify-center text-center">
-          <p className="font-mono-tech text-xs text-[#7A7A7A]">
-            Chưa có ảnh nào trong thư viện.
-          </p>
+        <div className="flex flex-1 flex-col items-center justify-center gap-4 px-2 text-center">
+          <div className="flex flex-col items-center gap-1.5">
+            <ImagePlus className="h-8 w-8 text-white/80" />
+            <p className="text-sm font-semibold text-white">
+              Chưa có ảnh nào trong thư viện
+            </p>
+            <p className="font-mono-tech text-[11px] text-[#7A7A7A]">
+              Import từ thiết bị hoặc chọn trực tiếp từ Google Drive
+            </p>
+          </div>
+          <div className="flex w-full max-w-[300px] flex-col gap-2.5">
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="flex items-center justify-center gap-2 rounded-2xl bg-white py-3.5 text-xs font-semibold text-black active:opacity-85"
+            >
+              <FolderOpen className="h-4 w-4" />
+              Chọn ảnh từ thiết bị
+            </button>
+            <button
+              type="button"
+              onClick={() => void startGoogleDriveImport()}
+              className="flex items-center justify-center gap-2 rounded-2xl border border-[#262626] bg-[#121212] py-3.5 text-xs font-semibold text-white active:bg-[#1A1A1A]"
+            >
+              <HardDrive className="h-4 w-4" />
+              Import từ Google Drive
+            </button>
+          </div>
         </div>
       ) : (
         <div className="flex flex-col gap-6">
@@ -221,6 +284,50 @@ export function LibraryPage() {
           </div>
         </div>
       )}
+
+      <BottomSheet
+        open={importSheetOpen}
+        onClose={() => setImportSheetOpen(false)}
+        title="Chọn nguồn import"
+      >
+        <div className="flex flex-col gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              setImportSheetOpen(false);
+              fileInputRef.current?.click();
+            }}
+            className="flex items-center justify-between rounded-2xl bg-white px-4 py-4 text-black active:opacity-90"
+          >
+            <div className="flex items-center gap-3">
+              <FolderOpen className="h-5 w-5" />
+              <span className="text-[15px] font-semibold">Từ thiết bị</span>
+            </div>
+            <span className="font-mono-tech text-[11px] font-medium text-black/80">
+              RAF · DNG
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setImportSheetOpen(false);
+              void startGoogleDriveImport();
+            }}
+            className="flex items-center justify-between rounded-2xl border border-[#262626] bg-[#1A1A1A] px-4 py-4 text-white active:opacity-85"
+          >
+            <div className="flex items-center gap-3">
+              <HardDrive className="h-5 w-5" />
+              <span className="text-[15px] font-semibold">
+                Import từ Google Drive
+              </span>
+            </div>
+            <span className="font-mono-tech text-[11px] text-white/70">
+              PICKER
+            </span>
+          </button>
+        </div>
+      </BottomSheet>
     </div>
   );
 }

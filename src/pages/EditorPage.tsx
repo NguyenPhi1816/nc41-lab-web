@@ -4,6 +4,8 @@ import {
   ChevronDown,
   ChevronUp,
   Download,
+  FolderOpen,
+  HardDrive,
   ImagePlus,
   RotateCcw,
   SlidersHorizontal,
@@ -47,6 +49,9 @@ export function EditorPage() {
   const officialLuts = useDarkroomStore((s) => s.officialLuts);
   const recipes = useDarkroomStore((s) => s.recipes);
   const openFileInEditor = useDarkroomStore((s) => s.openFileInEditor);
+  const startGoogleDriveImport = useDarkroomStore(
+    (s) => s.startGoogleDriveImport
+  );
   const selectEditorFilm = useDarkroomStore((s) => s.selectEditorFilm);
   const applyEditorParams = useDarkroomStore((s) => s.applyEditorParams);
   const previewEditorParams = useDarkroomStore((s) => s.previewEditorParams);
@@ -63,6 +68,7 @@ export function EditorPage() {
   const saveOrUpdateRecipe = useDarkroomStore((s) => s.saveOrUpdateRecipe);
 
   const [isSheetExpanded, setIsSheetExpanded] = useState(false);
+  const [importSheetOpen, setImportSheetOpen] = useState(false);
   const [exportSheetOpen, setExportSheetOpen] = useState(false);
   const [recipeName, setRecipeName] = useState('');
   const [includeExposure, setIncludeExposure] = useState(false);
@@ -242,7 +248,7 @@ export function EditorPage() {
         <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => setImportSheetOpen(true)}
             className="flex h-9 w-9 items-center justify-center rounded-full text-white active:bg-[#1A1A1A]"
             aria-label="Import Photo"
           >
@@ -288,24 +294,47 @@ export function EditorPage() {
 
         {!session.hasImage && (
           <div className="absolute inset-0 flex items-center justify-center p-6">
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="flex w-full max-w-[300px] flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[#262626] bg-[#121212] p-6 text-center active:opacity-80"
-            >
-              <ImagePlus className="h-7 w-7 text-white" />
-              <p className="text-sm font-semibold text-white">
-                Import RAW or Photo
-              </p>
-              <p className="font-mono-tech text-[11px] text-[#7A7A7A]">
-                .RAF · .DNG · .JPG · .PNG
-              </p>
-              {activeRecipe && (
-                <span className="font-mono-tech mt-1 rounded-full border border-[#262626] bg-[#1A1A1A] px-2.5 py-0.5 text-[10px] text-white">
-                  {activeRecipe.name}
+            <div className="flex w-full max-w-[300px] flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="flex w-full flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[#262626] bg-[#121212] p-6 text-center active:opacity-80"
+              >
+                <ImagePlus className="h-7 w-7 text-white" />
+                <p className="text-sm font-semibold text-white">
+                  Import RAW or Photo
+                </p>
+                <p className="font-mono-tech text-[11px] text-[#7A7A7A]">
+                  Từ thiết bị · .RAF · .DNG · .JPG · .PNG
+                </p>
+                {activeRecipe && (
+                  <span className="font-mono-tech mt-1 rounded-full border border-[#262626] bg-[#1A1A1A] px-2.5 py-0.5 text-[10px] text-white">
+                    {activeRecipe.name}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  void startGoogleDriveImport({
+                    recipeToApply: activeRecipe,
+                    openFirstInEditor: true,
+                  })
+                }
+                className="flex w-full items-center justify-between rounded-2xl border border-[#262626] bg-[#121212] px-4 py-3.5 text-white active:bg-[#1A1A1A]"
+              >
+                <div className="flex items-center gap-2.5">
+                  <HardDrive className="h-4 w-4 text-white" />
+                  <span className="text-xs font-semibold">
+                    Import từ Google Drive
+                  </span>
+                </div>
+                <span className="font-mono-tech text-[10px] text-[#7A7A7A]">
+                  PICKER
                 </span>
-              )}
-            </button>
+              </button>
+            </div>
           </div>
         )}
 
@@ -602,6 +631,54 @@ export function EditorPage() {
               </button>
             </div>
           </div>
+        </div>
+      </BottomSheet>
+
+      {/* 6. Import Source Picker Bottom Sheet */}
+      <BottomSheet
+        open={importSheetOpen}
+        onClose={() => setImportSheetOpen(false)}
+        title="Chọn nguồn import"
+      >
+        <div className="flex flex-col gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              setImportSheetOpen(false);
+              fileInputRef.current?.click();
+            }}
+            className="flex items-center justify-between rounded-2xl bg-white px-4 py-4 text-black active:opacity-90"
+          >
+            <div className="flex items-center gap-3">
+              <FolderOpen className="h-5 w-5" />
+              <span className="text-[15px] font-semibold">Từ thiết bị</span>
+            </div>
+            <span className="font-mono-tech text-[11px] font-medium text-black/80">
+              RAF · DNG
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setImportSheetOpen(false);
+              void startGoogleDriveImport({
+                recipeToApply: activeRecipe,
+                openFirstInEditor: true,
+              });
+            }}
+            className="flex items-center justify-between rounded-2xl border border-[#262626] bg-[#1A1A1A] px-4 py-4 text-white active:opacity-85"
+          >
+            <div className="flex items-center gap-3">
+              <HardDrive className="h-5 w-5" />
+              <span className="text-[15px] font-semibold">
+                Import từ Google Drive
+              </span>
+            </div>
+            <span className="font-mono-tech text-[11px] text-white/70">
+              PICKER
+            </span>
+          </button>
         </div>
       </BottomSheet>
     </div>

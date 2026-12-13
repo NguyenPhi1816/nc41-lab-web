@@ -16,8 +16,24 @@ export interface HealthResponse {
 
 export interface GoogleAuthConfigResponse {
   clientId: string;
+  pickerAppId?: string;
   scopes: string[];
   driveRootFolderName: string;
+}
+
+export interface DriveImportRequest {
+  sourceFileId: string;
+  fileName?: string;
+}
+
+export interface DriveImportResponse {
+  driveFileId: string;
+  sourceFileId: string;
+  folderId: string;
+  fileName: string;
+  mimeType: string;
+  fileSizeBytes: number;
+  downloadPath: string;
 }
 
 export interface AuthUser {

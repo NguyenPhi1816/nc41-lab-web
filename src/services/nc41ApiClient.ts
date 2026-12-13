@@ -6,6 +6,8 @@ import type {
   AuthUser,
   CreatePhotoRequest,
   DriveFoldersResponse,
+  DriveImportRequest,
+  DriveImportResponse,
   DriveQuotaResponse,
   GoogleAuthConfigResponse,
   HealthResponse,
@@ -278,7 +280,24 @@ async function apiRequest<T>(
     headers['X-Google-Access-Token'] = googleToken;
   }
 
-  const url = `${getApiBaseUrl()}${path.startsWith('/') ? path : `/${path}`}`;
+  const base = getApiBaseUrl();
+  let url: string;
+  if (/^https?:\/\//i.test(path)) {
+    url = path;
+  } else {
+    const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+    if (base.endsWith('/api/v1') && normalizedPath.startsWith('/api/v1/')) {
+      url = `${base}${normalizedPath.slice('/api/v1'.length)}`;
+    } else if (normalizedPath.startsWith('/api/v1/')) {
+      try {
+        url = new URL(normalizedPath, `${base}/`).toString();
+      } catch {
+        url = `${base}${normalizedPath}`;
+      }
+    } else {
+      url = `${base}${normalizedPath}`;
+    }
+  }
   const res = await fetch(url, {
     method,
     credentials: 'include',
@@ -801,6 +820,15 @@ export const nc41ApiClient = {
     });
   },
 
+  importDriveFile(body: DriveImportRequest): Promise<DriveImportResponse> {
+    return apiRequest<DriveImportResponse>('/media/drive/import', {
+      method: 'POST',
+      auth: true,
+      requireDriveToken: true,
+      body,
+    });
+  },
+
   fetchDriveFileBlob(fileId: string, signal?: AbortSignal): Promise<Blob> {
     return apiRequest<Blob>(
       `/media/drive/files/${encodeURIComponent(fileId)}`,
@@ -812,6 +840,25 @@ export const nc41ApiClient = {
         signal,
       }
     );
+  },
+
+  fetchDriveFileBlobByPath(
+    downloadPath: string | null | undefined,
+    fallbackFileId: string,
+    signal?: AbortSignal
+  ): Promise<Blob> {
+    const trimmed = typeof downloadPath === 'string' ? downloadPath.trim() : '';
+    const targetPath =
+      trimmed.startsWith('/') && !trimmed.startsWith('//')
+        ? trimmed
+        : `/media/drive/files/${encodeURIComponent(fallbackFileId)}`;
+    return apiRequest<Blob>(targetPath, {
+      method: 'GET',
+      auth: true,
+      requireDriveToken: true,
+      responseType: 'blob',
+      signal,
+    });
   },
 
   uploadBlobToDriveSession,
@@ -875,10 +922,14 @@ export const nc41ApiClient = {
     });
   },
 
-  createPhoto(payload: CreatePhotoRequest): Promise<ApiPhotoEdit> {
+  createPhoto(
+    payload: CreatePhotoRequest,
+    options?: { requireDriveToken?: boolean }
+  ): Promise<ApiPhotoEdit> {
     return apiRequest<ApiPhotoEdit>('/photos', {
       method: 'POST',
       auth: true,
+      requireDriveToken: Boolean(options?.requireDriveToken),
       includeDriveTokenIfPresent: true,
       body: payload,
     });

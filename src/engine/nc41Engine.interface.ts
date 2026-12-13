@@ -25,6 +25,25 @@ export interface WebThumbnailOptions {
   halfSize?: boolean;
 }
 
+export interface WebImportProcessOptions {
+  file: Blob;
+  fileName: string;
+  lutAssetPath?: string | null;
+  resolveParams: (context: {
+    info: RawDecodeInfo;
+    lutExpectsSrgb: boolean;
+  }) => FilmParams;
+  maxEdge?: number;
+  halfSize?: boolean;
+}
+
+export interface WebImportProcessResult {
+  info: RawDecodeInfo;
+  lutExpectsSrgb: boolean;
+  params: FilmParams;
+  thumbBlob: Blob | null;
+}
+
 /**
  * Abstraction for the Web NC41 Engine (implemented in Phase 2 & 3 with WASM + WebGL2).
  */
@@ -38,4 +57,7 @@ export interface INc41WebEngine {
   setEditorViewport(zoom: number, panX: number, panY: number): EditorViewport;
   exportJpeg(options: WebExportOptions): Promise<Blob>;
   renderThumbnail(options: WebThumbnailOptions): Promise<Blob>;
+  decodeAndRenderThumbnail(
+    options: WebImportProcessOptions
+  ): Promise<WebImportProcessResult>;
 }

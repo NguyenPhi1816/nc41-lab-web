@@ -124,14 +124,22 @@ export async function requestGoogleAccessToken(
     throw new Error('Google Identity Services chưa sẵn sàng.');
   }
 
-  const requiredDriveScope = 'https://www.googleapis.com/auth/drive.file';
-  const scopeSet = new Set([
+  const fallbackScopes = [
     'openid',
     'email',
     'profile',
-    requiredDriveScope,
-    ...(Array.isArray(config.scopes) ? config.scopes : []),
-  ]);
+    'https://www.googleapis.com/auth/drive.file',
+  ];
+  const configuredScopes =
+    Array.isArray(config.scopes) && config.scopes.length > 0
+      ? config.scopes.filter(
+          (scope): scope is string =>
+            typeof scope === 'string' && scope.trim().length > 0
+        )
+      : fallbackScopes;
+  const scopeSet = new Set(
+    configuredScopes.length > 0 ? configuredScopes : fallbackScopes
+  );
 
   return new Promise<GoogleTokenResult>((resolve, reject) => {
     let settled = false;

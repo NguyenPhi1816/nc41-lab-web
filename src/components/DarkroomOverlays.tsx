@@ -11,6 +11,7 @@ import { createPortal } from 'react-dom';
 
 import { AccountSheet } from '@/components/AccountSheet';
 import { BottomSheet } from '@/components/BottomSheet';
+import { DriveImportSheet } from '@/components/DriveImportSheet';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useBackendStore } from '@/store/useBackendStore';
 import { useDarkroomStore } from '@/store/useDarkroomStore';
@@ -158,6 +159,9 @@ export function DarkroomOverlays() {
 
       {/* Account & Google Sign-In Sheet */}
       <AccountSheet />
+
+      {/* Google Drive Picker Import Progress Sheet */}
+      <DriveImportSheet />
 
       {/* Google Drive Re-authentication Modal */}
       <BottomSheet

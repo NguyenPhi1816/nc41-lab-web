@@ -4,6 +4,7 @@ import { requestGoogleAccessToken } from '@/services/googleAuth';
 import {
   ApiError,
   clearAllInMemoryTokens,
+  getInMemoryGoogleToken,
   hasActiveGoogleDriveToken,
   nc41ApiClient,
   registerApiClientHooks,
@@ -42,9 +43,13 @@ interface AuthStoreState {
   triggerDriveReauth: (reason: string) => void;
 
   bootstrapSession: () => Promise<boolean>;
-  fetchGoogleConfig: () => Promise<GoogleAuthConfigResponse>;
+  fetchGoogleConfig: (forceRefresh?: boolean) => Promise<GoogleAuthConfigResponse>;
   signInWithGoogle: () => Promise<boolean>;
   reconnectGoogleDrive: () => Promise<boolean>;
+  ensureGoogleDriveAccessToken: () => Promise<{
+    accessToken: string | null;
+    justSignedIn: boolean;
+  }>;
   refreshProfile: () => Promise<AuthUser | null>;
   updateProfile: (patch: {
     displayName?: string;
@@ -112,9 +117,11 @@ export const useAuthStore = create<AuthStoreState>((set, get) => {
         driveReauthReason: reason,
       }),
 
-    fetchGoogleConfig: async () => {
+    fetchGoogleConfig: async (forceRefresh = false) => {
       const cached = get().googleConfig;
-      if (cached) return cached;
+      if (!forceRefresh && cached?.clientId && cached?.pickerAppId) {
+        return cached;
+      }
       const config = await nc41ApiClient.getGoogleAuthConfig();
       set({ googleConfig: config });
       return config;
@@ -279,6 +286,33 @@ export const useAuthStore = create<AuthStoreState>((set, get) => {
         });
         return false;
       }
+    },
+
+    ensureGoogleDriveAccessToken: async () => {
+      const existingToken = getInMemoryGoogleToken();
+      if (get().isAuthenticated && existingToken) {
+        return { accessToken: existingToken, justSignedIn: false };
+      }
+
+      if (!get().isAuthenticated) {
+        const signedIn = await get().signInWithGoogle();
+        if (!signedIn) {
+          return { accessToken: null, justSignedIn: false };
+        }
+        return {
+          accessToken: getInMemoryGoogleToken(),
+          justSignedIn: true,
+        };
+      }
+
+      const reconnected = await get().reconnectGoogleDrive();
+      if (!reconnected) {
+        return { accessToken: null, justSignedIn: false };
+      }
+      return {
+        accessToken: getInMemoryGoogleToken(),
+        justSignedIn: false,
+      };
     },
 
     refreshProfile: async () => {

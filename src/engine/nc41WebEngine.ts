@@ -1,5 +1,11 @@
 import { fetchAndParseCubeLut, type ParsedCubeLut } from './cubeLutParser';
-import type { INc41WebEngine, WebExportOptions, WebThumbnailOptions } from './nc41Engine.interface';
+import type {
+  INc41WebEngine,
+  WebExportOptions,
+  WebImportProcessOptions,
+  WebImportProcessResult,
+  WebThumbnailOptions,
+} from './nc41Engine.interface';
 import type { DecodedRawBuffer } from './rawDecoder.types';
 import { rawDecoderClient } from './rawDecoderClient';
 import { WebGLFilmRenderer } from './webglFilmRenderer';
@@ -123,6 +129,44 @@ class Nc41WebEngine implements INc41WebEngine {
       quality: 0.85,
       maxEdge: options.maxEdge ?? 480,
     });
+  }
+
+  async decodeAndRenderThumbnail(
+    options: WebImportProcessOptions
+  ): Promise<WebImportProcessResult> {
+    const [decoded, lut] = await Promise.all([
+      rawDecoderClient.decodeFile(
+        options.file,
+        options.fileName,
+        options.halfSize ?? true
+      ),
+      options.lutAssetPath
+        ? fetchAndParseCubeLut(options.lutAssetPath)
+        : Promise.resolve(null),
+    ]);
+
+    const lutExpectsSrgb = lut ? !lut.isLinearInputDefault : true;
+    const params = options.resolveParams({
+      info: decoded.info,
+      lutExpectsSrgb,
+    });
+
+    let thumbBlob: Blob | null = null;
+    try {
+      thumbBlob = await exportJpegWithWebGL2(decoded, lut, params, {
+        quality: 0.85,
+        maxEdge: options.maxEdge ?? 540,
+      });
+    } catch {
+      thumbBlob = null;
+    }
+
+    return {
+      info: decoded.info,
+      lutExpectsSrgb,
+      params,
+      thumbBlob,
+    };
   }
 }
 

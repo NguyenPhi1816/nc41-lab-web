@@ -2,8 +2,13 @@ import { create } from 'zustand';
 
 import { nc41WebEngine } from '@/engine/nc41WebEngine';
 import {
+  loadGooglePickerApi,
+  openGoogleDrivePicker,
+} from '@/services/googlePicker';
+import {
   ApiError,
   filmParamsToApiParams,
+  getInMemoryGoogleToken,
   hasActiveGoogleDriveToken,
   inferPhotoMimeType,
   mapApiPhotoToRecentEdit,
@@ -21,6 +26,7 @@ import {
   ensureServerReady,
   runWithServerReady,
 } from '@/store/useBackendStore';
+import type { DriveImportResponse } from '@/types/api';
 import { PhotoSource, type CustomRecipe, type RecentEdit } from '@/types/darkroom';
 import {
   createFilmParams,
@@ -66,6 +72,39 @@ export interface UploadProgressState {
   active: boolean;
   stage: string;
   percent: number;
+}
+
+export type DriveImportItemStep =
+  | 'queued'
+  | 'copying'
+  | 'processing'
+  | 'done'
+  | 'error';
+
+export interface DriveImportItem {
+  id: string;
+  sourceFileId: string;
+  fileName: string;
+  fileSizeBytes?: number;
+  step: DriveImportItemStep;
+  subStatus?: string;
+  error?: string;
+  errorCode?: number;
+  importedMeta?: DriveImportResponse;
+  createdPhotoId?: string;
+  exifSummary?: string;
+  megapixelsText?: string;
+}
+
+export interface DriveImportSessionState {
+  open: boolean;
+  minimized: boolean;
+  isRunning: boolean;
+  needsGoogleReauth: boolean;
+  recipeToApply: CustomRecipe | null;
+  openFirstInEditor: boolean;
+  items: DriveImportItem[];
+  lastCreatedPhotoId: string | null;
 }
 
 export interface PhotosPaginationMeta {
@@ -175,6 +214,7 @@ interface DarkroomStoreState {
   isSyncingCloud: boolean;
   isLoadingMorePhotos: boolean;
   uploadProgress: UploadProgressState | null;
+  driveImport: DriveImportSessionState | null;
   pendingDriveConfirm: DriveConfirmRequest | null;
   officialLuts: LutEntry[];
   cacheSizeMb: number;
@@ -218,6 +258,14 @@ interface DarkroomStoreState {
     file: File,
     recipeToApply?: CustomRecipe | null
   ) => Promise<boolean>;
+  startGoogleDriveImport: (options?: {
+    recipeToApply?: CustomRecipe | null;
+    openFirstInEditor?: boolean;
+  }) => Promise<boolean>;
+  retryFailedDriveImports: () => Promise<void>;
+  reauthAndResumeDriveImport: () => Promise<void>;
+  setDriveImportMinimized: (minimized: boolean) => void;
+  closeDriveImportSheet: () => void;
   openRecentInEditor: (
     edit: RecentEdit,
     recipeToApply?: CustomRecipe | null
@@ -262,6 +310,392 @@ interface DarkroomStoreState {
 }
 
 const viewerPreviewJobs = new Map<string, Promise<string | null>>();
+
+function formatDriveImportError(err: unknown): {
+  code?: number;
+  isAuthExpired: boolean;
+  message: string;
+} {
+  if (err instanceof ApiError) {
+    if (err.status === 400) {
+      return {
+        code: 400,
+        isAuthExpired: false,
+        message:
+          'File không được hỗ trợ (không phải ảnh/RAW, là SVG, thư mục, Google Docs hoặc đang ở thùng rác).',
+      };
+    }
+    if (err.status === 401 || err.isDriveAuthError) {
+      return {
+        code: 401,
+        isAuthExpired: true,
+        message:
+          'Phiên Google Drive đã hết hạn. Vui lòng đăng nhập lại Google để làm mới phiên.',
+      };
+    }
+    if (err.status === 403) {
+      return {
+        code: 403,
+        isAuthExpired: false,
+        message:
+          'File bị chủ sở hữu tắt quyền sao chép hoặc không đủ quyền truy cập.',
+      };
+    }
+    if (err.status === 413 || err.status === 507) {
+      return {
+        code: 413,
+        isAuthExpired: false,
+        message:
+          'File vượt quá 250 MB hoặc Google Drive đã hết dung lượng trống.',
+      };
+    }
+    return {
+      code: err.status,
+      isAuthExpired: false,
+      message: err.message || `Import thất bại (HTTP ${err.status}).`,
+    };
+  }
+
+  if (err instanceof Error) {
+    return {
+      isAuthExpired: false,
+      message: err.message || 'Không thể xử lý ảnh này.',
+    };
+  }
+
+  return {
+    isAuthExpired: false,
+    message: 'Import ảnh thất bại.',
+  };
+}
+
+async function runDriveImportQueue(
+  get: () => DarkroomStoreState,
+  set: (
+    partial:
+      | Partial<DarkroomStoreState>
+      | ((state: DarkroomStoreState) => Partial<DarkroomStoreState>)
+  ) => void,
+  deps: {
+    resolveLutEntryForStock: (stock: FilmStockId) => LutEntry | null;
+    refreshCacheSize: () => Promise<void>;
+    showToast: (message: string) => void;
+  }
+): Promise<void> {
+  const updateItem = (
+    itemId: string,
+    patch: Partial<DriveImportItem>
+  ): void => {
+    set((state) => {
+      if (!state.driveImport) return {};
+      return {
+        driveImport: {
+          ...state.driveImport,
+          items: state.driveImport.items.map((item) =>
+            item.id === itemId ? { ...item, ...patch } : item
+          ),
+        },
+      };
+    });
+  };
+
+  let createdCountInRun = 0;
+  let failedCountInRun = 0;
+  let pausedForReauth = false;
+  let firstCreatedEdit: RecentEdit | null = null;
+
+  try {
+    const initialSession = get().driveImport;
+    if (!initialSession) return;
+
+    const targetIds = initialSession.items
+      .filter((item) => item.step === 'queued')
+      .map((item) => item.id);
+
+    for (const itemId of targetIds) {
+      const latestSession = get().driveImport;
+      if (!latestSession) break;
+      const item = latestSession.items.find((entry) => entry.id === itemId);
+      if (!item || item.step !== 'queued') continue;
+
+      try {
+        if (!getInMemoryGoogleToken()) {
+          throw new ApiError(
+            401,
+            'Phiên Google Drive đã hết hạn. Vui lòng đăng nhập lại Google.',
+            { isDriveAuthError: true }
+          );
+        }
+
+        // Step 1: Copy original into NC41 Lab/originals (skip if already copied on retry)
+        let imported = item.importedMeta;
+        if (!imported) {
+          updateItem(itemId, {
+            step: 'copying',
+            subStatus: 'Đang sao chép vào NC41 Lab/originals...',
+            error: undefined,
+            errorCode: undefined,
+          });
+          imported = await nc41ApiClient.importDriveFile({
+            sourceFileId: item.sourceFileId,
+            fileName: item.fileName,
+          });
+          updateItem(itemId, {
+            importedMeta: imported,
+            fileName: imported.fileName || item.fileName,
+            fileSizeBytes: imported.fileSizeBytes ?? item.fileSizeBytes,
+          });
+        }
+
+        // Step 2: Stream copy from backend, decode EXIF & render thumbnail
+        updateItem(itemId, {
+          step: 'processing',
+          subStatus: 'Đang tải bản sao từ Drive...',
+        });
+
+        const blob = await nc41ApiClient.fetchDriveFileBlobByPath(
+          imported.downloadPath,
+          imported.driveFileId
+        );
+
+        const resolvedFileName = imported.fileName || item.fileName;
+        const resolvedMimeType =
+          imported.mimeType || inferPhotoMimeType(resolvedFileName, blob.type);
+        const importedFile = new File([blob], resolvedFileName, {
+          type: resolvedMimeType,
+        });
+
+        updateItem(itemId, {
+          step: 'processing',
+          subStatus: 'Đang đọc EXIF & tạo thumbnail...',
+        });
+
+        const recipeToApply = latestSession.recipeToApply;
+        const targetStock =
+          recipeToApply?.filmStock ?? FilmStockId.CLASSIC_NEG;
+        const lutEntry = deps.resolveLutEntryForStock(targetStock);
+        const lutAssetPath = lutEntry?.assetPath ?? null;
+
+        const processed = await nc41WebEngine.decodeAndRenderThumbnail({
+          file: importedFile,
+          fileName: resolvedFileName,
+          lutAssetPath,
+          maxEdge: 540,
+          halfSize: true,
+          resolveParams: ({ info, lutExpectsSrgb }) => {
+            const autoDr =
+              info.dynamicRange >= 350
+                ? DynamicRangeMode.DR400
+                : info.dynamicRange >= 180
+                  ? DynamicRangeMode.DR200
+                  : DynamicRangeMode.DR100;
+
+            const baseWithWb = createFilmParams({
+              dynamicRange: autoDr,
+              wbWhiteR: info.wbWhiteR,
+              wbWhiteG: info.wbWhiteG,
+              wbWhiteB: info.wbWhiteB,
+              wbAmbR: info.wbAmbR,
+              wbAmbG: info.wbAmbG,
+              wbAmbB: info.wbAmbB,
+              lutExpectsSrgb,
+            });
+
+            return recipeToApply
+              ? applyRecipeToFilmParams(recipeToApply, baseWithWb)
+              : baseWithWb;
+          },
+        });
+
+        const exifSummary = processed.info.exifSummary || 'RAW';
+        const megapixelsText = processed.info.megapixelsText || '24MP';
+        const finalParams = processed.params;
+        const thumbBlob = processed.thumbBlob;
+
+        // Step 3: Upload thumbnail ONLY (original is already in NC41 Lab/originals)
+        let thumbnailDriveFileId: string | null = null;
+        let thumbnailMimeType: string | null = null;
+        let thumbnailSizeBytes: number | null = null;
+
+        if (thumbBlob) {
+          updateItem(itemId, {
+            step: 'processing',
+            subStatus: 'Đang tải thumbnail lên Drive...',
+          });
+          const thumbMime = thumbBlob.type || 'image/jpeg';
+          const thumbSession = await nc41ApiClient.createUploadSession({
+            purpose: 'thumbnail',
+            fileName: `thumb_${generateUuid()}.jpg`,
+            mimeType: thumbMime,
+            fileSizeBytes: thumbBlob.size,
+          });
+          const uploadedThumb = await nc41ApiClient.uploadBlobToDriveSession(
+            thumbSession.uploadUrl,
+            thumbBlob,
+            thumbSession.mimeType || thumbMime
+          );
+          thumbnailDriveFileId = uploadedThumb.id;
+          thumbnailMimeType = thumbMime;
+          thumbnailSizeBytes = thumbBlob.size;
+        }
+
+        // Step 4: Save library record via POST /api/v1/photos
+        updateItem(itemId, {
+          step: 'processing',
+          subStatus: 'Đang lưu vào thư viện...',
+        });
+
+        const created = await nc41ApiClient.createPhoto(
+          {
+            displayName: resolvedFileName,
+            exifSummary,
+            megapixelsText,
+            filmStock: targetStock,
+            params: filmParamsToApiParams(finalParams),
+            activeRecipeId: recipeToApply?.id ?? null,
+            source: PhotoSource.IMPORTED,
+            originalDriveFileId: imported.driveFileId,
+            originalFileName: resolvedFileName,
+            originalMimeType: resolvedMimeType,
+            originalSizeBytes:
+              Number.isFinite(imported.fileSizeBytes) &&
+              imported.fileSizeBytes > 0
+                ? imported.fileSizeBytes
+                : importedFile.size,
+            thumbnailDriveFileId,
+            thumbnailMimeType,
+            thumbnailSizeBytes,
+          },
+          { requireDriveToken: true }
+        );
+
+        const rawFileKey = `raw_${created.id}_${resolvedFileName}`;
+        const thumbnailKey = `thumb_${created.id}.jpg`;
+
+        await webDarkroomStorage.saveBinaryFile(rawFileKey, importedFile);
+        if (thumbBlob) {
+          await webDarkroomStorage.saveBinaryFile(thumbnailKey, thumbBlob);
+        }
+
+        const mapped = mapApiPhotoToRecentEdit(created, {
+          id: created.id,
+          rawFileKey,
+          thumbnailKey,
+          displayName: resolvedFileName,
+          exifSummary,
+          megapixelsText,
+          filmStock: targetStock,
+          params: finalParams,
+          activeRecipeId: recipeToApply?.id ?? null,
+          source: PhotoSource.IMPORTED,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          syncedToCloud: true,
+        });
+
+        const nextList = [
+          mapped,
+          ...get().recentEdits.filter((e) => e.id !== mapped.id),
+        ].sort((a, b) => b.updatedAt - a.updatedAt);
+
+        set((state) => ({
+          recentEdits: nextList,
+          photosMeta: {
+            ...state.photosMeta,
+            total: Math.max(state.photosMeta.total + 1, nextList.length),
+          },
+          driveImport: state.driveImport
+            ? {
+                ...state.driveImport,
+                lastCreatedPhotoId: mapped.id,
+              }
+            : null,
+        }));
+        await webDarkroomStorage.saveRecentEdits(nextList);
+
+        if (!firstCreatedEdit) {
+          firstCreatedEdit = mapped;
+        }
+        createdCountInRun += 1;
+
+        updateItem(itemId, {
+          step: 'done',
+          subStatus: undefined,
+          createdPhotoId: mapped.id,
+          exifSummary,
+          megapixelsText,
+          error: undefined,
+          errorCode: undefined,
+        });
+      } catch (err) {
+        const parsed = formatDriveImportError(err);
+        failedCountInRun += 1;
+        updateItem(itemId, {
+          step: 'error',
+          subStatus: undefined,
+          error: parsed.message,
+          errorCode: parsed.code,
+        });
+
+        if (parsed.isAuthExpired) {
+          pausedForReauth = true;
+          // Handle 401 inline in DriveImportSheet without stacking duplicate modals
+          useAuthStore.getState().dismissDriveReauth();
+          set((state) => ({
+            driveImport: state.driveImport
+              ? {
+                  ...state.driveImport,
+                  open: true,
+                  minimized: false,
+                  needsGoogleReauth: true,
+                }
+              : null,
+          }));
+          break;
+        }
+      }
+    }
+  } finally {
+    set((state) => ({
+      driveImport: state.driveImport
+        ? {
+            ...state.driveImport,
+            isRunning: false,
+          }
+        : null,
+    }));
+
+    if (createdCountInRun > 0) {
+      await deps.refreshCacheSize();
+      void useAuthStore.getState().refreshDriveQuota();
+    }
+
+    const finalState = get().driveImport;
+    if (pausedForReauth) {
+      deps.showToast('Phiên Google Drive đã hết hạn. Vui lòng đăng nhập lại.');
+    } else if (createdCountInRun > 0 && failedCountInRun === 0) {
+      deps.showToast(
+        createdCountInRun === 1
+          ? 'Đã import 1 ảnh từ Google Drive'
+          : `Đã import ${createdCountInRun} ảnh từ Google Drive`
+      );
+      if (
+        finalState?.openFirstInEditor &&
+        finalState.items.length === 1 &&
+        firstCreatedEdit
+      ) {
+        set({ driveImport: null });
+        await get().openRecentInEditor(firstCreatedEdit);
+      }
+    } else if (createdCountInRun > 0 && failedCountInRun > 0) {
+      deps.showToast(
+        `Đã import ${createdCountInRun} ảnh, ${failedCountInRun} tệp bị lỗi`
+      );
+    } else if (failedCountInRun > 0) {
+      deps.showToast('Không thể import tệp đã chọn từ Google Drive');
+    }
+  }
+}
 
 export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
   const showToast = (message: string) => {
@@ -870,6 +1304,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
     isSyncingCloud: false,
     isLoadingMorePhotos: false,
     uploadProgress: null,
+    driveImport: null,
     pendingDriveConfirm: null,
     officialLuts: getOfficialLutEntries(),
     cacheSizeMb: 0,
@@ -1342,6 +1777,204 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         recipeToApply,
         isNewImport: true,
       });
+    },
+
+    startGoogleDriveImport: async (options) => {
+      const existingImport = get().driveImport;
+      if (existingImport?.isRunning) {
+        set({
+          driveImport: {
+            ...existingImport,
+            open: true,
+            minimized: false,
+          },
+        });
+        showToast('Đang có tiến trình import từ Google Drive.');
+        return false;
+      }
+
+      const { executed, result } = await runWithServerReady(async () => {
+        const authStore = useAuthStore.getState();
+        const { accessToken, justSignedIn } =
+          await authStore.ensureGoogleDriveAccessToken();
+
+        if (!accessToken) {
+          const authErr = useAuthStore.getState().authError;
+          showToast(
+            authErr ||
+              'Vui lòng đăng nhập Google để import ảnh từ Google Drive.'
+          );
+          return false;
+        }
+
+        if (justSignedIn) {
+          void get().syncAfterLogin({ syncGuestRecipes: true });
+        }
+
+        let config;
+        try {
+          config = await useAuthStore.getState().fetchGoogleConfig();
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          showToast(`Không thể tải cấu hình Google Picker: ${msg}`);
+          return false;
+        }
+
+        const pickerAppId = config.pickerAppId?.trim();
+        if (!pickerAppId) {
+          showToast(
+            'Backend chưa cấu hình pickerAppId cho Google Picker.'
+          );
+          return false;
+        }
+
+        set({ busyMessage: 'Đang mở Google Picker...' });
+        try {
+          await loadGooglePickerApi();
+        } catch (err) {
+          set({ busyMessage: null });
+          const msg = err instanceof Error ? err.message : String(err);
+          showToast(msg);
+          return false;
+        }
+        set({ busyMessage: null });
+
+        let pickedFiles;
+        try {
+          pickedFiles = await openGoogleDrivePicker({
+            pickerAppId,
+            accessToken,
+          });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          showToast(msg);
+          return false;
+        }
+
+        if (!pickedFiles || pickedFiles.length === 0) {
+          return false;
+        }
+
+        const initialItems: DriveImportItem[] = pickedFiles.map((file) => ({
+          id: `${file.id}_${generateUuid()}`,
+          sourceFileId: file.id,
+          fileName: file.name,
+          fileSizeBytes: file.sizeBytes,
+          step: 'queued',
+        }));
+
+        set({
+          driveImport: {
+            open: true,
+            minimized: false,
+            isRunning: true,
+            needsGoogleReauth: false,
+            recipeToApply: options?.recipeToApply ?? null,
+            openFirstInEditor: Boolean(options?.openFirstInEditor),
+            items: initialItems,
+            lastCreatedPhotoId: null,
+          },
+        });
+
+        await runDriveImportQueue(get, set, {
+          resolveLutEntryForStock,
+          refreshCacheSize,
+          showToast,
+        });
+
+        return true;
+      });
+
+      return Boolean(executed && result);
+    },
+
+    retryFailedDriveImports: async () => {
+      const current = get().driveImport;
+      if (!current || current.isRunning) return;
+
+      const hasPending = current.items.some(
+        (item) => item.step === 'error' || item.step === 'queued'
+      );
+      if (!hasPending) return;
+
+      const nextItems: DriveImportItem[] = current.items.map((item) =>
+        item.step === 'error'
+          ? {
+              ...item,
+              step: 'queued',
+              subStatus: undefined,
+              error: undefined,
+              errorCode: undefined,
+            }
+          : item
+      );
+
+      set({
+        driveImport: {
+          ...current,
+          open: true,
+          minimized: false,
+          isRunning: true,
+          needsGoogleReauth: false,
+          items: nextItems,
+        },
+      });
+
+      await runWithServerReady(async () => {
+        await runDriveImportQueue(get, set, {
+          resolveLutEntryForStock,
+          refreshCacheSize,
+          showToast,
+        });
+      });
+    },
+
+    reauthAndResumeDriveImport: async () => {
+      const current = get().driveImport;
+      if (!current || current.isRunning) return;
+
+      await runWithServerReady(async () => {
+        const { accessToken, justSignedIn } =
+          await useAuthStore.getState().ensureGoogleDriveAccessToken();
+        if (!accessToken) {
+          const authErr = useAuthStore.getState().authError;
+          if (authErr) {
+            showToast(authErr);
+          }
+          return;
+        }
+        if (justSignedIn) {
+          void get().syncAfterLogin({ syncGuestRecipes: true });
+        }
+        showToast('Đã làm mới phiên Google Drive');
+        await get().retryFailedDriveImports();
+      });
+    },
+
+    setDriveImportMinimized: (minimized) => {
+      const current = get().driveImport;
+      if (!current) return;
+      set({
+        driveImport: {
+          ...current,
+          minimized,
+        },
+      });
+    },
+
+    closeDriveImportSheet: () => {
+      const current = get().driveImport;
+      if (!current) return;
+      if (current.isRunning) {
+        set({
+          driveImport: {
+            ...current,
+            minimized: true,
+          },
+        });
+        return;
+      }
+      set({ driveImport: null });
     },
 
     openRecentInEditor: async (edit, recipeToApply = null) => {
