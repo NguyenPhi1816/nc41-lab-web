@@ -17,6 +17,10 @@ import {
   webDarkroomStorage,
 } from '@/storage/webDarkroomStorage';
 import { useAuthStore } from '@/store/useAuthStore';
+import {
+  ensureServerReady,
+  runWithServerReady,
+} from '@/store/useBackendStore';
 import { PhotoSource, type CustomRecipe, type RecentEdit } from '@/types/darkroom';
 import {
   createFilmParams,
@@ -297,9 +301,12 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
     }
 
     try {
-      const blob = await nc41ApiClient.fetchDriveFileBlob(
-        edit.originalDriveFileId
+      const { executed, result: blob } = await runWithServerReady(() =>
+        nc41ApiClient.fetchDriveFileBlob(edit.originalDriveFileId!)
       );
+      if (!executed || !blob) {
+        return null;
+      }
       await webDarkroomStorage.saveBinaryFile(edit.rawFileKey, blob);
       await refreshCacheSize();
       return blob;
@@ -427,6 +434,9 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         );
       return null;
     }
+
+    const ready = await ensureServerReady();
+    if (!ready) return null;
 
     const originalMimeType = inferPhotoMimeType(
       options.displayName,
@@ -910,6 +920,8 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
 
     syncAfterLogin: async (options) => {
       if (!isCloudSignedIn()) return;
+      const ready = await ensureServerReady();
+      if (!ready) return;
       set({ isSyncingCloud: true });
       try {
         if (options?.syncGuestRecipes !== false) {
@@ -948,6 +960,8 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
 
     syncFromCloud: async () => {
       if (!isCloudSignedIn()) return;
+      const ready = await ensureServerReady();
+      if (!ready) return;
       set({ isSyncingCloud: true });
       try {
         const [apiRecipes, photosRes] = await Promise.all([
@@ -996,36 +1010,45 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
 
     loadMoreCloudPhotos: async () => {
       if (!isCloudSignedIn() || get().isLoadingMorePhotos) return;
-      const { page, limit, totalPages } = get().photosMeta;
+      const { page, totalPages } = get().photosMeta;
       if (page >= totalPages) return;
 
-      set({ isLoadingMorePhotos: true });
-      try {
-        const nextPage = page + 1;
-        const res = await nc41ApiClient.getPhotos(nextPage, limit);
-        const existingMap = new Map(get().recentEdits.map((e) => [e.id, e]));
-        const nextMapped = res.items.map((item) =>
-          mapApiPhotoToRecentEdit(item, existingMap.get(item.id))
-        );
-        const mergedMap = new Map(get().recentEdits.map((e) => [e.id, e]));
-        for (const item of nextMapped) {
-          mergedMap.set(item.id, item);
-        }
-        const mergedList = Array.from(mergedMap.values()).sort(
-          (a, b) => b.updatedAt - a.updatedAt
-        );
+      await runWithServerReady(async () => {
+        if (!isCloudSignedIn() || get().isLoadingMorePhotos) return;
+        const currentMeta = get().photosMeta;
+        if (currentMeta.page >= currentMeta.totalPages) return;
 
-        set({
-          recentEdits: mergedList,
-          photosMeta: res.meta,
-        });
-        await webDarkroomStorage.saveRecentEdits(mergedList);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        showToast(`Tải thêm ảnh thất bại: ${msg}`);
-      } finally {
-        set({ isLoadingMorePhotos: false });
-      }
+        set({ isLoadingMorePhotos: true });
+        try {
+          const nextPage = currentMeta.page + 1;
+          const res = await nc41ApiClient.getPhotos(
+            nextPage,
+            currentMeta.limit
+          );
+          const existingMap = new Map(get().recentEdits.map((e) => [e.id, e]));
+          const nextMapped = res.items.map((item) =>
+            mapApiPhotoToRecentEdit(item, existingMap.get(item.id))
+          );
+          const mergedMap = new Map(get().recentEdits.map((e) => [e.id, e]));
+          for (const item of nextMapped) {
+            mergedMap.set(item.id, item);
+          }
+          const mergedList = Array.from(mergedMap.values()).sort(
+            (a, b) => b.updatedAt - a.updatedAt
+          );
+
+          set({
+            recentEdits: mergedList,
+            photosMeta: res.meta,
+          });
+          await webDarkroomStorage.saveRecentEdits(mergedList);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          showToast(`Tải thêm ảnh thất bại: ${msg}`);
+        } finally {
+          set({ isLoadingMorePhotos: false });
+        }
+      });
     },
 
     resetToGuestView: async () => {
@@ -1047,29 +1070,38 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
       const target = get().recentEdits.find((e) => e.id === editId);
       if (!target || target.syncedToCloud) return false;
 
-      const rawBlob = await webDarkroomStorage.loadBinaryFile(target.rawFileKey);
-      if (!rawBlob) {
-        showToast('Không tìm thấy file ảnh gốc trong bộ nhớ trình duyệt');
-        return false;
-      }
-      const thumbBlob = await webDarkroomStorage.loadBinaryFile(
-        target.thumbnailKey
-      );
-      const res = await uploadNewPhotoToGoogleDrive({
-        localRecentId: target.id,
-        rawFileKey: target.rawFileKey,
-        thumbnailKey: target.thumbnailKey,
-        fileBlob: rawBlob,
-        thumbBlob,
-        displayName: target.displayName,
-        exifSummary: target.exifSummary,
-        megapixelsText: target.megapixelsText,
-        filmStock: target.filmStock,
-        params: target.params,
-        activeRecipeId: target.activeRecipeId,
-        source: target.source,
+      const { executed, result } = await runWithServerReady(async () => {
+        const latest = get().recentEdits.find((e) => e.id === editId);
+        if (!latest || latest.syncedToCloud) return false;
+
+        const rawBlob = await webDarkroomStorage.loadBinaryFile(
+          latest.rawFileKey
+        );
+        if (!rawBlob) {
+          showToast('Không tìm thấy file ảnh gốc trong bộ nhớ trình duyệt');
+          return false;
+        }
+        const thumbBlob = await webDarkroomStorage.loadBinaryFile(
+          latest.thumbnailKey
+        );
+        const res = await uploadNewPhotoToGoogleDrive({
+          localRecentId: latest.id,
+          rawFileKey: latest.rawFileKey,
+          thumbnailKey: latest.thumbnailKey,
+          fileBlob: rawBlob,
+          thumbBlob,
+          displayName: latest.displayName,
+          exifSummary: latest.exifSummary,
+          megapixelsText: latest.megapixelsText,
+          filmStock: latest.filmStock,
+          params: latest.params,
+          activeRecipeId: latest.activeRecipeId,
+          source: latest.source,
+        });
+        return Boolean(res);
       });
-      return Boolean(res);
+
+      return Boolean(executed && result);
     },
 
     setActiveHomeTab: (tab) => set({ activeHomeTab: tab }),
@@ -1134,8 +1166,20 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
       set({ pendingDriveConfirm: null });
 
       if (pending.type === 'DELETE_PHOTOS') {
-        await executeDeletePhotos(pending.targets);
-        pending.onConfirmed?.();
+        const hasCloud =
+          isCloudSignedIn() &&
+          pending.targets.some((t) =>
+            Boolean(t.syncedToCloud || t.originalDriveFileId)
+          );
+        if (hasCloud) {
+          await runWithServerReady(async () => {
+            await executeDeletePhotos(pending.targets);
+            pending.onConfirmed?.();
+          });
+        } else {
+          await executeDeletePhotos(pending.targets);
+          pending.onConfirmed?.();
+        }
         return;
       }
 
@@ -1149,29 +1193,31 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
             );
           return;
         }
-        set({ busyMessage: 'Đang xóa toàn bộ ảnh trên Google Drive...' });
-        try {
-          const res = await nc41ApiClient.deleteAllPhotos(true);
-          await webDarkroomStorage.clearAll();
-          viewerPreviewJobs.clear();
-          set({
-            recentEdits: [],
-            cacheSizeMb: 0,
-            photosMeta: { page: 1, limit: 20, total: 0, totalPages: 1 },
-          });
-          void useAuthStore.getState().refreshDriveQuota();
-          showToast(
-            `Đã xóa ${res.deletedCount} ảnh khỏi thư viện & Google Drive`
-          );
-          pending.onConfirmed?.();
-        } catch (err) {
-          if (!(err instanceof ApiError && err.isDriveAuthError)) {
-            const msg = err instanceof Error ? err.message : String(err);
-            showToast(`Xóa thư viện thất bại: ${msg}`);
+        await runWithServerReady(async () => {
+          set({ busyMessage: 'Đang xóa toàn bộ ảnh trên Google Drive...' });
+          try {
+            const res = await nc41ApiClient.deleteAllPhotos(true);
+            await webDarkroomStorage.clearAll();
+            viewerPreviewJobs.clear();
+            set({
+              recentEdits: [],
+              cacheSizeMb: 0,
+              photosMeta: { page: 1, limit: 20, total: 0, totalPages: 1 },
+            });
+            void useAuthStore.getState().refreshDriveQuota();
+            showToast(
+              `Đã xóa ${res.deletedCount} ảnh khỏi thư viện & Google Drive`
+            );
+            pending.onConfirmed?.();
+          } catch (err) {
+            if (!(err instanceof ApiError && err.isDriveAuthError)) {
+              const msg = err instanceof Error ? err.message : String(err);
+              showToast(`Xóa thư viện thất bại: ${msg}`);
+            }
+          } finally {
+            set({ busyMessage: null });
           }
-        } finally {
-          set({ busyMessage: null });
-        }
+        });
         return;
       }
 
@@ -1190,67 +1236,72 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
           return;
         }
 
-        set({
-          uploadProgress: {
-            active: true,
-            stage: `Đang cập nhật thumbnail cho ${pending.displayName}...`,
-            percent: 25,
-          },
-        });
-
-        try {
-          const thumbMime = pending.newThumbBlob.type || 'image/jpeg';
-          const session = await nc41ApiClient.createUploadSession({
-            purpose: 'thumbnail',
-            fileName: `thumb_${pending.photoId}_${Date.now()}.jpg`,
-            mimeType: thumbMime,
-            fileSizeBytes: pending.newThumbBlob.size,
+        const { executed } = await runWithServerReady(async () => {
+          set({
+            uploadProgress: {
+              active: true,
+              stage: `Đang cập nhật thumbnail cho ${pending.displayName}...`,
+              percent: 25,
+            },
           });
-          const uploaded = await nc41ApiClient.uploadBlobToDriveSession(
-            session.uploadUrl,
-            pending.newThumbBlob,
-            session.mimeType || thumbMime,
-            (pct) => {
-              set({
-                uploadProgress: {
-                  active: true,
-                  stage: `Đang tải thumbnail mới lên Drive (${pct}%)`,
-                  percent: 25 + Math.round(pct * 0.6),
-                },
-              });
+
+          try {
+            const thumbMime = pending.newThumbBlob.type || 'image/jpeg';
+            const session = await nc41ApiClient.createUploadSession({
+              purpose: 'thumbnail',
+              fileName: `thumb_${pending.photoId}_${Date.now()}.jpg`,
+              mimeType: thumbMime,
+              fileSizeBytes: pending.newThumbBlob.size,
+            });
+            const uploaded = await nc41ApiClient.uploadBlobToDriveSession(
+              session.uploadUrl,
+              pending.newThumbBlob,
+              session.mimeType || thumbMime,
+              (pct) => {
+                set({
+                  uploadProgress: {
+                    active: true,
+                    stage: `Đang tải thumbnail mới lên Drive (${pct}%)`,
+                    percent: 25 + Math.round(pct * 0.6),
+                  },
+                });
+              }
+            );
+
+            const updated = await nc41ApiClient.updatePhoto(pending.photoId, {
+              filmStock: pending.filmStock,
+              params: filmParamsToApiParams(pending.params),
+              activeRecipeId: pending.activeRecipeId,
+              thumbnailDriveFileId: uploaded.id,
+              thumbnailMimeType: thumbMime,
+              thumbnailSizeBytes: pending.newThumbBlob.size,
+              confirmReplaceThumbnail: true,
+            });
+
+            const existingLocal = get().recentEdits.find(
+              (e) => e.id === pending.photoId
+            );
+            const mapped = mapApiPhotoToRecentEdit(updated, existingLocal);
+            const nextList = [
+              mapped,
+              ...get().recentEdits.filter((e) => e.id !== mapped.id),
+            ].sort((a, b) => b.updatedAt - a.updatedAt);
+
+            set({ recentEdits: nextList });
+            await webDarkroomStorage.saveRecentEdits(nextList);
+            void useAuthStore.getState().refreshDriveQuota();
+            showToast('Đã thay thế thumbnail trên Google Drive');
+          } catch (err) {
+            if (!(err instanceof ApiError && err.isDriveAuthError)) {
+              const msg = err instanceof Error ? err.message : String(err);
+              showToast(`Cập nhật thumbnail thất bại: ${msg}`);
             }
-          );
-
-          const updated = await nc41ApiClient.updatePhoto(pending.photoId, {
-            filmStock: pending.filmStock,
-            params: filmParamsToApiParams(pending.params),
-            activeRecipeId: pending.activeRecipeId,
-            thumbnailDriveFileId: uploaded.id,
-            thumbnailMimeType: thumbMime,
-            thumbnailSizeBytes: pending.newThumbBlob.size,
-            confirmReplaceThumbnail: true,
-          });
-
-          const existingLocal = get().recentEdits.find(
-            (e) => e.id === pending.photoId
-          );
-          const mapped = mapApiPhotoToRecentEdit(updated, existingLocal);
-          const nextList = [
-            mapped,
-            ...get().recentEdits.filter((e) => e.id !== mapped.id),
-          ].sort((a, b) => b.updatedAt - a.updatedAt);
-
-          set({ recentEdits: nextList });
-          await webDarkroomStorage.saveRecentEdits(nextList);
-          void useAuthStore.getState().refreshDriveQuota();
-          showToast('Đã thay thế thumbnail trên Google Drive');
-        } catch (err) {
-          if (!(err instanceof ApiError && err.isDriveAuthError)) {
-            const msg = err instanceof Error ? err.message : String(err);
-            showToast(`Cập nhật thumbnail thất bại: ${msg}`);
+          } finally {
+            set({ uploadProgress: null });
+            pending.onDone?.();
           }
-        } finally {
-          set({ uploadProgress: null });
+        });
+        if (!executed) {
           pending.onDone?.();
         }
       }
@@ -1653,15 +1704,22 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
             includeExposure: options.includeExposure,
           });
           if (isCloudSignedIn()) {
-            try {
-              const apiSaved = await nc41ApiClient.updateRecipe(
-                saved.id,
-                mapCustomRecipeToPayload(saved)
-              );
+            const { executed, result: apiSaved } = await runWithServerReady(
+              async () => {
+                try {
+                  return await nc41ApiClient.updateRecipe(
+                    saved.id,
+                    mapCustomRecipeToPayload(saved)
+                  );
+                } catch (err) {
+                  const msg = err instanceof Error ? err.message : String(err);
+                  showToast(`Lưu recipe lên server thất bại: ${msg}`);
+                  return null;
+                }
+              }
+            );
+            if (executed && apiSaved) {
               saved = mapApiRecipeToCustomRecipe(apiSaved);
-            } catch (err) {
-              const msg = err instanceof Error ? err.message : String(err);
-              showToast(`Lưu recipe lên server thất bại: ${msg}`);
             }
           }
           existingList[idx] = saved;
@@ -1675,14 +1733,21 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
             includeExposure: options.includeExposure,
           });
           if (isCloudSignedIn()) {
-            try {
-              const apiSaved = await nc41ApiClient.createRecipe(
-                mapCustomRecipeToPayload(saved)
-              );
+            const { executed, result: apiSaved } = await runWithServerReady(
+              async () => {
+                try {
+                  return await nc41ApiClient.createRecipe(
+                    mapCustomRecipeToPayload(saved)
+                  );
+                } catch (err) {
+                  const msg = err instanceof Error ? err.message : String(err);
+                  showToast(`Lưu recipe lên server thất bại: ${msg}`);
+                  return null;
+                }
+              }
+            );
+            if (executed && apiSaved) {
               saved = mapApiRecipeToCustomRecipe(apiSaved);
-            } catch (err) {
-              const msg = err instanceof Error ? err.message : String(err);
-              showToast(`Lưu recipe lên server thất bại: ${msg}`);
             }
           }
           existingList.unshift(saved);
@@ -1696,14 +1761,21 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
           includeExposure: options.includeExposure,
         });
         if (isCloudSignedIn()) {
-          try {
-            const apiSaved = await nc41ApiClient.createRecipe(
-              mapCustomRecipeToPayload(saved)
-            );
+          const { executed, result: apiSaved } = await runWithServerReady(
+            async () => {
+              try {
+                return await nc41ApiClient.createRecipe(
+                  mapCustomRecipeToPayload(saved)
+                );
+              } catch (err) {
+                const msg = err instanceof Error ? err.message : String(err);
+                showToast(`Lưu recipe lên server thất bại: ${msg}`);
+                return null;
+              }
+            }
+          );
+          if (executed && apiSaved) {
             saved = mapApiRecipeToCustomRecipe(apiSaved);
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err);
-            showToast(`Lưu recipe lên server thất bại: ${msg}`);
           }
         }
         existingList.push(saved);
@@ -1737,29 +1809,43 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         const idx = list.findIndex((r) => r.id === existingId);
         if (idx >= 0) {
           if (isCloudSignedIn()) {
-            try {
-              const apiRes = await nc41ApiClient.updateRecipe(
-                existingId,
-                mapCustomRecipeToPayload(recipe)
-              );
+            const { executed, result: apiRes } = await runWithServerReady(
+              async () => {
+                try {
+                  return await nc41ApiClient.updateRecipe(
+                    existingId,
+                    mapCustomRecipeToPayload(recipe)
+                  );
+                } catch (err) {
+                  const msg = err instanceof Error ? err.message : String(err);
+                  showToast(`Cập nhật server thất bại: ${msg}`);
+                  return null;
+                }
+              }
+            );
+            if (executed && apiRes) {
               finalRecipe = mapApiRecipeToCustomRecipe(apiRes);
-            } catch (err) {
-              const msg = err instanceof Error ? err.message : String(err);
-              showToast(`Cập nhật server thất bại: ${msg}`);
             }
           }
           list[idx] = finalRecipe;
           slotNum = idx + 1;
         } else {
           if (isCloudSignedIn()) {
-            try {
-              const apiRes = await nc41ApiClient.createRecipe(
-                mapCustomRecipeToPayload(recipe)
-              );
+            const { executed, result: apiRes } = await runWithServerReady(
+              async () => {
+                try {
+                  return await nc41ApiClient.createRecipe(
+                    mapCustomRecipeToPayload(recipe)
+                  );
+                } catch (err) {
+                  const msg = err instanceof Error ? err.message : String(err);
+                  showToast(`Lưu recipe lên server thất bại: ${msg}`);
+                  return null;
+                }
+              }
+            );
+            if (executed && apiRes) {
               finalRecipe = mapApiRecipeToCustomRecipe(apiRes);
-            } catch (err) {
-              const msg = err instanceof Error ? err.message : String(err);
-              showToast(`Lưu recipe lên server thất bại: ${msg}`);
             }
           }
           list.push(finalRecipe);
@@ -1767,14 +1853,21 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         }
       } else {
         if (isCloudSignedIn()) {
-          try {
-            const apiRes = await nc41ApiClient.createRecipe(
-              mapCustomRecipeToPayload(recipe)
-            );
+          const { executed, result: apiRes } = await runWithServerReady(
+            async () => {
+              try {
+                return await nc41ApiClient.createRecipe(
+                  mapCustomRecipeToPayload(recipe)
+                );
+              } catch (err) {
+                const msg = err instanceof Error ? err.message : String(err);
+                showToast(`Lưu recipe lên server thất bại: ${msg}`);
+                return null;
+              }
+            }
+          );
+          if (executed && apiRes) {
             finalRecipe = mapApiRecipeToCustomRecipe(apiRes);
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err);
-            showToast(`Lưu recipe lên server thất bại: ${msg}`);
           }
         }
         list.push(finalRecipe);
@@ -1788,93 +1881,126 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
     renameRecipe: async (recipeId, newName) => {
       const trimmed = newName.trim();
       if (!trimmed) return;
+      const persistLocal = async () => {
+        const next = get().recipes.map((r) =>
+          r.id === recipeId ? { ...r, name: trimmed } : r
+        );
+        await webDarkroomStorage.saveRecipes(next);
+        set({ recipes: next });
+        showToast(`Renamed to "${trimmed}"`);
+      };
+
       if (isCloudSignedIn()) {
-        try {
-          await nc41ApiClient.updateRecipe(recipeId, { name: trimmed });
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          showToast(`Đổi tên thất bại: ${msg}`);
-          return;
-        }
+        await runWithServerReady(async () => {
+          try {
+            await nc41ApiClient.updateRecipe(recipeId, { name: trimmed });
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            showToast(`Đổi tên thất bại: ${msg}`);
+            return;
+          }
+          await persistLocal();
+        });
+        return;
       }
-      const next = get().recipes.map((r) =>
-        r.id === recipeId ? { ...r, name: trimmed } : r
-      );
-      await webDarkroomStorage.saveRecipes(next);
-      set({ recipes: next });
-      showToast(`Renamed to "${trimmed}"`);
+
+      await persistLocal();
     },
 
     duplicateRecipe: async (recipe) => {
-      let copy: CustomRecipe = {
-        ...recipe,
-        id: generateUuid(),
-        name: `${recipe.name} Copy`,
-        createdAt: Date.now(),
-      };
-      if (isCloudSignedIn()) {
-        try {
-          const apiRes = await nc41ApiClient.createRecipe(
-            mapCustomRecipeToPayload(copy)
-          );
-          copy = mapApiRecipeToCustomRecipe(apiRes);
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          showToast(`Nhân bản thất bại: ${msg}`);
-          return;
+      const executeDuplicate = async () => {
+        let copy: CustomRecipe = {
+          ...recipe,
+          id: generateUuid(),
+          name: `${recipe.name} Copy`,
+          createdAt: Date.now(),
+        };
+        if (isCloudSignedIn()) {
+          try {
+            const apiRes = await nc41ApiClient.createRecipe(
+              mapCustomRecipeToPayload(copy)
+            );
+            copy = mapApiRecipeToCustomRecipe(apiRes);
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            showToast(`Nhân bản thất bại: ${msg}`);
+            return;
+          }
         }
+        const next = [...get().recipes, copy];
+        await webDarkroomStorage.saveRecipes(next);
+        set({ recipes: next });
+        showToast(`Saved copy to C${next.length}`);
+      };
+
+      if (isCloudSignedIn()) {
+        await runWithServerReady(executeDuplicate);
+        return;
       }
-      const next = [...get().recipes, copy];
-      await webDarkroomStorage.saveRecipes(next);
-      set({ recipes: next });
-      showToast(`Saved copy to C${next.length}`);
+      await executeDuplicate();
     },
 
     deleteRecipe: async (recipeId) => {
-      if (isCloudSignedIn()) {
-        try {
-          await nc41ApiClient.deleteRecipe(recipeId);
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          showToast(`Xóa recipe thất bại: ${msg}`);
-          return;
+      const executeDelete = async () => {
+        if (isCloudSignedIn()) {
+          try {
+            await nc41ApiClient.deleteRecipe(recipeId);
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            showToast(`Xóa recipe thất bại: ${msg}`);
+            return;
+          }
         }
+        const next = get().recipes.filter((r) => r.id !== recipeId);
+        await webDarkroomStorage.saveRecipes(next);
+        set((s) => ({
+          recipes: next,
+          activeEditorSession:
+            s.activeEditorSession.activeRecipeId === recipeId
+              ? { ...s.activeEditorSession, activeRecipeId: null }
+              : s.activeEditorSession,
+        }));
+        showToast('Recipe deleted');
+      };
+
+      if (isCloudSignedIn()) {
+        await runWithServerReady(executeDelete);
+        return;
       }
-      const next = get().recipes.filter((r) => r.id !== recipeId);
-      await webDarkroomStorage.saveRecipes(next);
-      set((s) => ({
-        recipes: next,
-        activeEditorSession:
-          s.activeEditorSession.activeRecipeId === recipeId
-            ? { ...s.activeEditorSession, activeRecipeId: null }
-            : s.activeEditorSession,
-      }));
-      showToast('Recipe deleted');
+      await executeDelete();
     },
 
     saveRecipeFromViewerPhoto: async (edit, name) => {
-      let recipe = createRecipeFromParams({
-        name,
-        filmStock: edit.filmStock,
-        params: edit.params,
-        includeExposure: Math.abs(edit.params.exposureEv) > 0.01,
-      });
-      if (isCloudSignedIn()) {
-        try {
-          const apiRes = await nc41ApiClient.createRecipe(
-            mapCustomRecipeToPayload(recipe)
-          );
-          recipe = mapApiRecipeToCustomRecipe(apiRes);
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          showToast(`Lưu recipe thất bại: ${msg}`);
-          return;
+      const executeSave = async () => {
+        let recipe = createRecipeFromParams({
+          name,
+          filmStock: edit.filmStock,
+          params: edit.params,
+          includeExposure: Math.abs(edit.params.exposureEv) > 0.01,
+        });
+        if (isCloudSignedIn()) {
+          try {
+            const apiRes = await nc41ApiClient.createRecipe(
+              mapCustomRecipeToPayload(recipe)
+            );
+            recipe = mapApiRecipeToCustomRecipe(apiRes);
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            showToast(`Lưu recipe thất bại: ${msg}`);
+            return;
+          }
         }
+        const next = [...get().recipes, recipe];
+        await webDarkroomStorage.saveRecipes(next);
+        set({ recipes: next });
+        showToast(`Saved to C${next.length} "${recipe.name}"`);
+      };
+
+      if (isCloudSignedIn()) {
+        await runWithServerReady(executeSave);
+        return;
       }
-      const next = [...get().recipes, recipe];
-      await webDarkroomStorage.saveRecipes(next);
-      set({ recipes: next });
-      showToast(`Saved to C${next.length} "${recipe.name}"`);
+      await executeSave();
     },
 
     deleteRecentEdits: executeDeletePhotos,

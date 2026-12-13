@@ -17,6 +17,7 @@ import { BottomSheet } from '@/components/BottomSheet';
 import { Nc41Logo } from '@/components/Nc41Logo';
 import { isSafeHttpUrl } from '@/services/googleAuth';
 import { useAuthStore } from '@/store/useAuthStore';
+import { useBackendStore } from '@/store/useBackendStore';
 import { useDarkroomStore } from '@/store/useDarkroomStore';
 
 function formatBytes(bytesLike: number | string | null | undefined): string {
@@ -60,11 +61,15 @@ export function AccountSheet() {
     (s) => s.requestClearAllCloudPhotos
   );
   const showToast = useDarkroomStore((s) => s.showToast);
+  const runWithServerReady = useBackendStore((s) => s.runWithServerReady);
 
   const [editingName, setEditingName] = useState(false);
   const [nameInput, setNameInput] = useState('');
   const [savingName, setSavingName] = useState(false);
   const [uploadingUnsynced, setUploadingUnsynced] = useState(false);
+  const [waitingAction, setWaitingAction] = useState<
+    'signin' | 'reconnect' | 'sync' | 'upload' | 'quota' | null
+  >(null);
 
   const unsyncedEdits = recentEdits.filter(
     (e) => !e.syncedToCloud && !e.originalDriveFileId
@@ -77,43 +82,111 @@ export function AccountSheet() {
   }, [open, isAuthenticated, hasDriveToken, driveQuota, refreshDriveQuota]);
 
   const handleGoogleSignIn = async () => {
-    const ok = await signInWithGoogle();
-    if (ok) {
-      await syncAfterLogin({ syncGuestRecipes: true });
-      showToast('Đã đăng nhập Google & kết nối Google Drive');
+    if (isSigningIn || waitingAction === 'signin') return;
+    setWaitingAction('signin');
+    try {
+      await runWithServerReady(async () => {
+        setWaitingAction(null);
+        const ok = await signInWithGoogle();
+        if (ok) {
+          await syncAfterLogin({ syncGuestRecipes: true });
+          showToast('Đã đăng nhập Google & kết nối Google Drive');
+        }
+      });
+    } finally {
+      setWaitingAction((cur) => (cur === 'signin' ? null : cur));
     }
   };
 
   const handleReconnectDrive = async () => {
-    const ok = await reconnectGoogleDrive();
-    if (ok) {
-      showToast('Đã kết nối lại Google Drive');
-      await syncFromCloud();
+    if (isReconnectingDrive || waitingAction === 'reconnect') return;
+    setWaitingAction('reconnect');
+    try {
+      await runWithServerReady(async () => {
+        setWaitingAction(null);
+        const ok = await reconnectGoogleDrive();
+        if (ok) {
+          showToast('Đã kết nối lại Google Drive');
+          await syncFromCloud();
+        }
+      });
+    } finally {
+      setWaitingAction((cur) => (cur === 'reconnect' ? null : cur));
     }
   };
 
   const handleSaveName = async () => {
     const trimmed = nameInput.trim();
-    if (!trimmed) return;
+    if (!trimmed || savingName) return;
     setSavingName(true);
-    const updated = await updateProfile({ displayName: trimmed });
-    setSavingName(false);
-    if (updated) {
-      setEditingName(false);
-      showToast('Đã cập nhật tên hiển thị');
+    try {
+      await runWithServerReady(async () => {
+        const updated = await updateProfile({ displayName: trimmed });
+        if (updated) {
+          setEditingName(false);
+          showToast('Đã cập nhật tên hiển thị');
+        }
+      });
+    } finally {
+      setSavingName(false);
+    }
+  };
+
+  const handleSyncNow = async () => {
+    if (isSyncingCloud || waitingAction === 'sync') return;
+    setWaitingAction('sync');
+    try {
+      await runWithServerReady(async () => {
+        setWaitingAction(null);
+        await Promise.all([
+          refreshProfile(),
+          syncFromCloud(),
+          refreshDriveQuota(),
+        ]);
+        showToast('Đã đồng bộ dữ liệu tài khoản');
+      });
+    } finally {
+      setWaitingAction((cur) => (cur === 'sync' ? null : cur));
+    }
+  };
+
+  const handleRefreshQuota = async () => {
+    if (waitingAction === 'quota') return;
+    setWaitingAction('quota');
+    try {
+      await runWithServerReady(async () => {
+        setWaitingAction(null);
+        await refreshDriveQuota();
+      });
+    } finally {
+      setWaitingAction((cur) => (cur === 'quota' ? null : cur));
     }
   };
 
   const handleUploadAllUnsynced = async () => {
-    if (unsyncedEdits.length === 0 || uploadingUnsynced) return;
-    setUploadingUnsynced(true);
+    if (
+      unsyncedEdits.length === 0 ||
+      uploadingUnsynced ||
+      waitingAction === 'upload'
+    ) {
+      return;
+    }
+    setWaitingAction('upload');
     try {
-      for (const item of unsyncedEdits) {
-        const ok = await uploadLocalEditToCloud(item.id);
-        if (!ok) break;
-      }
+      await runWithServerReady(async () => {
+        setWaitingAction(null);
+        setUploadingUnsynced(true);
+        try {
+          for (const item of unsyncedEdits) {
+            const ok = await uploadLocalEditToCloud(item.id);
+            if (!ok) break;
+          }
+        } finally {
+          setUploadingUnsynced(false);
+        }
+      });
     } finally {
-      setUploadingUnsynced(false);
+      setWaitingAction((cur) => (cur === 'upload' ? null : cur));
     }
   };
 
@@ -177,11 +250,16 @@ export function AccountSheet() {
 
           <button
             type="button"
-            disabled={isSigningIn}
+            disabled={isSigningIn || waitingAction === 'signin'}
             onClick={() => void handleGoogleSignIn()}
             className="flex w-full items-center justify-center gap-2.5 rounded-2xl bg-white py-3.5 text-sm font-semibold text-black active:opacity-85 disabled:opacity-60"
           >
-            {isSigningIn ? (
+            {waitingAction === 'signin' ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Đang kết nối máy chủ...
+              </>
+            ) : isSigningIn ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
                 Đang xác thực Google...
@@ -323,10 +401,13 @@ export function AccountSheet() {
               {hasDriveToken ? (
                 <button
                   type="button"
-                  onClick={() => void refreshDriveQuota()}
-                  className="font-mono-tech flex items-center gap-1 text-[10px] text-[#9A9A9A] active:text-white"
+                  disabled={waitingAction === 'quota'}
+                  onClick={() => void handleRefreshQuota()}
+                  className="font-mono-tech flex items-center gap-1 text-[10px] text-[#9A9A9A] active:text-white disabled:opacity-50"
                 >
-                  <RefreshCw className="h-3 w-3" />
+                  <RefreshCw
+                    className={`h-3 w-3 ${waitingAction === 'quota' ? 'animate-spin' : ''}`}
+                  />
                   Cập nhật
                 </button>
               ) : (
@@ -345,16 +426,20 @@ export function AccountSheet() {
                 </p>
                 <button
                   type="button"
-                  disabled={isReconnectingDrive}
+                  disabled={
+                    isReconnectingDrive || waitingAction === 'reconnect'
+                  }
                   onClick={() => void handleReconnectDrive()}
                   className="flex w-full items-center justify-center gap-2 rounded-xl bg-white py-2.5 text-xs font-semibold text-black active:opacity-85 disabled:opacity-60"
                 >
-                  {isReconnectingDrive ? (
+                  {isReconnectingDrive || waitingAction === 'reconnect' ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   ) : (
                     <Cloud className="h-3.5 w-3.5" />
                   )}
-                  Kết nối lại Google Drive
+                  {waitingAction === 'reconnect'
+                    ? 'Đang kết nối máy chủ...'
+                    : 'Kết nối lại Google Drive'}
                 </button>
               </div>
             ) : (
@@ -397,12 +482,12 @@ export function AccountSheet() {
           {unsyncedEdits.length > 0 && (
             <button
               type="button"
-              disabled={uploadingUnsynced}
+              disabled={uploadingUnsynced || waitingAction === 'upload'}
               onClick={() => void handleUploadAllUnsynced()}
               className="flex items-center justify-between rounded-xl border border-[#262626] bg-[#1A1A1A] px-3.5 py-3 text-left active:opacity-80 disabled:opacity-50"
             >
               <div className="flex items-center gap-2.5">
-                {uploadingUnsynced ? (
+                {uploadingUnsynced || waitingAction === 'upload' ? (
                   <Loader2 className="h-4 w-4 animate-spin text-white" />
                 ) : (
                   <CloudUpload className="h-4 w-4 text-white" />
@@ -423,19 +508,16 @@ export function AccountSheet() {
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              disabled={isSyncingCloud}
-              onClick={async () => {
-                await Promise.all([
-                  refreshProfile(),
-                  syncFromCloud(),
-                  refreshDriveQuota(),
-                ]);
-                showToast('Đã đồng bộ dữ liệu tài khoản');
-              }}
+              disabled={isSyncingCloud || waitingAction === 'sync'}
+              onClick={() => void handleSyncNow()}
               className="flex items-center justify-center gap-1.5 rounded-xl border border-[#262626] bg-[#1A1A1A] py-2.5 text-xs font-semibold text-white active:opacity-80 disabled:opacity-50"
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${isSyncingCloud ? 'animate-spin' : ''}`}
+                className={`h-3.5 w-3.5 ${
+                  isSyncingCloud || waitingAction === 'sync'
+                    ? 'animate-spin'
+                    : ''
+                }`}
               />
               Đồng bộ ngay
             </button>

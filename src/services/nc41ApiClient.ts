@@ -707,9 +707,23 @@ export function inferPhotoMimeType(fileName: string, fallbackType?: string): str
 // =========================================================================
 
 export const nc41ApiClient = {
-  // Health
-  checkHealth(): Promise<HealthResponse> {
-    return apiRequest<HealthResponse>('/health', { auth: false });
+  // Health (simple GET without custom headers or credentials to avoid preflight)
+  async checkHealth(signal?: AbortSignal): Promise<HealthResponse> {
+    const base = getApiBaseUrl();
+    const url = base.endsWith('/api/v1')
+      ? `${base}/health`
+      : `${base}/api/v1/health`;
+    const res = await fetch(url, {
+      method: 'GET',
+      signal,
+    });
+    if (res.status !== 200) {
+      throw new ApiError(
+        res.status,
+        `Health check failed with HTTP ${res.status}`
+      );
+    }
+    return (await res.json()) as HealthResponse;
   },
 
   // Auth

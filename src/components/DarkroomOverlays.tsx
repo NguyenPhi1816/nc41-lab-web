@@ -1,9 +1,18 @@
-import { AlertTriangle, Cloud, CloudUpload, Loader2 } from 'lucide-react';
+import {
+  AlertTriangle,
+  Cloud,
+  CloudUpload,
+  Loader2,
+  WifiOff,
+  X,
+} from 'lucide-react';
 import { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 
 import { AccountSheet } from '@/components/AccountSheet';
 import { BottomSheet } from '@/components/BottomSheet';
 import { useAuthStore } from '@/store/useAuthStore';
+import { useBackendStore } from '@/store/useBackendStore';
 import { useDarkroomStore } from '@/store/useDarkroomStore';
 
 export function DarkroomOverlays() {
@@ -27,6 +36,11 @@ export function DarkroomOverlays() {
   const isReconnectingDrive = useAuthStore((s) => s.isReconnectingDrive);
   const reconnectGoogleDrive = useAuthStore((s) => s.reconnectGoogleDrive);
   const dismissDriveReauth = useAuthStore((s) => s.dismissDriveReauth);
+
+  const backendNotice = useBackendStore((s) => s.notice);
+  const runWithServerReady = useBackendStore((s) => s.runWithServerReady);
+  const retryPendingAction = useBackendStore((s) => s.retryPendingAction);
+  const dismissBackendNotice = useBackendStore((s) => s.dismissNotice);
 
   useEffect(() => {
     if (!toastMessage) return;
@@ -90,6 +104,58 @@ export function DarkroomOverlays() {
         </div>
       )}
 
+      {backendNotice &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="pointer-events-none fixed inset-x-0 top-14 z-[60] flex justify-center px-4"
+            role="status"
+            aria-live="polite"
+          >
+            <div
+              className={`pointer-events-auto flex w-full max-w-[420px] items-center justify-between gap-3 rounded-2xl border px-3.5 py-2.5 shadow-2xl backdrop-blur-sm ${
+                backendNotice.phase === 'offline'
+                  ? 'border-[#D93F3F]/35 bg-[#141414]/95'
+                  : 'border-[#2A2A2A] bg-[#141414]/95'
+              }`}
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                {backendNotice.phase === 'waking' ? (
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-white" />
+                ) : (
+                  <WifiOff className="h-3.5 w-3.5 shrink-0 text-[#FF8A8A]" />
+                )}
+                <span className="text-xs leading-snug text-[#F0F0F0]">
+                  {backendNotice.message}
+                </span>
+              </div>
+
+              {backendNotice.phase === 'offline' && (
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {backendNotice.canRetry && (
+                    <button
+                      type="button"
+                      onClick={() => void retryPendingAction()}
+                      className="rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-black active:opacity-85"
+                    >
+                      Thử lại
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={dismissBackendNotice}
+                    className="flex h-6 w-6 items-center justify-center rounded-full text-[#9A9A9A] active:bg-[#222222] active:text-white"
+                    aria-label="Đóng thông báo"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
+
       {/* Account & Google Sign-In Sheet */}
       <AccountSheet />
 
@@ -118,12 +184,14 @@ export function DarkroomOverlays() {
             <button
               type="button"
               disabled={isReconnectingDrive}
-              onClick={async () => {
-                const ok = await reconnectGoogleDrive();
-                if (ok) {
-                  showToast('Đã kết nối lại Google Drive');
-                }
-              }}
+              onClick={() =>
+                void runWithServerReady(async () => {
+                  const ok = await reconnectGoogleDrive();
+                  if (ok) {
+                    showToast('Đã kết nối lại Google Drive');
+                  }
+                })
+              }
               className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-white py-3 text-xs font-semibold text-black disabled:opacity-60"
             >
               {isReconnectingDrive && (

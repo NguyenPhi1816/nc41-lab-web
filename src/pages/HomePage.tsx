@@ -22,6 +22,7 @@ import { Nc41Logo } from '@/components/Nc41Logo';
 import { StoredThumbImage } from '@/components/StoredThumbImage';
 import { isSafeHttpUrl } from '@/services/googleAuth';
 import { useAuthStore } from '@/store/useAuthStore';
+import { useBackendStore } from '@/store/useBackendStore';
 import { useDarkroomStore } from '@/store/useDarkroomStore';
 import type { CustomRecipe } from '@/types/darkroom';
 import {
@@ -124,6 +125,7 @@ export function HomePage() {
   const isReconnectingDrive = useAuthStore((s) => s.isReconnectingDrive);
   const setAccountSheetOpen = useAuthStore((s) => s.setAccountSheetOpen);
   const reconnectGoogleDrive = useAuthStore((s) => s.reconnectGoogleDrive);
+  const runWithServerReady = useBackendStore((s) => s.runWithServerReady);
 
   const [actionSheetOpen, setActionSheetOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -260,7 +262,14 @@ export function HomePage() {
           <button
             type="button"
             disabled={isReconnectingDrive}
-            onClick={() => void reconnectGoogleDrive()}
+            onClick={() =>
+              void runWithServerReady(async () => {
+                const ok = await reconnectGoogleDrive();
+                if (ok) {
+                  showToast('Đã kết nối lại Google Drive');
+                }
+              })
+            }
             className="shrink-0 rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-black active:opacity-85 disabled:opacity-50"
           >
             {isReconnectingDrive ? 'Đang nối...' : 'Kết nối'}

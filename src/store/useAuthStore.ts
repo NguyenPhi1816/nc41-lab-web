@@ -10,6 +10,10 @@ import {
   setInMemoryAuthTokens,
   setInMemoryGoogleToken,
 } from '@/services/nc41ApiClient';
+import {
+  ensureServerReady,
+  useBackendStore,
+} from '@/store/useBackendStore';
 import type {
   AuthUser,
   DriveQuotaResponse,
@@ -157,6 +161,11 @@ export const useAuthStore = create<AuthStoreState>((set, get) => {
       if (get().isSigningIn) return false;
       set({ isSigningIn: true, authError: null });
       try {
+        const ready = await ensureServerReady();
+        if (!ready) {
+          set({ isSigningIn: false });
+          return false;
+        }
         const config = await get().fetchGoogleConfig();
         const { accessToken: googleAccessToken, expiresInSec } =
           await requestGoogleAccessToken(config, { prompt: 'consent' });
@@ -220,6 +229,11 @@ export const useAuthStore = create<AuthStoreState>((set, get) => {
       if (get().isReconnectingDrive) return false;
       set({ isReconnectingDrive: true, authError: null });
       try {
+        const ready = await ensureServerReady();
+        if (!ready) {
+          set({ isReconnectingDrive: false });
+          return false;
+        }
         const config = await get().fetchGoogleConfig();
         const emailHint = get().user?.email;
         const { accessToken: googleAccessToken, expiresInSec } =
@@ -308,14 +322,10 @@ export const useAuthStore = create<AuthStoreState>((set, get) => {
     },
 
     checkHealth: async () => {
-      try {
-        const health = await nc41ApiClient.checkHealth();
-        set({ health });
-        return health;
-      } catch {
-        set({ health: null });
-        return null;
-      }
+      const ready = await ensureServerReady();
+      const health = ready ? useBackendStore.getState().health : null;
+      set({ health });
+      return health;
     },
 
     signOut: async () => {

@@ -1,8 +1,9 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 
 import { DarkroomOverlays } from '@/components/DarkroomOverlays';
 import { MobileShell } from '@/components/MobileShell';
+import { useBackendWarmup } from '@/hooks/useBackendWarmup';
 import { EditorPage } from '@/pages/EditorPage';
 import { HomePage } from '@/pages/HomePage';
 import { LibraryPage } from '@/pages/LibraryPage';
@@ -11,6 +12,7 @@ import { RecipeEditorPage } from '@/pages/RecipeEditorPage';
 import { TermsOfServicePage } from '@/pages/TermsOfServicePage';
 import { ViewerPage } from '@/pages/ViewerPage';
 import { useAuthStore } from '@/store/useAuthStore';
+import { useBackendStore } from '@/store/useBackendStore';
 import { useDarkroomStore } from '@/store/useDarkroomStore';
 
 function DarkroomAppShell() {
@@ -33,21 +35,40 @@ export function App() {
   const hydrate = useDarkroomStore((s) => s.hydrate);
   const syncFromCloud = useDarkroomStore((s) => s.syncFromCloud);
   const bootstrapSession = useAuthStore((s) => s.bootstrapSession);
+  const backendStatus = useBackendStore((s) => s.status);
+  const hasBootstrappedSessionRef = useRef(false);
 
+  // Fire-and-forget warm-up on launch; never blocks offline/guest editing
+  useBackendWarmup();
+
+  // Immediately hydrate local recipes & edits from IndexedDB
   useEffect(() => {
+    void hydrate();
+  }, [hydrate]);
+
+  // Silently restore existing session & sync once backend reports ready
+  useEffect(() => {
+    if (backendStatus !== 'ready' || hasBootstrappedSessionRef.current) {
+      return;
+    }
+    hasBootstrappedSessionRef.current = true;
+
     let active = true;
-    const init = async () => {
-      await hydrate();
+    const restore = async () => {
+      if (useAuthStore.getState().isAuthenticated) {
+        return;
+      }
       const restored = await bootstrapSession();
       if (active && restored) {
         await syncFromCloud();
       }
     };
-    void init();
+    void restore();
+
     return () => {
       active = false;
     };
-  }, [hydrate, bootstrapSession, syncFromCloud]);
+  }, [backendStatus, bootstrapSession, syncFromCloud]);
 
   return (
     <BrowserRouter>
