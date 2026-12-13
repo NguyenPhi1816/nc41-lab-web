@@ -11,8 +11,10 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 
 import { BottomSheet } from '@/components/BottomSheet';
+import { Nc41Logo } from '@/components/Nc41Logo';
 import { isSafeHttpUrl } from '@/services/googleAuth';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useDarkroomStore } from '@/store/useDarkroomStore';
@@ -149,11 +151,14 @@ export function AccountSheet() {
       {!isAuthenticated || !user ? (
         <div className="flex flex-col gap-4">
           <div className="rounded-2xl border border-[#262626] bg-[#121212] p-4">
-            <div className="mb-2 flex items-center gap-2.5">
-              <Cloud className="h-4 w-4 text-white" />
-              <p className="text-sm font-semibold text-white">
-                Đồng bộ công thức màu & lưu ảnh trên Drive
-              </p>
+            <div className="mb-3 flex items-center gap-3">
+              <Nc41Logo size="md" />
+              <div>
+                <p className="text-sm font-semibold text-white">NC41 Lab</p>
+                <p className="text-[11px] text-[#8A8A8A]">
+                  Đồng bộ công thức màu & lưu ảnh trên Drive
+                </p>
+              </div>
             </div>
             <p className="text-xs leading-relaxed text-[#9A9A9A]">
               Đăng nhập bằng Google để đồng bộ Custom Recipes và tự động sao lưu
@@ -205,6 +210,26 @@ export function AccountSheet() {
               </>
             )}
           </button>
+
+          <p className="text-center text-[11px] leading-relaxed text-[#7A7A7A]">
+            Khi tiếp tục, bạn đồng ý với{' '}
+            <Link
+              to="/terms"
+              onClick={() => setOpen(false)}
+              className="text-[#C8C8C8] underline underline-offset-4 hover:text-white"
+            >
+              Terms of Service
+            </Link>{' '}
+            và{' '}
+            <Link
+              to="/privacy"
+              onClick={() => setOpen(false)}
+              className="text-[#C8C8C8] underline underline-offset-4 hover:text-white"
+            >
+              Privacy Policy
+            </Link>
+            .
+          </p>
         </div>
       ) : (
         <div className="flex flex-col gap-3.5">
@@ -436,6 +461,24 @@ export function AccountSheet() {
             <LogOut className="h-3.5 w-3.5" />
             Đăng xuất
           </button>
+
+          <div className="flex items-center justify-center gap-3 pt-1 text-[11px] text-[#7A7A7A]">
+            <Link
+              to="/privacy"
+              onClick={() => setOpen(false)}
+              className="underline underline-offset-4 hover:text-white"
+            >
+              Privacy Policy
+            </Link>
+            <span aria-hidden="true">·</span>
+            <Link
+              to="/terms"
+              onClick={() => setOpen(false)}
+              className="underline underline-offset-4 hover:text-white"
+            >
+              Terms of Service
+            </Link>
+          </div>
         </div>
       )}
     </BottomSheet>

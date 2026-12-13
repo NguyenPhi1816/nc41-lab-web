@@ -1,5 +1,4 @@
 import {
-  Aperture,
   Bookmark,
   ChevronDown,
   ChevronRight,
@@ -15,10 +14,11 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 
 import { BottomSheet } from '@/components/BottomSheet';
 import { getFilmCanisterSrc } from '@/components/FilmCanister';
+import { Nc41Logo } from '@/components/Nc41Logo';
 import { StoredThumbImage } from '@/components/StoredThumbImage';
 import { isSafeHttpUrl } from '@/services/googleAuth';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -193,7 +193,7 @@ export function HomePage() {
       {/* Top App Header (matches RN DarkroomHeader) */}
       <header className="flex h-13 shrink-0 items-center justify-between border-b border-[#262626] px-4">
         <div className="flex items-center gap-2.5">
-          <Aperture className="h-5 w-5 text-white" />
+          <Nc41Logo size="sm" />
           <h1 className="text-[17px] font-semibold tracking-tight text-white">
             NC41 Lab
           </h1>
@@ -548,6 +548,23 @@ export function HomePage() {
             </div>
           </div>
         )}
+
+        {/* Public Legal Links Footer (Google OAuth Verification) */}
+        <footer className="mt-8 flex items-center justify-center gap-3 border-t border-[#1F1F1F] px-4 pt-5 text-[11px] text-[#7A7A7A]">
+          <Link
+            to="/privacy"
+            className="underline underline-offset-4 transition-colors hover:text-white"
+          >
+            Privacy Policy
+          </Link>
+          <span aria-hidden="true">·</span>
+          <Link
+            to="/terms"
+            className="underline underline-offset-4 transition-colors hover:text-white"
+          >
+            Terms of Service
+          </Link>
+        </footer>
       </main>
 
       {/* Bottom Navigation Bar (matches RN bottomBar) */}
@@ -812,7 +829,7 @@ export function HomePage() {
       <BottomSheet open={settingsOpen} onClose={() => setSettingsOpen(false)}>
         <div className="flex flex-col gap-3.5">
           <div className="flex items-center gap-2.5">
-            <Aperture className="h-[18px] w-[18px] text-white" />
+            <Nc41Logo size="sm" />
             <h3 className="text-base font-semibold tracking-tight text-white">
               NC41 Lab
             </h3>
@@ -857,6 +874,24 @@ export function HomePage() {
           </div>
 
           <div className="border-t border-[#262626]" />
+
+          <div className="flex items-center justify-center gap-3 text-[11px] text-[#7A7A7A]">
+            <Link
+              to="/privacy"
+              onClick={() => setSettingsOpen(false)}
+              className="underline underline-offset-4 hover:text-white"
+            >
+              Privacy Policy
+            </Link>
+            <span aria-hidden="true">·</span>
+            <Link
+              to="/terms"
+              onClick={() => setSettingsOpen(false)}
+              className="underline underline-offset-4 hover:text-white"
+            >
+              Terms of Service
+            </Link>
+          </div>
 
           <div className="flex gap-2.5">
             <button
