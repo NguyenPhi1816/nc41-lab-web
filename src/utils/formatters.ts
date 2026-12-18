@@ -1,5 +1,6 @@
 import type { CustomRecipe, RecentEdit } from '@/types/darkroom';
 import {
+  createDefaultLightroomAdjustments,
   DYNAMIC_RANGE_META,
   EFFECT_STRENGTH_META,
   FILM_STOCK_META,
@@ -7,6 +8,7 @@ import {
   GRAIN_MODE_META,
   GrainMode,
   GrainSizeMode,
+  ORDERED_HSL_BANDS,
   WhiteBalanceMode,
   type FilmParams,
   type LutEntry,
@@ -76,10 +78,12 @@ export function applyRecipeToFilmParams(
 ): FilmParams {
   return {
     ...current,
-    exposureEv: recipe.includeExposure ? recipe.exposureEv : current.exposureEv,
+    recipeEnabled: true,
+    exposureEv: recipe.includeExposure ? recipe.exposureEv : 0,
     dynamicRange: recipe.dynamicRange,
     highlightTone: recipe.highlightTone,
     shadowTone: recipe.shadowTone,
+    lutStrength: 1.0,
     color: recipe.color,
     colorChromeEffect: recipe.colorChromeEffect,
     colorChromeBlue: recipe.colorChromeBlue,
@@ -93,6 +97,8 @@ export function applyRecipeToFilmParams(
     grain: recipe.grain,
     grainSize: recipe.grainSize,
     showOriginal: false,
+    // Keep independent Lightroom photo adjustments completely intact!
+    lightroom: current.lightroom ?? createDefaultLightroomAdjustments(),
   };
 }
 
@@ -271,11 +277,26 @@ export function groupPhotosByDateLabel(
 }
 
 export function paramsChangedComparedTo(a: FilmParams, b: FilmParams): boolean {
+  const lrA = a.lightroom ?? createDefaultLightroomAdjustments();
+  const lrB = b.lightroom ?? createDefaultLightroomAdjustments();
+
+  const hslDiff = ORDERED_HSL_BANDS.some((band) => {
+    const chA = lrA.hsl[band.id];
+    const chB = lrB.hsl[band.id];
+    return (
+      Math.abs((chA?.hue ?? 0) - (chB?.hue ?? 0)) > 0.01 ||
+      Math.abs((chA?.sat ?? 0) - (chB?.sat ?? 0)) > 0.01 ||
+      Math.abs((chA?.lum ?? 0) - (chB?.lum ?? 0)) > 0.01
+    );
+  });
+
   return (
+    (a.recipeEnabled !== false) !== (b.recipeEnabled !== false) ||
     Math.abs(a.exposureEv - b.exposureEv) > 0.001 ||
     a.dynamicRange !== b.dynamicRange ||
     Math.abs(a.highlightTone - b.highlightTone) > 0.001 ||
     Math.abs(a.shadowTone - b.shadowTone) > 0.001 ||
+    Math.abs((a.lutStrength ?? 1) - (b.lutStrength ?? 1)) > 0.001 ||
     Math.abs(a.color - b.color) > 0.001 ||
     a.colorChromeEffect !== b.colorChromeEffect ||
     a.colorChromeBlue !== b.colorChromeBlue ||
@@ -287,7 +308,34 @@ export function paramsChangedComparedTo(a: FilmParams, b: FilmParams): boolean {
     Math.abs(a.sharpness - b.sharpness) > 0.001 ||
     Math.abs(a.noiseReduction - b.noiseReduction) > 0.001 ||
     a.grain !== b.grain ||
-    a.grainSize !== b.grainSize
+    a.grainSize !== b.grainSize ||
+    Math.abs(lrA.exposure - lrB.exposure) > 0.001 ||
+    Math.abs(lrA.contrast - lrB.contrast) > 0.01 ||
+    Math.abs(lrA.highlights - lrB.highlights) > 0.01 ||
+    Math.abs(lrA.shadows - lrB.shadows) > 0.01 ||
+    Math.abs(lrA.whites - lrB.whites) > 0.01 ||
+    Math.abs(lrA.blacks - lrB.blacks) > 0.01 ||
+    Math.abs(lrA.temp - lrB.temp) > 0.01 ||
+    Math.abs(lrA.tint - lrB.tint) > 0.01 ||
+    Math.abs(lrA.vibrance - lrB.vibrance) > 0.01 ||
+    Math.abs(lrA.saturation - lrB.saturation) > 0.01 ||
+    lrA.bw !== lrB.bw ||
+    hslDiff ||
+    Math.abs(lrA.texture - lrB.texture) > 0.01 ||
+    Math.abs(lrA.clarity - lrB.clarity) > 0.01 ||
+    Math.abs(lrA.dehaze - lrB.dehaze) > 0.01 ||
+    Math.abs(lrA.vignette - lrB.vignette) > 0.01 ||
+    Math.abs(lrA.fade - lrB.fade) > 0.01 ||
+    Math.abs(lrA.grain - lrB.grain) > 0.01 ||
+    Math.abs(lrA.grainSize - lrB.grainSize) > 0.01 ||
+    Math.abs(lrA.sharpening - lrB.sharpening) > 0.01 ||
+    Math.abs(lrA.noiseReduction - lrB.noiseReduction) > 0.01 ||
+    Math.abs(lrA.colorNoiseReduction - lrB.colorNoiseReduction) > 0.01 ||
+    lrA.rotation !== lrB.rotation ||
+    Math.abs(lrA.straighten - lrB.straighten) > 0.01 ||
+    lrA.flipH !== lrB.flipH ||
+    lrA.flipV !== lrB.flipV ||
+    lrA.cropAspect !== lrB.cropAspect
   );
 }
 

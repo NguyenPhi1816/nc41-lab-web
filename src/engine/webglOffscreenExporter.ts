@@ -2,6 +2,7 @@ import type { ParsedCubeLut } from './cubeLutParser';
 import type { DecodedRawBuffer } from './rawDecoder.types';
 import {
   bindFilmParamsUniforms,
+  computeFrameGeometry,
   createFilmProgram,
   createQuadVao,
   uploadLut3DTexture,
@@ -25,8 +26,9 @@ export async function exportJpegWithWebGL2(
   params: FilmParams,
   options: OffscreenWebExportOptions = {}
 ): Promise<Blob> {
-  let outW = decoded.width;
-  let outH = decoded.height;
+  const geom = computeFrameGeometry(decoded.width, decoded.height, params);
+  let outW = geom.effWidth;
+  let outH = geom.effHeight;
 
   const targetAspect = options.targetAspectRatio;
   if (targetAspect && targetAspect > 0) {
@@ -93,7 +95,7 @@ export async function exportJpegWithWebGL2(
       lutTex = uploadLut3DTexture(gl, null, lut);
     }
 
-    const srcAspect = decoded.width / decoded.height;
+    const srcAspect = geom.outputAspect;
     const dstAspect = outW / outH;
     const zoom = Math.max(1, options.cropZoom ?? 1);
     const fitX = srcAspect > dstAspect ? srcAspect / dstAspect : 1;

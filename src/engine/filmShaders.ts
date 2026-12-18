@@ -24,6 +24,7 @@ uniform sampler2D uImage;
 uniform sampler3D uLutTex;
 uniform vec2 uTexelSize;
 
+uniform int uRecipeEnabled;
 uniform int uHasLut;
 uniform float uLutSize;
 uniform float uLutStrength;
@@ -31,7 +32,7 @@ uniform int uLutExpectsSrgb;
 uniform int uInputIsSrgb;
 uniform int uShowOriginal;
 
-// X-Processor 5 IQ Uniforms
+// Stage 1: Fujifilm X-Processor 5 Recipe Uniforms
 uniform float uExposureEv;
 uniform int uWbMode;            // 0 = Auto, 1 = White Priority, 2 = Ambiance Priority, 3 = Kelvin
 uniform float uWbKelvin;        // 2500.0 .. 10000.0
@@ -51,6 +52,40 @@ uniform float uNoiseReduction;  // -4 .. +4
 uniform int uGrainMode;         // 0 = Off, 1 = Weak, 2 = Strong
 uniform int uGrainSize;         // 0 = Small, 1 = Large
 
+// Stage 2: Independent Lightroom Photo-Editing Uniforms
+uniform float uLrExposure;           // -5.0 .. +5.0 EV
+uniform float uLrContrast;           // -100 .. +100
+uniform float uLrHighlights;         // -100 .. +100
+uniform float uLrShadows;            // -100 .. +100
+uniform float uLrWhites;             // -100 .. +100
+uniform float uLrBlacks;             // -100 .. +100
+uniform float uLrTemp;               // -100 .. +100
+uniform float uLrTint;               // -100 .. +100
+uniform float uLrVibrance;           // -100 .. +100
+uniform float uLrSaturation;         // -100 .. +100
+uniform int uLrBw;                   // 0 or 1
+uniform int uLrHasHsl;               // 0 or 1
+uniform vec3 uLrHsl[8];              // [hue, sat, lum] in -100..+100 for 8 color bands
+uniform float uLrTexture;            // -100 .. +100
+uniform float uLrClarity;            // -100 .. +100
+uniform float uLrDehaze;             // -100 .. +100
+uniform float uLrVignette;           // -100 .. +100
+uniform float uLrFade;               // 0 .. 100
+uniform float uLrGrain;              // 0 .. 100
+uniform float uLrGrainSize;          // 0 .. 100
+uniform float uLrSharpening;         // 0 .. 150
+uniform float uLrNoiseReduction;     // 0 .. 100
+uniform float uLrColorNoiseReduction;// 0 .. 100
+
+// Geometry / Crop Uniforms
+uniform int uRotation;               // 0 = 0, 1 = 90 CW, 2 = 180, 3 = 270 CW
+uniform float uStraightenRad;        // radians (-45 deg .. +45 deg)
+uniform float uStraightenScale;      // >= 1.0 auto-inscribed scale to avoid black corners
+uniform float uFrameAspect;          // output cropped width / height
+uniform int uFlipH;                  // 0 or 1
+uniform int uFlipV;                  // 0 or 1
+uniform vec2 uCropUvScale;           // (0, 1] scale inside oriented frame
+
 const vec3 LUMA_WEIGHTS = vec3(0.2126, 0.7152, 0.0722);
 
 float getLuma(vec3 c) {
@@ -69,6 +104,32 @@ vec3 srgbToLinear(vec3 c) {
     vec3 lo = clamped / 12.92;
     vec3 hi = pow((clamped + 0.055) / 1.055, vec3(2.4));
     return mix(lo, hi, step(vec3(0.04045), clamped));
+}
+
+vec2 transformFrameUvToSource(vec2 frameUv) {
+    vec2 uv = frameUv;
+
+    if (abs(uStraightenRad) > 0.0005) {
+        vec2 p = uv - 0.5;
+        vec2 q = vec2(p.x * uFrameAspect, p.y);
+        float c = cos(-uStraightenRad);
+        float s = sin(-uStraightenRad);
+        vec2 rot = vec2(q.x * c - q.y * s, q.x * s + q.y * c) / max(uStraightenScale, 1.0);
+        uv = vec2(rot.x / max(uFrameAspect, 0.001), rot.y) + 0.5;
+    }
+
+    if (uFlipH == 1) uv.x = 1.0 - uv.x;
+    if (uFlipV == 1) uv.y = 1.0 - uv.y;
+    uv = (uv - 0.5) * uCropUvScale + 0.5;
+
+    if (uRotation == 1) {
+        return vec2(uv.y, 1.0 - uv.x);
+    } else if (uRotation == 2) {
+        return vec2(1.0 - uv.x, 1.0 - uv.y);
+    } else if (uRotation == 3) {
+        return vec2(1.0 - uv.y, uv.x);
+    }
+    return uv;
 }
 
 vec3 kelvinToLinearRgb(float kelvin) {
@@ -110,7 +171,53 @@ float rgbToHue(vec3 c) {
     return h < 0.0 ? h + 1.0 : h;
 }
 
-vec3 applyExposureAndWb(vec3 lin) {
+vec3 rgbToHsl(vec3 c) {
+    float cMax = max(c.r, max(c.g, c.b));
+    float cMin = min(c.r, min(c.g, c.b));
+    float l = 0.5 * (cMax + cMin);
+    float d = cMax - cMin;
+    if (d < 0.00001) {
+        return vec3(0.0, 0.0, l);
+    }
+    float s = (l > 0.5) ? (d / max(2.0 - cMax - cMin, 0.0001)) : (d / max(cMax + cMin, 0.0001));
+    float h = rgbToHue(c);
+    return vec3(h, s, l);
+}
+
+float hueToChannel(float p, float q, float t) {
+    float tt = fract(t);
+    if (tt < 1.0 / 6.0) return p + (q - p) * 6.0 * tt;
+    if (tt < 0.5) return q;
+    if (tt < 2.0 / 3.0) return p + (q - p) * (2.0 / 3.0 - tt) * 6.0;
+    return p;
+}
+
+vec3 hslToRgb(vec3 hsl) {
+    float h = fract(hsl.x);
+    float s = clamp(hsl.y, 0.0, 1.0);
+    float l = clamp(hsl.z, 0.0, 1.0);
+    if (s < 0.0001) return vec3(l);
+    float q = (l < 0.5) ? (l * (1.0 + s)) : (l + s - l * s);
+    float p = 2.0 * l - q;
+    return vec3(
+        hueToChannel(p, q, h + 1.0 / 3.0),
+        hueToChannel(p, q, h),
+        hueToChannel(p, q, h - 1.0 / 3.0)
+    );
+}
+
+// =========================================================================
+// Stage 1 Helpers: Fujifilm Recipe Pipeline
+// =========================================================================
+
+vec3 sampleNeutralLinear(vec2 uv) {
+    if (uInputIsSrgb != 0) {
+        return clamp(texture(uImage, uv).rgb, 0.0, 1.0);
+    }
+    return max(texture(uImage, uv).rgb * exp2(1.0), vec3(0.0));
+}
+
+vec3 applyRecipeExposureAndWb(vec3 lin) {
     float totalEv = (uInputIsSrgb != 0) ? uExposureEv : (uExposureEv + 1.0);
     vec3 c = lin * exp2(totalEv);
 
@@ -168,8 +275,8 @@ vec3 applyDynamicRange(vec3 lin) {
     return mix(lifted, compressed, step(vec3(knee), lifted));
 }
 
-vec3 sampleLinearWithNr(vec2 uv) {
-    vec3 center = applyDynamicRange(applyExposureAndWb(texture(uImage, uv).rgb));
+vec3 sampleRecipeLinearWithNr(vec2 uv) {
+    vec3 center = applyDynamicRange(applyRecipeExposureAndWb(texture(uImage, uv).rgb));
     if (uNoiseReduction <= -3.5) {
         return center;
     }
@@ -188,7 +295,7 @@ vec3 sampleLinearWithNr(vec2 uv) {
     );
 
     for (int i = 0; i < 8; i++) {
-        vec3 s = applyDynamicRange(applyExposureAndWb(texture(uImage, uv + offsets[i] * uTexelSize).rgb));
+        vec3 s = applyDynamicRange(applyRecipeExposureAndWb(texture(uImage, uv + offsets[i] * uTexelSize).rgb));
         float diff = abs(getLuma(s) - centerLuma);
         float rangeW = exp(-(diff * diff) / (2.0 * sigmaRange * sigmaRange));
         float spatialW = (abs(offsets[i].x) + abs(offsets[i].y) > 1.5) ? 0.5 : 0.85;
@@ -199,15 +306,14 @@ vec3 sampleLinearWithNr(vec2 uv) {
     return accum / wSum;
 }
 
-vec3 apply3DLut(vec3 color) {
+vec3 apply3DLutFull(vec3 color) {
     if (uHasLut == 0 || uLutSize < 2.0) return color;
     vec3 clamped = clamp(color, 0.0, 1.0);
     vec3 lutCoord = (clamped * (uLutSize - 1.0) + 0.5) / uLutSize;
-    vec3 graded = texture(uLutTex, lutCoord).rgb;
-    return mix(color, graded, uLutStrength);
+    return texture(uLutTex, lutCoord).rgb;
 }
 
-vec3 applyToneAndColor(vec3 srgb) {
+vec3 applyRecipeToneAndColor(vec3 srgb) {
     float luma = getLuma(srgb);
 
     float wShadow = smoothstep(0.58, 0.05, luma) * smoothstep(0.0, 0.08, luma);
@@ -272,7 +378,7 @@ vec3 applyToneAndColor(vec3 srgb) {
     return toned;
 }
 
-vec3 applyClarity(vec3 baseColor, vec2 uv) {
+vec3 applyRecipeClarity(vec3 baseColor, vec2 uv) {
     if (abs(uClarity) < 0.05) return baseColor;
 
     float aspect = uTexelSize.y / max(uTexelSize.x, 1e-6);
@@ -286,14 +392,14 @@ vec3 applyClarity(vec3 baseColor, vec2 uv) {
         vec2( 0.707, -0.707), vec2(-0.707, -0.707)
     );
 
-    vec3 centerSrgb = linearToSrgb(applyDynamicRange(applyExposureAndWb(texture(uImage, uv).rgb)));
+    vec3 centerSrgb = linearToSrgb(applyDynamicRange(applyRecipeExposureAndWb(texture(uImage, uv).rgb)));
     float centerL = getLuma(centerSrgb);
 
     vec3 blurAccum = vec3(0.0);
     float wSum = 0.0;
     for (int i = 0; i < 8; i++) {
-        vec3 s1 = linearToSrgb(applyDynamicRange(applyExposureAndWb(texture(uImage, uv + dirs[i] * rInner).rgb)));
-        vec3 s2 = linearToSrgb(applyDynamicRange(applyExposureAndWb(texture(uImage, uv + dirs[i] * rOuter).rgb)));
+        vec3 s1 = linearToSrgb(applyDynamicRange(applyRecipeExposureAndWb(texture(uImage, uv + dirs[i] * rInner).rgb)));
+        vec3 s2 = linearToSrgb(applyDynamicRange(applyRecipeExposureAndWb(texture(uImage, uv + dirs[i] * rOuter).rgb)));
         blurAccum += s1 * 1.0 + s2 * 0.65;
         wSum += 1.65;
     }
@@ -317,14 +423,14 @@ vec3 applyClarity(vec3 baseColor, vec2 uv) {
     }
 }
 
-vec3 applySharpness(vec3 baseColor, vec2 uv) {
+vec3 applyRecipeSharpness(vec3 baseColor, vec2 uv) {
     if (abs(uSharpness) < 0.05) return baseColor;
 
-    float cL = getLuma(linearToSrgb(applyExposureAndWb(texture(uImage, uv).rgb)));
-    float nL = getLuma(linearToSrgb(applyExposureAndWb(texture(uImage, uv + vec2(0.0, -uTexelSize.y)).rgb)));
-    float sL = getLuma(linearToSrgb(applyExposureAndWb(texture(uImage, uv + vec2(0.0,  uTexelSize.y)).rgb)));
-    float eL = getLuma(linearToSrgb(applyExposureAndWb(texture(uImage, uv + vec2( uTexelSize.x, 0.0)).rgb)));
-    float wL = getLuma(linearToSrgb(applyExposureAndWb(texture(uImage, uv + vec2(-uTexelSize.x, 0.0)).rgb)));
+    float cL = getLuma(linearToSrgb(applyRecipeExposureAndWb(texture(uImage, uv).rgb)));
+    float nL = getLuma(linearToSrgb(applyRecipeExposureAndWb(texture(uImage, uv + vec2(0.0, -uTexelSize.y)).rgb)));
+    float sL = getLuma(linearToSrgb(applyRecipeExposureAndWb(texture(uImage, uv + vec2(0.0,  uTexelSize.y)).rgb)));
+    float eL = getLuma(linearToSrgb(applyRecipeExposureAndWb(texture(uImage, uv + vec2( uTexelSize.x, 0.0)).rgb)));
+    float wL = getLuma(linearToSrgb(applyRecipeExposureAndWb(texture(uImage, uv + vec2(-uTexelSize.x, 0.0)).rgb)));
 
     float blurL = (nL + sL + eL + wL) * 0.25;
     float detail = cL - blurL;
@@ -353,7 +459,7 @@ float smoothNoise(vec2 p) {
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
-vec3 applyFilmGrain(vec3 color, vec2 uv) {
+vec3 applyRecipeFilmGrain(vec3 color, vec2 uv) {
     if (uGrainMode == 0) return color;
 
     float aspect = uTexelSize.x / max(uTexelSize.y, 1e-6);
@@ -378,21 +484,16 @@ vec3 applyFilmGrain(vec3 color, vec2 uv) {
     return clamp(color + vec3(organicNoise * strength * (0.25 + 0.75 * midtoneMask)), 0.0, 1.0);
 }
 
-void main() {
-    if (uShowOriginal == 1) {
-        if (uInputIsSrgb != 0) {
-            fragColor = vec4(linearToSrgb(clamp(texture(uImage, vTexCoord).rgb, 0.0, 1.0)), 1.0);
-            return;
-        }
-        vec3 origLin = texture(uImage, vTexCoord).rgb * exp2(1.0);
-        fragColor = vec4(linearToSrgb(origLin), 1.0);
-        return;
+vec3 evaluateRecipeLayer(vec2 srcUv, vec2 frameUv) {
+    vec3 neutralSrgb = linearToSrgb(sampleNeutralLinear(srcUv));
+    if (uRecipeEnabled == 0 || uLutStrength <= 0.001) {
+        return neutralSrgb;
     }
 
-    vec3 linearImg = sampleLinearWithNr(vTexCoord);
-
-    vec3 graded;
+    vec3 linearImg = sampleRecipeLinearWithNr(srcUv);
     vec3 srgbBase = linearToSrgb(linearImg);
+    vec3 graded;
+
     if (uHasLut == 0 || uLutSize < 2.0) {
         graded = srgbBase;
     } else if (uInputIsSrgb != 0) {
@@ -410,24 +511,354 @@ void main() {
                 float denom = max(maxC - targetLuma, 0.001);
                 scaled = vec3(targetLuma) + (scaled - vec3(targetLuma)) * ((1.0 - targetLuma) / denom);
             }
-            graded = mix(srgbBase, clamp(scaled, 0.0, 1.0), uLutStrength);
+            graded = clamp(scaled, 0.0, 1.0);
         } else {
-            graded = mix(srgbBase, lutOut, uLutStrength);
+            graded = lutOut;
         }
     } else if (uLutExpectsSrgb == 1) {
-        graded = apply3DLut(srgbBase);
+        graded = apply3DLutFull(srgbBase);
     } else {
         vec3 clampedLin = clamp(linearImg, 0.0, 1.0);
         vec3 lutCoord = (clampedLin * (uLutSize - 1.0) + 0.5) / uLutSize;
-        vec3 lutOutSrgb = texture(uLutTex, lutCoord).rgb;
-        graded = mix(srgbBase, lutOutSrgb, uLutStrength);
+        graded = texture(uLutTex, lutCoord).rgb;
     }
 
-    vec3 toned = applyToneAndColor(graded);
-    vec3 clarified = applyClarity(toned, vTexCoord);
-    vec3 sharpened = applySharpness(clarified, vTexCoord);
-    vec3 finalColor = applyFilmGrain(sharpened, vTexCoord);
+    vec3 recipeColor = applyRecipeToneAndColor(graded);
+    recipeColor = applyRecipeClarity(recipeColor, srcUv);
+    recipeColor = applyRecipeSharpness(recipeColor, srcUv);
+    recipeColor = applyRecipeFilmGrain(recipeColor, frameUv);
 
-    fragColor = vec4(finalColor, 1.0);
+    return mix(neutralSrgb, recipeColor, clamp(uLutStrength, 0.0, 1.0));
+}
+
+// =========================================================================
+// Stage 2 Helpers: Pure Lightroom Photo Editing Pipeline
+// =========================================================================
+
+vec3 applyLrNoiseReduction(vec3 baseSrgb, vec2 srcUv) {
+    if (uLrNoiseReduction < 0.5 && uLrColorNoiseReduction < 0.5) {
+        return baseSrgb;
+    }
+
+    vec3 centerRaw = linearToSrgb(sampleNeutralLinear(srcUv));
+    float centerL = getLuma(centerRaw);
+
+    float lumaStr = clamp(uLrNoiseReduction / 100.0, 0.0, 1.0);
+    float chromaStr = clamp(uLrColorNoiseReduction / 100.0, 0.0, 1.0);
+    float sigmaL = mix(0.02, 0.14, lumaStr);
+    float sigmaC = mix(0.05, 0.28, chromaStr);
+
+    vec2 offsets[8] = vec2[8](
+        vec2(-1.0, -1.0), vec2(0.0, -1.0), vec2(1.0, -1.0),
+        vec2(-1.0,  0.0),                  vec2(1.0,  0.0),
+        vec2(-1.0,  1.0), vec2(0.0,  1.0), vec2(1.0,  1.0)
+    );
+
+    vec3 lumaAccum = centerRaw;
+    float lumaW = 1.0;
+    vec3 chromaAccum = centerRaw;
+    float chromaW = 1.0;
+
+    for (int i = 0; i < 8; i++) {
+        vec3 s = linearToSrgb(sampleNeutralLinear(srcUv + offsets[i] * uTexelSize * 1.25));
+        float diff = abs(getLuma(s) - centerL);
+        float spW = (abs(offsets[i].x) + abs(offsets[i].y) > 1.5) ? 0.55 : 0.9;
+        if (lumaStr > 0.005) {
+            float rw = exp(-(diff * diff) / (2.0 * sigmaL * sigmaL));
+            float w = rw * spW * lumaStr;
+            lumaAccum += s * w;
+            lumaW += w;
+        }
+        if (chromaStr > 0.005) {
+            float rw = exp(-(diff * diff) / (2.0 * sigmaC * sigmaC));
+            float w = rw * spW * chromaStr;
+            chromaAccum += s * w;
+            chromaW += w;
+        }
+    }
+
+    vec3 result = baseSrgb;
+    if (lumaStr > 0.005) {
+        vec3 smoothL = lumaAccum / lumaW;
+        float deltaL = getLuma(smoothL) - centerL;
+        result = clamp(result + vec3(deltaL * 0.85), 0.0, 1.0);
+    }
+    if (chromaStr > 0.005) {
+        vec3 smoothC = chromaAccum / chromaW;
+        vec3 origChroma = centerRaw - vec3(centerL);
+        vec3 smoothChroma = smoothC - vec3(getLuma(smoothC));
+        result = clamp(result + (smoothChroma - origChroma) * chromaStr, 0.0, 1.0);
+    }
+    return result;
+}
+
+vec3 applyLrExposureAndWb(vec3 srgb) {
+    if (abs(uLrExposure) < 0.005 && abs(uLrTemp) < 0.5 && abs(uLrTint) < 0.5) {
+        return srgb;
+    }
+
+    vec3 lin = srgbToLinear(srgb);
+
+    if (abs(uLrExposure) >= 0.005) {
+        lin *= exp2(uLrExposure);
+    }
+
+    if (abs(uLrTemp) >= 0.5 || abs(uLrTint) >= 0.5) {
+        float t = uLrTemp / 100.0;
+        float tn = uLrTint / 100.0;
+        vec3 wbGain = vec3(
+            exp2(t * 0.42 + tn * 0.14),
+            exp2(-tn * 0.28),
+            exp2(-t * 0.44 + tn * 0.14)
+        );
+        float norm = max(getLuma(wbGain), 0.001);
+        lin *= (wbGain / norm);
+    }
+
+    // Soft highlight roll-off above 1.0 so lifted exposure looks photographic
+    vec3 excess = max(lin - 0.92, vec3(0.0));
+    vec3 rolled = 0.92 + (1.0 - 0.92) * (excess / (excess + 0.25));
+    lin = mix(lin, rolled, step(vec3(0.92), lin));
+
+    return linearToSrgb(clamp(lin, 0.0, 1.0));
+}
+
+vec3 applyLrTone(vec3 srgb) {
+    vec3 c = srgb;
+
+    // Contrast (smooth S-curve around mid-gray)
+    if (abs(uLrContrast) > 0.5) {
+        float cn = uLrContrast / 100.0;
+        float factor = (cn >= 0.0) ? (1.0 + cn * 0.72) : (1.0 + cn * 0.55);
+        c = clamp(vec3(0.5) + (c - vec3(0.5)) * factor, 0.0, 1.0);
+    }
+
+    // Highlights & Shadows (true Lightroom polarity: +Highlights brightens, +Shadows lifts)
+    if (abs(uLrHighlights) > 0.5 || abs(uLrShadows) > 0.5) {
+        float l = getLuma(c);
+        float wHigh = smoothstep(0.40, 0.96, l) * (1.0 - smoothstep(0.96, 1.0, l) * 0.35);
+        float wShad = smoothstep(0.58, 0.04, l) * smoothstep(0.0, 0.05, l);
+        float highDelta = (uLrHighlights / 100.0) * 0.28 * wHigh;
+        float shadDelta = (uLrShadows / 100.0) * 0.32 * wShad;
+        float targetL = clamp(l + highDelta + shadDelta, 0.0, 1.0);
+        float ratio = (l > 0.001) ? (targetL / l) : 1.0;
+        c = clamp(mix(c + (targetL - l), c * ratio, 0.60), 0.0, 1.0);
+    }
+
+    // Whites & Blacks endpoints
+    if (abs(uLrWhites) > 0.5 || abs(uLrBlacks) > 0.5) {
+        float l = getLuma(c);
+        float wMask = smoothstep(0.52, 1.0, l);
+        float bMask = smoothstep(0.48, 0.0, l);
+        float wDelta = (uLrWhites / 100.0) * 0.25 * wMask;
+        float bDelta = (uLrBlacks / 100.0) * 0.24 * bMask;
+        float targetL = clamp(l + wDelta + bDelta, 0.0, 1.0);
+        float ratio = (l > 0.001) ? (targetL / l) : 1.0;
+        c = clamp(mix(c + (targetL - l), c * ratio, 0.55), 0.0, 1.0);
+    }
+
+    return c;
+}
+
+float hueBandWeight(float h, float center, float halfWidth) {
+    float dist = abs(h - center);
+    dist = min(dist, 1.0 - dist);
+    if (dist >= halfWidth) return 0.0;
+    float t = 1.0 - (dist / halfWidth);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+vec3 applyLrColorAndHsl(vec3 srgb) {
+    vec3 c = srgb;
+
+    // Vibrance (smart saturation protecting skin tones & already saturated colors)
+    if (abs(uLrVibrance) > 0.5) {
+        float cMax = max(c.r, max(c.g, c.b));
+        float cMin = min(c.r, min(c.g, c.b));
+        float sat = cMax - cMin;
+        float h = rgbToHue(c);
+        float skinProtect = 1.0 - 0.45 * hueBandWeight(h, 0.075, 0.09);
+        float v = uLrVibrance / 100.0;
+        float satMask = (v > 0.0) ? ((1.0 - sat * 0.68) * skinProtect) : 1.0;
+        float factor = max(0.0, 1.0 + v * 0.72 * satMask);
+        float l = getLuma(c);
+        c = clamp(mix(vec3(l), c, factor), 0.0, 1.0);
+    }
+
+    // Saturation
+    if (abs(uLrSaturation) > 0.5) {
+        float satMult = max(0.0, 1.0 + (uLrSaturation / 100.0));
+        float l = getLuma(c);
+        c = clamp(mix(vec3(l), c, satMult), 0.0, 1.0);
+    }
+
+    // 8-Channel HSL Color Mixer
+    if (uLrHasHsl == 1) {
+        vec3 hsl = rgbToHsl(c);
+        if (hsl.y > 0.015) {
+            float centers[8] = float[8](
+                0.000, 0.083, 0.167, 0.333, 0.500, 0.625, 0.764, 0.889
+            );
+            float widths[8] = float[8](
+                0.095, 0.090, 0.115, 0.165, 0.145, 0.140, 0.135, 0.115
+            );
+            float hShift = 0.0;
+            float sShift = 0.0;
+            float lShift = 0.0;
+            float chromaMask = smoothstep(0.02, 0.14, hsl.y);
+
+            for (int i = 0; i < 8; i++) {
+                float w = hueBandWeight(hsl.x, centers[i], widths[i]);
+                if (w > 0.0001) {
+                    hShift += w * (uLrHsl[i].x / 100.0);
+                    sShift += w * (uLrHsl[i].y / 100.0);
+                    lShift += w * (uLrHsl[i].z / 100.0);
+                }
+            }
+
+            hsl.x = fract(hsl.x + hShift * 0.085);
+            hsl.y = clamp(hsl.y * max(0.0, 1.0 + sShift * 0.95), 0.0, 1.0);
+            hsl.z = clamp(hsl.z + lShift * 0.24 * chromaMask * (1.0 - abs(2.0 * hsl.z - 1.0) * 0.5), 0.0, 1.0);
+            c = clamp(hslToRgb(hsl), 0.0, 1.0);
+        }
+    }
+
+    // B&W Conversion
+    if (uLrBw == 1) {
+        float bwLuma = dot(c, vec3(0.26, 0.62, 0.12));
+        c = vec3(clamp(bwLuma, 0.0, 1.0));
+    }
+
+    return c;
+}
+
+vec3 applyLrEffectsAndDetail(vec3 baseColor, vec2 srcUv, vec2 frameUv) {
+    vec3 c = baseColor;
+
+    // Dehaze
+    if (abs(uLrDehaze) > 0.5) {
+        float d = uLrDehaze / 100.0;
+        if (d > 0.0) {
+            float minC = min(c.r, min(c.g, c.b));
+            float hazeMask = smoothstep(0.08, 0.85, minC);
+            c = clamp((c - d * 0.18 * hazeMask) / max(1.0 - d * 0.18, 0.58), 0.0, 1.0);
+            float dLuma = getLuma(c);
+            c = clamp(mix(vec3(dLuma), c, 1.0 + d * 0.20), 0.0, 1.0);
+        } else {
+            float mist = -d * 0.30;
+            c = clamp(
+                mix(c, vec3(0.88, 0.90, 0.92), mist * (0.4 + 0.6 * (1.0 - getLuma(c)))),
+                0.0,
+                1.0
+            );
+        }
+    }
+
+    // Texture (fine local detail) & Sharpening
+    if (abs(uLrTexture) > 0.5 || uLrSharpening > 0.5) {
+        float cL = getLuma(linearToSrgb(sampleNeutralLinear(srcUv)));
+        float nL = getLuma(linearToSrgb(sampleNeutralLinear(srcUv + vec2(0.0, -uTexelSize.y))));
+        float sL = getLuma(linearToSrgb(sampleNeutralLinear(srcUv + vec2(0.0,  uTexelSize.y))));
+        float eL = getLuma(linearToSrgb(sampleNeutralLinear(srcUv + vec2( uTexelSize.x, 0.0))));
+        float wL = getLuma(linearToSrgb(sampleNeutralLinear(srcUv + vec2(-uTexelSize.x, 0.0))));
+        float fineBlur = (nL + sL + eL + wL) * 0.25;
+        float fineDetail = cL - fineBlur;
+
+        if (abs(uLrTexture) > 0.5) {
+            float tAmt = (uLrTexture / 100.0) * 0.95;
+            c = clamp(c + vec3(fineDetail * tAmt), 0.0, 1.0);
+        }
+        if (uLrSharpening > 0.5) {
+            float threshold = 0.010;
+            float masked = sign(fineDetail) * max(abs(fineDetail) - threshold, 0.0);
+            float sAmt = (uLrSharpening / 100.0) * 1.15;
+            c = clamp(c + vec3(masked * sAmt), 0.0, 1.0);
+        }
+    }
+
+    // Clarity (wide midtone contrast)
+    if (abs(uLrClarity) > 0.5) {
+        float aspect = uTexelSize.y / max(uTexelSize.x, 1e-6);
+        vec2 rInner = vec2(0.0045, 0.0045 * aspect);
+        vec2 rOuter = vec2(0.0110, 0.0110 * aspect);
+        vec2 dirs[8] = vec2[8](
+            vec2( 1.0,  0.0), vec2(-1.0,  0.0),
+            vec2( 0.0,  1.0), vec2( 0.0, -1.0),
+            vec2( 0.707,  0.707), vec2(-0.707,  0.707),
+            vec2( 0.707, -0.707), vec2(-0.707, -0.707)
+        );
+        float centerL = getLuma(linearToSrgb(sampleNeutralLinear(srcUv)));
+        float blurAccum = 0.0;
+        float wSum = 0.0;
+        for (int i = 0; i < 8; i++) {
+            float s1 = getLuma(linearToSrgb(sampleNeutralLinear(srcUv + dirs[i] * rInner)));
+            float s2 = getLuma(linearToSrgb(sampleNeutralLinear(srcUv + dirs[i] * rOuter)));
+            blurAccum += s1 * 1.0 + s2 * 0.65;
+            wSum += 1.65;
+        }
+        float blurL = blurAccum / wSum;
+        float detail = centerL - blurL;
+        float l = getLuma(c);
+        float midMask = smoothstep(0.04, 0.28, l) * (1.0 - smoothstep(0.72, 0.96, l));
+        float amt = (uLrClarity / 100.0) * 0.62;
+        c = clamp(c + vec3(detail * amt * (0.35 + 0.65 * midMask)), 0.0, 1.0);
+    }
+
+    // Fade (matte black lift)
+    if (uLrFade > 0.5) {
+        float f = (uLrFade / 100.0) * 0.20;
+        c = clamp(c * (1.0 - f) + vec3(f), 0.0, 1.0);
+    }
+
+    // Vignette
+    if (abs(uLrVignette) > 0.5) {
+        vec2 centered = (frameUv - 0.5) * 2.0;
+        float dist = length(centered);
+        float mask = smoothstep(0.45, 1.42, dist);
+        float v = uLrVignette / 100.0;
+        if (v < 0.0) {
+            c = clamp(c * (1.0 + v * 0.80 * mask), 0.0, 1.0);
+        } else {
+            c = clamp(mix(c, vec3(1.0), v * 0.55 * mask), 0.0, 1.0);
+        }
+    }
+
+    // Continuous Lightroom Grain
+    if (uLrGrain > 0.5) {
+        float aspect = uTexelSize.x / max(uTexelSize.y, 1e-6);
+        vec2 aspectUv = vec2(frameUv.x * aspect, frameUv.y);
+        float freq = mix(1400.0, 380.0, clamp(uLrGrainSize / 100.0, 0.0, 1.0));
+        vec2 p = aspectUv * freq;
+        float n1 = smoothNoise(p);
+        float n2 = smoothNoise(p * 2.1 + vec2(17.3, 39.1));
+        float grainVal = ((n1 * 0.68 + n2 * 0.32) - 0.5) * 1.2;
+        float l = getLuma(c);
+        float midMask = 4.0 * l * (1.0 - l);
+        float strength = (uLrGrain / 100.0) * 0.22;
+        c = clamp(c + vec3(grainVal * strength * (0.28 + 0.72 * midMask)), 0.0, 1.0);
+    }
+
+    return c;
+}
+
+void main() {
+    vec2 srcUv = transformFrameUvToSource(vTexCoord);
+
+    if (uShowOriginal == 1) {
+        fragColor = vec4(linearToSrgb(sampleNeutralLinear(srcUv)), 1.0);
+        return;
+    }
+
+    // Stage 1: Selected Color Preset / Recipe Look
+    vec3 stage1 = evaluateRecipeLayer(srcUv, vTexCoord);
+
+    // Stage 2: Independent Lightroom Photo Adjustments
+    vec3 stage2 = applyLrNoiseReduction(stage1, srcUv);
+    stage2 = applyLrExposureAndWb(stage2);
+    stage2 = applyLrTone(stage2);
+    stage2 = applyLrColorAndHsl(stage2);
+    stage2 = applyLrEffectsAndDetail(stage2, srcUv, vTexCoord);
+
+    fragColor = vec4(stage2, 1.0);
 }
 `;

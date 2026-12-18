@@ -8,9 +8,13 @@ import {
   EFFECT_STRENGTH_META,
   GRAIN_MODE_META,
   GRAIN_SIZE_META,
+  ORDERED_HSL_BANDS,
   WHITE_BALANCE_META,
+  createDefaultLightroomAdjustments,
+  getCropAspectNumericRatio,
   type EditorViewport,
   type FilmParams,
+  type HistogramData,
 } from '@/types/film';
 
 export interface FilmShaderUniforms {
@@ -20,6 +24,7 @@ export interface FilmShaderUniforms {
   uImage: WebGLUniformLocation | null;
   uLutTex: WebGLUniformLocation | null;
   uTexelSize: WebGLUniformLocation | null;
+  uRecipeEnabled: WebGLUniformLocation | null;
   uHasLut: WebGLUniformLocation | null;
   uLutSize: WebGLUniformLocation | null;
   uLutStrength: WebGLUniformLocation | null;
@@ -44,6 +49,102 @@ export interface FilmShaderUniforms {
   uNoiseReduction: WebGLUniformLocation | null;
   uGrainMode: WebGLUniformLocation | null;
   uGrainSize: WebGLUniformLocation | null;
+  // Stage 2: Lightroom Uniforms
+  uLrExposure: WebGLUniformLocation | null;
+  uLrContrast: WebGLUniformLocation | null;
+  uLrHighlights: WebGLUniformLocation | null;
+  uLrShadows: WebGLUniformLocation | null;
+  uLrWhites: WebGLUniformLocation | null;
+  uLrBlacks: WebGLUniformLocation | null;
+  uLrTemp: WebGLUniformLocation | null;
+  uLrTint: WebGLUniformLocation | null;
+  uLrVibrance: WebGLUniformLocation | null;
+  uLrSaturation: WebGLUniformLocation | null;
+  uLrBw: WebGLUniformLocation | null;
+  uLrHasHsl: WebGLUniformLocation | null;
+  uLrHsl: WebGLUniformLocation | null;
+  uLrTexture: WebGLUniformLocation | null;
+  uLrClarity: WebGLUniformLocation | null;
+  uLrDehaze: WebGLUniformLocation | null;
+  uLrVignette: WebGLUniformLocation | null;
+  uLrFade: WebGLUniformLocation | null;
+  uLrGrain: WebGLUniformLocation | null;
+  uLrGrainSize: WebGLUniformLocation | null;
+  uLrSharpening: WebGLUniformLocation | null;
+  uLrNoiseReduction: WebGLUniformLocation | null;
+  uLrColorNoiseReduction: WebGLUniformLocation | null;
+  uRotation: WebGLUniformLocation | null;
+  uStraightenRad: WebGLUniformLocation | null;
+  uStraightenScale: WebGLUniformLocation | null;
+  uFrameAspect: WebGLUniformLocation | null;
+  uFlipH: WebGLUniformLocation | null;
+  uFlipV: WebGLUniformLocation | null;
+  uCropUvScale: WebGLUniformLocation | null;
+}
+
+export interface ComputedFrameGeometry {
+  rotCode: number;
+  effWidth: number;
+  effHeight: number;
+  cropUvScaleX: number;
+  cropUvScaleY: number;
+  outputAspect: number;
+  straightenRad: number;
+  straightenScale: number;
+}
+
+export function computeFrameGeometry(
+  imageWidth: number,
+  imageHeight: number,
+  params: FilmParams
+): ComputedFrameGeometry {
+  const lr = params.lightroom ?? createDefaultLightroomAdjustments();
+  const safeW = Math.max(1, imageWidth);
+  const safeH = Math.max(1, imageHeight);
+  const rawRot = Math.round((lr.rotation ?? 0) / 90);
+  const rotCode = ((rawRot % 4) + 4) % 4;
+  const isRotated90 = rotCode === 1 || rotCode === 3;
+  const orientedW = isRotated90 ? safeH : safeW;
+  const orientedH = isRotated90 ? safeW : safeH;
+  const orientedAspect = orientedW / orientedH;
+
+  const targetRatio = getCropAspectNumericRatio(lr.cropAspect);
+  let cropUvScaleX = 1;
+  let cropUvScaleY = 1;
+  let effWidth = orientedW;
+  let effHeight = orientedH;
+
+  if (targetRatio && targetRatio > 0) {
+    if (orientedAspect > targetRatio) {
+      cropUvScaleX = targetRatio / orientedAspect;
+      effWidth = Math.max(1, Math.round(orientedH * targetRatio));
+    } else {
+      cropUvScaleY = orientedAspect / targetRatio;
+      effHeight = Math.max(1, Math.round(orientedW / targetRatio));
+    }
+  }
+
+  const outputAspect = effWidth / effHeight;
+  const straightenDeg = Math.max(-45, Math.min(45, lr.straighten ?? 0));
+  const straightenRad = (straightenDeg * Math.PI) / 180;
+  const absRad = Math.abs(straightenRad);
+  const straightenScale =
+    absRad > 0.0005
+      ? Math.cos(absRad) +
+        Math.max(outputAspect, 1 / Math.max(outputAspect, 0.001)) *
+          Math.sin(absRad)
+      : 1;
+
+  return {
+    rotCode,
+    effWidth,
+    effHeight,
+    cropUvScaleX,
+    cropUvScaleY,
+    outputAspect,
+    straightenRad,
+    straightenScale,
+  };
 }
 
 export function compileShader(
@@ -91,6 +192,7 @@ export function createFilmProgram(gl: WebGL2RenderingContext): {
     uImage: loc('uImage'),
     uLutTex: loc('uLutTex'),
     uTexelSize: loc('uTexelSize'),
+    uRecipeEnabled: loc('uRecipeEnabled'),
     uHasLut: loc('uHasLut'),
     uLutSize: loc('uLutSize'),
     uLutStrength: loc('uLutStrength'),
@@ -115,6 +217,36 @@ export function createFilmProgram(gl: WebGL2RenderingContext): {
     uNoiseReduction: loc('uNoiseReduction'),
     uGrainMode: loc('uGrainMode'),
     uGrainSize: loc('uGrainSize'),
+    uLrExposure: loc('uLrExposure'),
+    uLrContrast: loc('uLrContrast'),
+    uLrHighlights: loc('uLrHighlights'),
+    uLrShadows: loc('uLrShadows'),
+    uLrWhites: loc('uLrWhites'),
+    uLrBlacks: loc('uLrBlacks'),
+    uLrTemp: loc('uLrTemp'),
+    uLrTint: loc('uLrTint'),
+    uLrVibrance: loc('uLrVibrance'),
+    uLrSaturation: loc('uLrSaturation'),
+    uLrBw: loc('uLrBw'),
+    uLrHasHsl: loc('uLrHasHsl'),
+    uLrHsl: loc('uLrHsl'),
+    uLrTexture: loc('uLrTexture'),
+    uLrClarity: loc('uLrClarity'),
+    uLrDehaze: loc('uLrDehaze'),
+    uLrVignette: loc('uLrVignette'),
+    uLrFade: loc('uLrFade'),
+    uLrGrain: loc('uLrGrain'),
+    uLrGrainSize: loc('uLrGrainSize'),
+    uLrSharpening: loc('uLrSharpening'),
+    uLrNoiseReduction: loc('uLrNoiseReduction'),
+    uLrColorNoiseReduction: loc('uLrColorNoiseReduction'),
+    uRotation: loc('uRotation'),
+    uStraightenRad: loc('uStraightenRad'),
+    uStraightenScale: loc('uStraightenScale'),
+    uFrameAspect: loc('uFrameAspect'),
+    uFlipH: loc('uFlipH'),
+    uFlipV: loc('uFlipV'),
+    uCropUvScale: loc('uCropUvScale'),
   };
 
   return { program, uniforms };
@@ -133,6 +265,7 @@ export function bindFilmParamsUniforms(
     1.0 / Math.max(imageWidth, 1),
     1.0 / Math.max(imageHeight, 1)
   );
+  gl.uniform1i(u.uRecipeEnabled, params.recipeEnabled === false ? 0 : 1);
   gl.uniform1i(u.uHasLut, lutSize >= 2 ? 1 : 0);
   gl.uniform1f(u.uLutSize, lutSize);
   gl.uniform1f(u.uLutStrength, params.lutStrength);
@@ -164,6 +297,59 @@ export function bindFilmParamsUniforms(
   gl.uniform1f(u.uNoiseReduction, params.noiseReduction);
   gl.uniform1i(u.uGrainMode, GRAIN_MODE_META[params.grain].code);
   gl.uniform1i(u.uGrainSize, GRAIN_SIZE_META[params.grainSize].code);
+
+  const lr = params.lightroom ?? createDefaultLightroomAdjustments();
+  const geom = computeFrameGeometry(imageWidth, imageHeight, params);
+
+  gl.uniform1f(u.uLrExposure, lr.exposure);
+  gl.uniform1f(u.uLrContrast, lr.contrast);
+  gl.uniform1f(u.uLrHighlights, lr.highlights);
+  gl.uniform1f(u.uLrShadows, lr.shadows);
+  gl.uniform1f(u.uLrWhites, lr.whites);
+  gl.uniform1f(u.uLrBlacks, lr.blacks);
+  gl.uniform1f(u.uLrTemp, lr.temp);
+  gl.uniform1f(u.uLrTint, lr.tint);
+  gl.uniform1f(u.uLrVibrance, lr.vibrance);
+  gl.uniform1f(u.uLrSaturation, lr.saturation);
+  gl.uniform1i(u.uLrBw, lr.bw ? 1 : 0);
+
+  const hslFlat = new Float32Array(24);
+  let hasHsl = false;
+  for (let i = 0; i < ORDERED_HSL_BANDS.length; i++) {
+    const ch = lr.hsl[ORDERED_HSL_BANDS[i].id];
+    const h = ch?.hue ?? 0;
+    const s = ch?.sat ?? 0;
+    const l = ch?.lum ?? 0;
+    if (Math.abs(h) > 0.5 || Math.abs(s) > 0.5 || Math.abs(l) > 0.5) {
+      hasHsl = true;
+    }
+    hslFlat[i * 3] = h;
+    hslFlat[i * 3 + 1] = s;
+    hslFlat[i * 3 + 2] = l;
+  }
+  gl.uniform1i(u.uLrHasHsl, hasHsl ? 1 : 0);
+  if (u.uLrHsl) {
+    gl.uniform3fv(u.uLrHsl, hslFlat);
+  }
+
+  gl.uniform1f(u.uLrTexture, lr.texture);
+  gl.uniform1f(u.uLrClarity, lr.clarity);
+  gl.uniform1f(u.uLrDehaze, lr.dehaze);
+  gl.uniform1f(u.uLrVignette, lr.vignette);
+  gl.uniform1f(u.uLrFade, lr.fade);
+  gl.uniform1f(u.uLrGrain, lr.grain);
+  gl.uniform1f(u.uLrGrainSize, lr.grainSize);
+  gl.uniform1f(u.uLrSharpening, lr.sharpening);
+  gl.uniform1f(u.uLrNoiseReduction, lr.noiseReduction);
+  gl.uniform1f(u.uLrColorNoiseReduction, lr.colorNoiseReduction);
+
+  gl.uniform1i(u.uRotation, geom.rotCode);
+  gl.uniform1f(u.uStraightenRad, geom.straightenRad);
+  gl.uniform1f(u.uStraightenScale, geom.straightenScale);
+  gl.uniform1f(u.uFrameAspect, geom.outputAspect);
+  gl.uniform1i(u.uFlipH, lr.flipH ? 1 : 0);
+  gl.uniform1i(u.uFlipV, lr.flipV ? 1 : 0);
+  gl.uniform2f(u.uCropUvScale, geom.cropUvScaleX, geom.cropUvScaleY);
 }
 
 export function uploadLut3DTexture(
@@ -238,6 +424,9 @@ export class WebGLFilmRenderer {
   private vbo: WebGLBuffer;
   private imageTex: WebGLTexture | null = null;
   private lutTex: WebGLTexture | null = null;
+  private histFbo: WebGLFramebuffer | null = null;
+  private histTex: WebGLTexture | null = null;
+  private histPixels: Uint8Array | null = null;
 
   private imageWidth = 0;
   private imageHeight = 0;
@@ -334,7 +523,12 @@ export class WebGLFilmRenderer {
 
   private computeFitScale(): [number, number] {
     if (this.imageWidth <= 0 || this.imageHeight <= 0) return [1, 1];
-    const imgAspect = this.imageWidth / this.imageHeight;
+    const geom = computeFrameGeometry(
+      this.imageWidth,
+      this.imageHeight,
+      this.params
+    );
+    const imgAspect = geom.outputAspect;
     const viewAspect = this.viewWidth / this.viewHeight;
     return imgAspect > viewAspect
       ? [1, viewAspect / imgAspect]
@@ -409,6 +603,115 @@ export class WebGLFilmRenderer {
     gl.bindVertexArray(null);
   }
 
+  computeHistogram(bins = 48): HistogramData | null {
+    if (!this.imageTex || this.imageWidth <= 0 || this.imageHeight <= 0) {
+      return null;
+    }
+    const gl = this.gl;
+    const size = 64;
+
+    if (!this.histFbo || !this.histTex) {
+      const tex = gl.createTexture();
+      const fbo = gl.createFramebuffer();
+      if (!tex || !fbo) return null;
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA8,
+        size,
+        size,
+        0,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        null
+      );
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(
+        gl.FRAMEBUFFER,
+        gl.COLOR_ATTACHMENT0,
+        gl.TEXTURE_2D,
+        tex,
+        0
+      );
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      this.histTex = tex;
+      this.histFbo = fbo;
+      this.histPixels = new Uint8Array(size * size * 4);
+    }
+
+    const pixels = this.histPixels;
+    if (!pixels) return null;
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.histFbo);
+    gl.viewport(0, 0, size, size);
+    gl.useProgram(this.program);
+    gl.bindVertexArray(this.vao);
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.imageTex);
+    gl.uniform1i(this.uniforms.uImage, 0);
+
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_3D, this.lutTex);
+    gl.uniform1i(this.uniforms.uLutTex, 1);
+
+    gl.uniform2f(this.uniforms.uScale, 1, 1);
+    gl.uniform2f(this.uniforms.uOffset, 0, 0);
+    gl.uniform1i(this.uniforms.uFlipY, 0);
+
+    bindFilmParamsUniforms(
+      gl,
+      this.uniforms,
+      this.params,
+      this.imageWidth,
+      this.imageHeight,
+      this.lutSize
+    );
+
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.readPixels(0, 0, size, size, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+    const rBins = new Array<number>(bins).fill(0);
+    const gBins = new Array<number>(bins).fill(0);
+    const bBins = new Array<number>(bins).fill(0);
+    const lBins = new Array<number>(bins).fill(0);
+    const scale = (bins - 1) / 255;
+
+    for (let i = 0; i < pixels.length; i += 4) {
+      const r = pixels[i];
+      const g = pixels[i + 1];
+      const b = pixels[i + 2];
+      const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      rBins[Math.round(r * scale)] += 1;
+      gBins[Math.round(g * scale)] += 1;
+      bBins[Math.round(b * scale)] += 1;
+      lBins[Math.round(l * scale)] += 1;
+    }
+
+    let maxVal = 1;
+    for (let i = 0; i < bins; i++) {
+      if (rBins[i] > maxVal) maxVal = rBins[i];
+      if (gBins[i] > maxVal) maxVal = gBins[i];
+      if (bBins[i] > maxVal) maxVal = bBins[i];
+      if (lBins[i] > maxVal) maxVal = lBins[i];
+    }
+
+    return {
+      r: rBins.map((v) => v / maxVal),
+      g: gBins.map((v) => v / maxVal),
+      b: bBins.map((v) => v / maxVal),
+      luma: lBins.map((v) => v / maxVal),
+    };
+  }
+
   dispose(): void {
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
@@ -417,6 +720,8 @@ export class WebGLFilmRenderer {
     const gl = this.gl;
     if (this.imageTex) gl.deleteTexture(this.imageTex);
     if (this.lutTex) gl.deleteTexture(this.lutTex);
+    if (this.histTex) gl.deleteTexture(this.histTex);
+    if (this.histFbo) gl.deleteFramebuffer(this.histFbo);
     gl.deleteVertexArray(this.vao);
     gl.deleteBuffer(this.vbo);
     gl.deleteProgram(this.program);

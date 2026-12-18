@@ -127,8 +127,176 @@ export const WHITE_BALANCE_MODES: readonly WhiteBalanceMode[] = [
   WhiteBalanceMode.KELVIN,
 ];
 
+export const CropAspectRatio = {
+  ORIGINAL: 'ORIGINAL',
+  SQUARE: '1:1',
+  PORTRAIT_4_5: '4:5',
+  LANDSCAPE_3_2: '3:2',
+  PORTRAIT_2_3: '2:3',
+  WIDE_16_9: '16:9',
+  VERTICAL_9_16: '9:16',
+} as const;
+export type CropAspectRatio =
+  (typeof CropAspectRatio)[keyof typeof CropAspectRatio];
+
+export const CROP_ASPECT_OPTIONS: readonly {
+  value: CropAspectRatio;
+  label: string;
+  ratio: number | null;
+}[] = [
+  { value: CropAspectRatio.ORIGINAL, label: 'Gốc', ratio: null },
+  { value: CropAspectRatio.SQUARE, label: '1:1', ratio: 1 },
+  { value: CropAspectRatio.PORTRAIT_4_5, label: '4:5', ratio: 4 / 5 },
+  { value: CropAspectRatio.LANDSCAPE_3_2, label: '3:2', ratio: 3 / 2 },
+  { value: CropAspectRatio.PORTRAIT_2_3, label: '2:3', ratio: 2 / 3 },
+  { value: CropAspectRatio.WIDE_16_9, label: '16:9', ratio: 16 / 9 },
+  { value: CropAspectRatio.VERTICAL_9_16, label: '9:16', ratio: 9 / 16 },
+];
+
+export function getCropAspectNumericRatio(
+  aspect: CropAspectRatio | undefined
+): number | null {
+  const found = CROP_ASPECT_OPTIONS.find((opt) => opt.value === aspect);
+  return found ? found.ratio : null;
+}
+
+export interface HistogramData {
+  r: number[];
+  g: number[];
+  b: number[];
+  luma: number[];
+}
+
+export const HslColorBand = {
+  RED: 'red',
+  ORANGE: 'orange',
+  YELLOW: 'yellow',
+  GREEN: 'green',
+  AQUA: 'aqua',
+  BLUE: 'blue',
+  PURPLE: 'purple',
+  MAGENTA: 'magenta',
+} as const;
+export type HslColorBand = (typeof HslColorBand)[keyof typeof HslColorBand];
+
+export const ORDERED_HSL_BANDS: readonly {
+  id: HslColorBand;
+  label: string;
+  swatch: string;
+}[] = [
+  { id: HslColorBand.RED, label: 'Đỏ', swatch: '#EF4444' },
+  { id: HslColorBand.ORANGE, label: 'Cam', swatch: '#F97316' },
+  { id: HslColorBand.YELLOW, label: 'Vàng', swatch: '#EAB308' },
+  { id: HslColorBand.GREEN, label: 'Lục', swatch: '#22C55E' },
+  { id: HslColorBand.AQUA, label: 'Lam nhạt', swatch: '#06B6D4' },
+  { id: HslColorBand.BLUE, label: 'Xanh dương', swatch: '#3B82F6' },
+  { id: HslColorBand.PURPLE, label: 'Tím', swatch: '#8B5CF6' },
+  { id: HslColorBand.MAGENTA, label: 'Hồng', swatch: '#EC4899' },
+];
+
+export interface HslChannelAdjustment {
+  hue: number; // -100 .. +100
+  sat: number; // -100 .. +100
+  lum: number; // -100 .. +100
+}
+
+export type HslAdjustments = Record<HslColorBand, HslChannelAdjustment>;
+
+export function createDefaultHslAdjustments(): HslAdjustments {
+  return {
+    red: { hue: 0, sat: 0, lum: 0 },
+    orange: { hue: 0, sat: 0, lum: 0 },
+    yellow: { hue: 0, sat: 0, lum: 0 },
+    green: { hue: 0, sat: 0, lum: 0 },
+    aqua: { hue: 0, sat: 0, lum: 0 },
+    blue: { hue: 0, sat: 0, lum: 0 },
+    purple: { hue: 0, sat: 0, lum: 0 },
+    magenta: { hue: 0, sat: 0, lum: 0 },
+  };
+}
+
+/**
+ * Pure Lightroom photo-editing adjustments (completely separate from Fujifilm recipe parameters).
+ */
+export interface LightroomAdjustments {
+  // Light
+  exposure: number; // -5.0 .. +5.0 EV
+  contrast: number; // -100 .. +100
+  highlights: number; // -100 .. +100 (Lightroom polarity: negative recovers brights)
+  shadows: number; // -100 .. +100 (Lightroom polarity: positive lifts darks)
+  whites: number; // -100 .. +100
+  blacks: number; // -100 .. +100
+  // Color
+  temp: number; // -100 .. +100 (cool blue .. warm amber)
+  tint: number; // -100 .. +100 (green .. magenta)
+  vibrance: number; // -100 .. +100
+  saturation: number; // -100 .. +100
+  bw: boolean; // Black & White conversion
+  hsl: HslAdjustments;
+  // Effects
+  texture: number; // -100 .. +100
+  clarity: number; // -100 .. +100
+  dehaze: number; // -100 .. +100
+  vignette: number; // -100 .. +100
+  fade: number; // 0 .. 100
+  grain: number; // 0 .. 100
+  grainSize: number; // 0 .. 100 (default 35)
+  // Detail
+  sharpening: number; // 0 .. 150
+  noiseReduction: number; // 0 .. 100
+  colorNoiseReduction: number; // 0 .. 100
+  // Crop & Geometry
+  rotation: number; // 0 | 90 | 180 | 270
+  straighten: number; // -45 .. +45 degrees
+  flipH: boolean;
+  flipV: boolean;
+  cropAspect: CropAspectRatio;
+}
+
+export function createDefaultLightroomAdjustments(
+  overrides?: Partial<LightroomAdjustments>
+): LightroomAdjustments {
+  return {
+    exposure: 0,
+    contrast: 0,
+    highlights: 0,
+    shadows: 0,
+    whites: 0,
+    blacks: 0,
+    temp: 0,
+    tint: 0,
+    vibrance: 0,
+    saturation: 0,
+    bw: false,
+    texture: 0,
+    clarity: 0,
+    dehaze: 0,
+    vignette: 0,
+    fade: 0,
+    grain: 0,
+    grainSize: 35,
+    sharpening: 0,
+    noiseReduction: 0,
+    colorNoiseReduction: 0,
+    rotation: 0,
+    straighten: 0,
+    flipH: false,
+    flipV: false,
+    cropAspect: CropAspectRatio.ORIGINAL,
+    ...overrides,
+    hsl: overrides?.hsl
+      ? {
+          ...createDefaultHslAdjustments(),
+          ...overrides.hsl,
+        }
+      : createDefaultHslAdjustments(),
+  };
+}
+
 export interface FilmParams {
-  exposureEv: number; // -3.0 .. +3.0 EV (1/3 EV detents)
+  // Stage 1: Recipe / Color Look parameters (Fujifilm X-Processor 5)
+  recipeEnabled: boolean;
+  exposureEv: number; // -3.0 .. +3.0 EV (recipe exposure)
   dynamicRange: DynamicRangeMode;
   highlightTone: number; // -2.0 .. +4.0 (0.5 step, Fuji polarity)
   shadowTone: number; // -2.0 .. +4.0 (0.5 step, Fuji polarity)
@@ -150,13 +318,16 @@ export interface FilmParams {
   noiseReduction: number; // -4 .. +4
   grain: GrainMode;
   grainSize: GrainSizeMode;
-  lutStrength: number;
+  lutStrength: number; // 0.0 .. 1.0 (Preset / Recipe Amount)
   lutExpectsSrgb: boolean;
   inputIsSrgb: boolean;
   showOriginal: boolean;
+  // Stage 2: Independent Lightroom photo-editing adjustments
+  lightroom: LightroomAdjustments;
 }
 
 export const DEFAULT_FILM_PARAMS: FilmParams = {
+  recipeEnabled: true,
   exposureEv: 0.0,
   dynamicRange: DynamicRangeMode.DR100,
   highlightTone: 0.0,
@@ -183,12 +354,14 @@ export const DEFAULT_FILM_PARAMS: FilmParams = {
   lutExpectsSrgb: true,
   inputIsSrgb: false,
   showOriginal: false,
+  lightroom: createDefaultLightroomAdjustments(),
 };
 
 export function createFilmParams(overrides?: Partial<FilmParams>): FilmParams {
   return {
     ...DEFAULT_FILM_PARAMS,
     ...overrides,
+    lightroom: createDefaultLightroomAdjustments(overrides?.lightroom),
   };
 }
 

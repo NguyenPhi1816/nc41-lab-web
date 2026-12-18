@@ -274,6 +274,7 @@ interface DarkroomStoreState {
     recipe: CustomRecipe
   ) => Promise<'applied' | 'prepared'>;
   applyEditorParams: (nextParams: FilmParams, markThumbDirty?: boolean) => void;
+  setEditorActiveRecipeId: (recipeId: string | null) => void;
   previewEditorParams: (nextParams: FilmParams) => void;
   resetEditorParams: () => void;
   setEditorComparingToggle: (active: boolean) => void;
@@ -284,7 +285,10 @@ interface DarkroomStoreState {
     panY: number
   ) => { zoom: number; panX: number; panY: number };
   leaveEditor: () => Promise<void>;
-  exportEditorFullRes: (savedRecipeLabel?: string | null) => Promise<void>;
+  exportEditorFullRes: (
+    savedRecipeLabel?: string | null,
+    quality?: number
+  ) => Promise<void>;
 
   // Recipe actions
   saveOrUpdateRecipe: (options: {
@@ -1174,7 +1178,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
           baseWithWb
         );
       } else if (options.existingRecent) {
-        finalParams = {
+        finalParams = createFilmParams({
           ...options.existingRecent.params,
           wbWhiteR: decoded.wbWhiteR,
           wbWhiteG: decoded.wbWhiteG,
@@ -1185,9 +1189,9 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
           lutExpectsSrgb,
           inputIsSrgb: Boolean(decoded.isSrgbSource),
           showOriginal: false,
-        };
+        });
       } else if (wasPreImageCustomized) {
-        finalParams = {
+        finalParams = createFilmParams({
           ...prevSession.params,
           wbWhiteR: decoded.wbWhiteR,
           wbWhiteG: decoded.wbWhiteG,
@@ -1198,7 +1202,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
           lutExpectsSrgb,
           inputIsSrgb: Boolean(decoded.isSrgbSource),
           showOriginal: false,
-        };
+        });
       } else {
         finalParams = baseWithWb;
       }
@@ -2110,6 +2114,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
           filmStock: entry.stockId,
           lutAssetPath: entry.assetPath || null,
           lutExpectsSrgb,
+          activeRecipeId: null,
           params: nextParams,
           hasUnsavedThumbChanges: snap.hasImage
             ? true
@@ -2128,7 +2133,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
           megapixelsText: snap.megapixelsText,
           filmStock: entry.stockId,
           filmParams: nextParams,
-          activeRecipeId: snap.activeRecipeId,
+          activeRecipeId: null,
           source: existing?.source ?? PhotoSource.IMPORTED,
           createdAt: existing?.createdAt,
         });
@@ -2204,6 +2209,15 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
             snap.hasImage && markThumbDirty
               ? true
               : s.activeEditorSession.hasUnsavedThumbChanges,
+        },
+      }));
+    },
+
+    setEditorActiveRecipeId: (recipeId) => {
+      set((s) => ({
+        activeEditorSession: {
+          ...s.activeEditorSession,
+          activeRecipeId: recipeId,
         },
       }));
     },
@@ -2408,7 +2422,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
       }
     },
 
-    exportEditorFullRes: async (savedRecipeLabel = null) => {
+    exportEditorFullRes: async (savedRecipeLabel = null, quality = 0.94) => {
       const snap = get().activeEditorSession;
       if (!snap.hasImage || !snap.rawFileKey) return;
 
@@ -2431,8 +2445,11 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
       }
 
       const label =
-        savedRecipeLabel ?? FILM_STOCK_META[snap.filmStock].displayName;
-      set({ busyMessage: 'Developing Full-Res JPEG...' });
+        savedRecipeLabel ??
+        (snap.params.recipeEnabled === false
+          ? 'Lightroom'
+          : FILM_STOCK_META[snap.filmStock].displayName);
+      set({ busyMessage: 'Đang xuất ảnh JPEG chất lượng gốc...' });
       try {
         const cleanParams: FilmParams = {
           ...snap.params,
@@ -2443,14 +2460,14 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
           fileName: snap.displayName,
           lutAssetPath: snap.lutAssetPath,
           params: cleanParams,
-          quality: 0.94,
+          quality,
         });
         const filename = buildExportFilename(snap.displayName, label);
         downloadBlob(jpegBlob, filename);
-        showToast(`Exported ${filename}`);
+        showToast(`Đã xuất ${filename}`);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        showToast(`Export failed: ${msg}`);
+        showToast(`Xuất ảnh thất bại: ${msg}`);
       } finally {
         set({ busyMessage: null });
       }

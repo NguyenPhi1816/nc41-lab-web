@@ -2,6 +2,7 @@ import type {
   CubeLutInfo,
   EditorViewport,
   FilmParams,
+  HistogramData,
   LutEntry,
   RawDecodeInfo,
 } from '@/types/film';
@@ -55,6 +56,7 @@ export interface INc41WebEngine {
   setEditorLut(assetPath: string | null): Promise<CubeLutInfo | null>;
   updateEditorParams(params: Partial<FilmParams>): void;
   setEditorViewport(zoom: number, panX: number, panY: number): EditorViewport;
+  computeEditorHistogram(bins?: number): HistogramData | null;
   exportJpeg(options: WebExportOptions): Promise<Blob>;
   renderThumbnail(options: WebThumbnailOptions): Promise<Blob>;
   decodeAndRenderThumbnail(

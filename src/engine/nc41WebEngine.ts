@@ -15,6 +15,7 @@ import {
   type CubeLutInfo,
   type EditorViewport,
   type FilmParams,
+  type HistogramData,
   type LutEntry,
   type RawDecodeInfo,
 } from '@/types/film';
@@ -90,6 +91,10 @@ class Nc41WebEngine implements INc41WebEngine {
       return { zoom: Math.max(1, zoom), panX: 0, panY: 0 };
     }
     return this.renderer.setViewport(zoom, panX, panY);
+  }
+
+  computeEditorHistogram(bins = 48): HistogramData | null {
+    return this.renderer?.computeHistogram(bins) ?? null;
   }
 
   async exportJpeg(options: WebExportOptions): Promise<Blob> {

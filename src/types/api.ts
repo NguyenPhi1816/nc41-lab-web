@@ -1,4 +1,5 @@
 import type {
+  CropAspectRatio,
   DynamicRangeMode,
   EffectStrength,
   FilmStockId,
@@ -162,6 +163,13 @@ export interface ApiPhotoParams {
   tone: {
     highlight: number;
     shadow: number;
+    recipeEnabled?: boolean;
+    lrLight?: Record<string, number>;
+    lrColor?: Record<string, number | boolean>;
+    lrHsl?: Record<string, string>;
+    lrEffects?: Record<string, number>;
+    lrDetail?: Record<string, number>;
+    lrCrop?: Record<string, number | boolean | CropAspectRatio>;
   };
   color: number;
   colorChromeEffect?: EffectStrength;

@@ -30,14 +30,19 @@ import type {
 } from '@/types/api';
 import { PhotoSource, type CustomRecipe, type RecentEdit } from '@/types/darkroom';
 import {
+  createDefaultHslAdjustments,
+  createDefaultLightroomAdjustments,
   createFilmParams,
+  CropAspectRatio,
   DynamicRangeMode,
   EffectStrength,
   FilmStockId,
   GrainMode,
   GrainSizeMode,
+  ORDERED_HSL_BANDS,
   WhiteBalanceMode,
   type FilmParams,
+  type HslAdjustments,
 } from '@/types/film';
 
 const DEFAULT_API_BASE_URL = 'http://localhost:3000/api/v1';
@@ -767,6 +772,7 @@ const VALID_EFFECTS = new Set<string>(Object.values(EffectStrength));
 const VALID_WB_MODES = new Set<string>(Object.values(WhiteBalanceMode));
 const VALID_GRAIN_MODES = new Set<string>(Object.values(GrainMode));
 const VALID_GRAIN_SIZES = new Set<string>(Object.values(GrainSizeMode));
+const VALID_CROP_ASPECTS = new Set<string>(Object.values(CropAspectRatio));
 
 function coerceEnum<T extends string>(
   raw: unknown,
@@ -919,12 +925,64 @@ export function mapCommunityRecipeToCustomRecipe(
 }
 
 export function filmParamsToApiParams(params: FilmParams): ApiPhotoParams {
+  const lr = params.lightroom ?? createDefaultLightroomAdjustments();
+  const lrHsl: Record<string, string> = {};
+  for (const band of ORDERED_HSL_BANDS) {
+    const ch = lr.hsl[band.id];
+    if (
+      ch &&
+      (Math.abs(ch.hue) > 0.5 ||
+        Math.abs(ch.sat) > 0.5 ||
+        Math.abs(ch.lum) > 0.5)
+    ) {
+      lrHsl[band.id] = `${Math.round(ch.hue)},${Math.round(ch.sat)},${Math.round(ch.lum)}`;
+    }
+  }
+
   return {
     exposure: params.exposureEv,
     dynamicRange: params.dynamicRange,
     tone: {
       highlight: params.highlightTone,
       shadow: params.shadowTone,
+      recipeEnabled: params.recipeEnabled !== false,
+      lrLight: {
+        exposure: lr.exposure,
+        contrast: lr.contrast,
+        highlights: lr.highlights,
+        shadows: lr.shadows,
+        whites: lr.whites,
+        blacks: lr.blacks,
+      },
+      lrColor: {
+        temp: lr.temp,
+        tint: lr.tint,
+        vibrance: lr.vibrance,
+        saturation: lr.saturation,
+        bw: lr.bw,
+      },
+      ...(Object.keys(lrHsl).length > 0 ? { lrHsl } : {}),
+      lrEffects: {
+        texture: lr.texture,
+        clarity: lr.clarity,
+        dehaze: lr.dehaze,
+        vignette: lr.vignette,
+        fade: lr.fade,
+        grain: lr.grain,
+        grainSize: lr.grainSize,
+      },
+      lrDetail: {
+        sharpening: lr.sharpening,
+        noiseReduction: lr.noiseReduction,
+        colorNoiseReduction: lr.colorNoiseReduction,
+      },
+      lrCrop: {
+        rotation: lr.rotation,
+        straighten: lr.straighten,
+        flipH: lr.flipH,
+        flipV: lr.flipV,
+        aspect: lr.cropAspect,
+      },
     },
     color: params.color,
     colorChromeEffect: params.colorChromeEffect,
@@ -966,7 +1024,49 @@ export function apiParamsToFilmParams(
       ? (raw.wb as Record<string, unknown>)
       : null;
 
+  const lrLight =
+    tone?.lrLight && typeof tone.lrLight === 'object'
+      ? (tone.lrLight as Record<string, unknown>)
+      : null;
+  const lrColor =
+    tone?.lrColor && typeof tone.lrColor === 'object'
+      ? (tone.lrColor as Record<string, unknown>)
+      : null;
+  const lrHslRaw =
+    tone?.lrHsl && typeof tone.lrHsl === 'object'
+      ? (tone.lrHsl as Record<string, unknown>)
+      : null;
+  const lrEffects =
+    tone?.lrEffects && typeof tone.lrEffects === 'object'
+      ? (tone.lrEffects as Record<string, unknown>)
+      : null;
+  const lrDetail =
+    tone?.lrDetail && typeof tone.lrDetail === 'object'
+      ? (tone.lrDetail as Record<string, unknown>)
+      : null;
+  const lrCrop =
+    tone?.lrCrop && typeof tone.lrCrop === 'object'
+      ? (tone.lrCrop as Record<string, unknown>)
+      : null;
+
+  const hsl: HslAdjustments = createDefaultHslAdjustments();
+  if (lrHslRaw) {
+    for (const band of ORDERED_HSL_BANDS) {
+      const encoded = lrHslRaw[band.id];
+      if (typeof encoded === 'string') {
+        const [hStr, sStr, lStr] = encoded.split(',');
+        hsl[band.id] = {
+          hue: toNumber(hStr, 0),
+          sat: toNumber(sStr, 0),
+          lum: toNumber(lStr, 0),
+        };
+      }
+    }
+  }
+
   return createFilmParams({
+    recipeEnabled:
+      typeof tone?.recipeEnabled === 'boolean' ? tone.recipeEnabled : true,
     exposureEv: toNumber(
       (raw.exposure ?? raw.exposureEv) as number | string | undefined,
       0
@@ -982,6 +1082,86 @@ export function apiParamsToFilmParams(
       (tone?.shadow ?? raw.shadowTone) as number | string | undefined,
       0
     ),
+    lightroom: createDefaultLightroomAdjustments({
+      exposure: toNumber(lrLight?.exposure as number | string | undefined, 0),
+      contrast: toNumber(
+        (lrLight?.contrast ?? tone?.contrast) as number | string | undefined,
+        0
+      ),
+      highlights: toNumber(
+        lrLight?.highlights as number | string | undefined,
+        0
+      ),
+      shadows: toNumber(lrLight?.shadows as number | string | undefined, 0),
+      whites: toNumber(
+        (lrLight?.whites ?? tone?.whites) as number | string | undefined,
+        0
+      ),
+      blacks: toNumber(
+        (lrLight?.blacks ?? tone?.blacks) as number | string | undefined,
+        0
+      ),
+      temp: toNumber(lrColor?.temp as number | string | undefined, 0),
+      tint: toNumber(lrColor?.tint as number | string | undefined, 0),
+      vibrance: toNumber(lrColor?.vibrance as number | string | undefined, 0),
+      saturation: toNumber(
+        (lrColor?.saturation ?? tone?.saturation) as
+          | number
+          | string
+          | undefined,
+        0
+      ),
+      bw: Boolean(lrColor?.bw),
+      hsl,
+      texture: toNumber(lrEffects?.texture as number | string | undefined, 0),
+      clarity: toNumber(lrEffects?.clarity as number | string | undefined, 0),
+      dehaze: toNumber(
+        (lrEffects?.dehaze ?? tone?.dehaze) as number | string | undefined,
+        0
+      ),
+      vignette: toNumber(
+        (lrEffects?.vignette ?? tone?.vignette) as number | string | undefined,
+        0
+      ),
+      fade: toNumber(
+        (lrEffects?.fade ?? tone?.fade) as number | string | undefined,
+        0
+      ),
+      grain: toNumber(lrEffects?.grain as number | string | undefined, 0),
+      grainSize: toNumber(
+        lrEffects?.grainSize as number | string | undefined,
+        35
+      ),
+      sharpening: toNumber(
+        lrDetail?.sharpening as number | string | undefined,
+        0
+      ),
+      noiseReduction: toNumber(
+        lrDetail?.noiseReduction as number | string | undefined,
+        0
+      ),
+      colorNoiseReduction: toNumber(
+        lrDetail?.colorNoiseReduction as number | string | undefined,
+        0
+      ),
+      rotation: Math.round(
+        toNumber(
+          (lrCrop?.rotation ?? tone?.rotation) as number | string | undefined,
+          0
+        )
+      ),
+      straighten: toNumber(
+        lrCrop?.straighten as number | string | undefined,
+        0
+      ),
+      flipH: Boolean(lrCrop?.flipH ?? tone?.flipH),
+      flipV: Boolean(lrCrop?.flipV ?? tone?.flipV),
+      cropAspect: coerceEnum(
+        lrCrop?.aspect ?? tone?.cropAspect,
+        VALID_CROP_ASPECTS,
+        CropAspectRatio.ORIGINAL
+      ),
+    }),
     color: toNumber(raw.color as number | string | undefined, 0),
     colorChromeEffect:
       (raw.colorChromeEffect as EffectStrength | undefined) ??

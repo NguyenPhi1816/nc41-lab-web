@@ -1,44 +1,84 @@
 import {
   ArrowLeft,
-  BookmarkPlus,
+  BarChart3,
   ChevronDown,
-  ChevronUp,
-  Compass,
+  Crop,
   Download,
+  ExternalLink,
   FolderOpen,
   HardDrive,
   ImagePlus,
+  Layers,
+  MoreHorizontal,
+  Palette,
+  Redo2,
   RotateCcw,
-  SlidersHorizontal,
+  Sparkles,
   SplitSquareHorizontal,
+  Sun,
+  Triangle,
+  Undo2,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { BottomSheet } from '@/components/BottomSheet';
 import {
-  SegmentedRow,
-  SteppedRulerSlider,
-  WbShiftPad,
-} from '@/components/DarkroomControls';
-import { FilmCanisterStrip } from '@/components/FilmCanister';
-import { nc41WebEngine } from '@/engine/nc41WebEngine';
-import { useDarkroomStore } from '@/store/useDarkroomStore';
+  ColorPresetsPanel,
+  type PresetSubTab,
+} from '@/components/editor/ColorPresetsPanel';
+import { EditorAdjustmentPanels } from '@/components/editor/EditorAdjustmentPanels';
 import {
-  EFFECT_STRENGTH_META,
-  EFFECT_STRENGTH_OPTIONS,
+  computeAutoLightAdjustments,
+  getLightroom,
+  getLightroomResetPatchForTool,
+  getToolModifiedCount,
+  type EditorToolTab,
+} from '@/components/editor/editorToolUtils';
+import { HistogramOverlay } from '@/components/editor/HistogramOverlay';
+import { nc41WebEngine } from '@/engine/nc41WebEngine';
+import { mapCommunityRecipeToCustomRecipe } from '@/services/nc41ApiClient';
+import { useDarkroomStore } from '@/store/useDarkroomStore';
+import type { ApiCommunityRecipe } from '@/types/api';
+import type { CustomRecipe } from '@/types/darkroom';
+import {
   FILM_STOCK_META,
-  GRAIN_MODE_META,
-  GRAIN_MODE_OPTIONS,
-  GRAIN_SIZE_META,
-  GRAIN_SIZE_OPTIONS,
-  WHITE_BALANCE_META,
-  WHITE_BALANCE_MODES,
-  WhiteBalanceMode,
+  createDefaultLightroomAdjustments,
   type FilmParams,
   type FilmStockId,
+  type HistogramData,
+  type LightroomAdjustments,
 } from '@/types/film';
-import { formatEv, formatHalfStep, formatSignedInt } from '@/utils/formatters';
+
+interface EditorHistorySnapshot {
+  filmStock: FilmStockId;
+  params: FilmParams;
+  activeRecipeId: string | null;
+  activeCommunityRecipe: { id: string; name: string } | null;
+}
+
+const MAX_HISTORY_STEPS = 40;
+
+const TOOL_DOCK_ITEMS: {
+  id: EditorToolTab;
+  label: string;
+  panelTitle: string;
+  icon: typeof Layers;
+}[] = [
+  { id: 'PRESETS', label: 'Màu', panelTitle: 'Màu', icon: Layers },
+  { id: 'LIGHT', label: 'Sáng', panelTitle: 'Ánh sáng', icon: Sun },
+  { id: 'COLOR', label: 'Sắc độ', panelTitle: 'Màu sắc', icon: Palette },
+  { id: 'EFFECTS', label: 'Hiệu ứng', panelTitle: 'Hiệu ứng', icon: Sparkles },
+  { id: 'DETAIL', label: 'Chi tiết', panelTitle: 'Chi tiết', icon: Triangle },
+  { id: 'CROP', label: 'Cắt', panelTitle: 'Cắt & Xoay', icon: Crop },
+];
+
+const EXPORT_QUALITY_OPTIONS: { value: number; label: string; desc: string }[] =
+  [
+    { value: 0.95, label: 'Cao (95%)', desc: 'Chi tiết tối đa' },
+    { value: 0.88, label: 'Chuẩn (88%)', desc: 'Cân bằng' },
+    { value: 0.78, label: 'Nhẹ (78%)', desc: 'Chia sẻ nhanh' },
+  ];
 
 export function EditorPage() {
   const navigate = useNavigate();
@@ -55,7 +95,13 @@ export function EditorPage() {
     (s) => s.startGoogleDriveImport
   );
   const selectEditorFilm = useDarkroomStore((s) => s.selectEditorFilm);
+  const applyRecipeToActiveEditor = useDarkroomStore(
+    (s) => s.applyRecipeToActiveEditor
+  );
   const applyEditorParams = useDarkroomStore((s) => s.applyEditorParams);
+  const setEditorActiveRecipeId = useDarkroomStore(
+    (s) => s.setEditorActiveRecipeId
+  );
   const previewEditorParams = useDarkroomStore((s) => s.previewEditorParams);
   const resetEditorParams = useDarkroomStore((s) => s.resetEditorParams);
   const setEditorComparingToggle = useDarkroomStore(
@@ -67,15 +113,60 @@ export function EditorPage() {
   const setEditorViewport = useDarkroomStore((s) => s.setEditorViewport);
   const leaveEditor = useDarkroomStore((s) => s.leaveEditor);
   const exportEditorFullRes = useDarkroomStore((s) => s.exportEditorFullRes);
-  const saveOrUpdateRecipe = useDarkroomStore((s) => s.saveOrUpdateRecipe);
+  const showToast = useDarkroomStore((s) => s.showToast);
 
-  const [isSheetExpanded, setIsSheetExpanded] = useState(false);
+  const [activeTool, setActiveTool] = useState<EditorToolTab | null>('PRESETS');
+  const [presetSubTab, setPresetSubTab] = useState<PresetSubTab>(() =>
+    useDarkroomStore.getState().recipes.length > 0 ? 'SAVED' : 'COMMUNITY'
+  );
+  const [communityRecipeState, setCommunityRecipeState] = useState<{
+    sessionId: string | null;
+    recipe: { id: string; name: string } | null;
+  }>({ sessionId: session.recentId, recipe: null });
+
+  const activeCommunityRecipe =
+    communityRecipeState.sessionId === session.recentId
+      ? communityRecipeState.recipe
+      : null;
+
+  const setActiveCommunityRecipe = useCallback(
+    (recipe: { id: string; name: string } | null) => {
+      setCommunityRecipeState({
+        sessionId: useDarkroomStore.getState().activeEditorSession.recentId,
+        recipe,
+      });
+    },
+    []
+  );
+
+  const [showHistogram, setShowHistogram] = useState(false);
+  const [histogramData, setHistogramData] = useState<HistogramData | null>(
+    null
+  );
+  const [isHoldingCompare, setIsHoldingCompare] = useState(false);
+
+  const [historyState, setHistoryState] = useState<{
+    sessionId: string | null;
+    past: EditorHistorySnapshot[];
+    future: EditorHistorySnapshot[];
+  }>({ sessionId: session.recentId, past: [], future: [] });
+
+  const history = useMemo(
+    () =>
+      historyState.sessionId === session.recentId
+        ? { past: historyState.past, future: historyState.future }
+        : { past: [], future: [] },
+    [historyState, session.recentId]
+  );
+
+  // Clean Sheets & Popover Menu
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [importSheetOpen, setImportSheetOpen] = useState(false);
   const [exportSheetOpen, setExportSheetOpen] = useState(false);
-  const [recipeName, setRecipeName] = useState('');
-  const [includeExposure, setIncludeExposure] = useState(false);
+  const [exportQuality, setExportQuality] = useState(0.95);
 
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const longPressTimerRef = useRef<number | null>(null);
   const gestureRef = useRef({
     startZoom: 1,
     startPanX: 0,
@@ -84,6 +175,8 @@ export function EditorPage() {
     lastX: 0,
     lastY: 0,
     lastTapAt: 0,
+    moved: false,
+    holdingCompare: false,
   });
 
   useEffect(() => {
@@ -111,6 +204,138 @@ export function EditorPage() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!showHistogram || !session.hasImage) return;
+    const timer = window.setTimeout(() => {
+      const next = nc41WebEngine.computeEditorHistogram(48);
+      if (next) setHistogramData(next);
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [showHistogram, session.hasImage, session.filmStock, session.params]);
+
+  const captureSnapshot = useCallback((): EditorHistorySnapshot => {
+    const current = useDarkroomStore.getState().activeEditorSession;
+    const curLr = getLightroom(current.params);
+    return {
+      filmStock: current.filmStock,
+      params: {
+        ...current.params,
+        showOriginal: false,
+        lightroom: createDefaultLightroomAdjustments({
+          ...curLr,
+          hsl: { ...curLr.hsl },
+        }),
+      },
+      activeRecipeId: current.activeRecipeId,
+      activeCommunityRecipe,
+    };
+  }, [activeCommunityRecipe]);
+
+  const pushHistoryBeforeMutation = useCallback(() => {
+    const snap = captureSnapshot();
+    const curSessionId =
+      useDarkroomStore.getState().activeEditorSession.recentId;
+    setHistoryState((prev) => {
+      const basePast = prev.sessionId === curSessionId ? prev.past : [];
+      return {
+        sessionId: curSessionId,
+        past: [...basePast.slice(-(MAX_HISTORY_STEPS - 1)), snap],
+        future: [],
+      };
+    });
+  }, [captureSnapshot]);
+
+  const restoreSnapshot = useCallback(
+    async (target: EditorHistorySnapshot) => {
+      const current = useDarkroomStore.getState().activeEditorSession;
+      if (target.filmStock !== current.filmStock) {
+        const entry = officialLuts.find((l) => l.stockId === target.filmStock);
+        if (entry) {
+          await selectEditorFilm(entry);
+        }
+      }
+      applyEditorParams({ ...target.params, showOriginal: false }, true);
+      setEditorActiveRecipeId(target.activeRecipeId);
+      setActiveCommunityRecipe(target.activeCommunityRecipe);
+    },
+    [
+      officialLuts,
+      selectEditorFilm,
+      applyEditorParams,
+      setEditorActiveRecipeId,
+      setActiveCommunityRecipe,
+    ]
+  );
+
+  const handleUndo = useCallback(async () => {
+    if (history.past.length === 0) return;
+    const previous = history.past[history.past.length - 1];
+    const currentSnap = captureSnapshot();
+    const curSessionId =
+      useDarkroomStore.getState().activeEditorSession.recentId;
+    setHistoryState((prev) => {
+      const basePast = prev.sessionId === curSessionId ? prev.past : [];
+      const baseFuture = prev.sessionId === curSessionId ? prev.future : [];
+      return {
+        sessionId: curSessionId,
+        past: basePast.slice(0, -1),
+        future: [currentSnap, ...baseFuture.slice(0, MAX_HISTORY_STEPS - 1)],
+      };
+    });
+    await restoreSnapshot(previous);
+  }, [history.past, captureSnapshot, restoreSnapshot]);
+
+  const handleRedo = useCallback(async () => {
+    if (history.future.length === 0) return;
+    const next = history.future[0];
+    const currentSnap = captureSnapshot();
+    const curSessionId =
+      useDarkroomStore.getState().activeEditorSession.recentId;
+    setHistoryState((prev) => {
+      const basePast = prev.sessionId === curSessionId ? prev.past : [];
+      const baseFuture = prev.sessionId === curSessionId ? prev.future : [];
+      return {
+        sessionId: curSessionId,
+        past: [...basePast.slice(-(MAX_HISTORY_STEPS - 1)), currentSnap],
+        future: baseFuture.slice(1),
+      };
+    });
+    await restoreSnapshot(next);
+  }, [history.future, captureSnapshot, restoreSnapshot]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT')
+      ) {
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) void handleRedo();
+        else void handleUndo();
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        void handleRedo();
+      } else if (e.key === '\\' && session.hasImage) {
+        e.preventDefault();
+        setEditorComparingToggle(!session.isComparingToggle);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    handleUndo,
+    handleRedo,
+    session.hasImage,
+    session.isComparingToggle,
+    setEditorComparingToggle,
+  ]);
+
   const handleBack = async () => {
     await leaveEditor();
     navigate('/');
@@ -123,19 +348,94 @@ export function EditorPage() {
     await openFileInEditor(file);
   };
 
-  const handleSelectFilm = (stockId: FilmStockId) => {
-    const entry = officialLuts.find((l) => l.stockId === stockId);
-    if (entry) {
-      void selectEditorFilm(entry);
+  const handleClearColorPreset = () => {
+    pushHistoryBeforeMutation();
+    setEditorActiveRecipeId(null);
+    setActiveCommunityRecipe(null);
+    applyEditorParams({ ...session.params, recipeEnabled: false }, true);
+  };
+
+  const handleApplySavedRecipe = async (recipe: CustomRecipe) => {
+    pushHistoryBeforeMutation();
+    setActiveCommunityRecipe(null);
+    const res = await applyRecipeToActiveEditor(recipe);
+    if (res === 'prepared') {
+      showToast(`Đã chọn sẵn "${recipe.name}"`);
     }
   };
 
-  const previewPatch = (patch: Partial<FilmParams>) => {
-    previewEditorParams({ ...session.params, ...patch });
+  const handleApplyCommunityRecipe = async (recipe: ApiCommunityRecipe) => {
+    pushHistoryBeforeMutation();
+    const mapped = mapCommunityRecipeToCustomRecipe(recipe);
+    const res = await applyRecipeToActiveEditor(mapped);
+    setActiveCommunityRecipe({ id: recipe.id, name: recipe.name });
+    if (res === 'prepared') {
+      showToast(`Đã chọn sẵn "${recipe.name}"`);
+    }
   };
 
-  const commitPatch = (patch: Partial<FilmParams>) => {
-    applyEditorParams({ ...session.params, ...patch }, true);
+  const previewPresetAmount = (lutStrength: number) => {
+    previewEditorParams({ ...session.params, lutStrength });
+  };
+
+  const commitPresetAmount = (lutStrength: number) => {
+    pushHistoryBeforeMutation();
+    applyEditorParams({ ...session.params, lutStrength }, true);
+  };
+
+  const previewLr = (patch: Partial<LightroomAdjustments>) => {
+    const curLr = getLightroom(session.params);
+    previewEditorParams({
+      ...session.params,
+      lightroom: { ...curLr, ...patch },
+    });
+  };
+
+  const commitLr = (patch: Partial<LightroomAdjustments>) => {
+    pushHistoryBeforeMutation();
+    const curLr = getLightroom(session.params);
+    applyEditorParams(
+      { ...session.params, lightroom: { ...curLr, ...patch } },
+      true
+    );
+  };
+
+  const handleAutoLight = () => {
+    if (!session.hasImage) return;
+    const hist = nc41WebEngine.computeEditorHistogram(64);
+    const curLr = getLightroom(session.params);
+    commitLr(computeAutoLightAdjustments(hist, curLr));
+  };
+
+  const handleResetAll = () => {
+    pushHistoryBeforeMutation();
+    setActiveCommunityRecipe(null);
+    resetEditorParams();
+  };
+
+  const handleResetActiveTool = () => {
+    if (!activeTool || activeTool === 'PRESETS') return;
+    commitLr(getLightroomResetPatchForTool(activeTool));
+  };
+
+  const clearLongPressTimer = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  const endHoldCompare = () => {
+    clearLongPressTimer();
+    if (gestureRef.current.holdingCompare) {
+      gestureRef.current.holdingCompare = false;
+      setIsHoldingCompare(false);
+      previewEditorParams({
+        ...useDarkroomStore.getState().activeEditorSession.params,
+        showOriginal: useDarkroomStore.getState().activeEditorSession
+          .isComparingToggle,
+      });
+    }
   };
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -146,6 +446,7 @@ export function EditorPage() {
     if (pointersRef.current.size === 1) {
       const now = Date.now();
       if (now - gestureRef.current.lastTapAt < 280) {
+        clearLongPressTimer();
         const nextZoom = session.zoomScale > 1.05 ? 1 : 2.5;
         setEditorViewport(nextZoom, 0, 0);
         gestureRef.current.lastTapAt = 0;
@@ -156,7 +457,22 @@ export function EditorPage() {
       gestureRef.current.lastY = e.clientY;
       gestureRef.current.startPanX = session.panX;
       gestureRef.current.startPanY = session.panY;
+      gestureRef.current.moved = false;
+      gestureRef.current.holdingCompare = false;
+
+      clearLongPressTimer();
+      longPressTimerRef.current = window.setTimeout(() => {
+        if (!gestureRef.current.moved && pointersRef.current.size === 1) {
+          gestureRef.current.holdingCompare = true;
+          setIsHoldingCompare(true);
+          previewEditorParams({
+            ...useDarkroomStore.getState().activeEditorSession.params,
+            showOriginal: true,
+          });
+        }
+      }, 260);
     } else if (pointersRef.current.size === 2) {
+      endHoldCompare();
       const pts = Array.from(pointersRef.current.values());
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
       gestureRef.current.startDist = Math.max(dist, 1);
@@ -174,21 +490,32 @@ export function EditorPage() {
       const nextZoom =
         gestureRef.current.startZoom * (dist / gestureRef.current.startDist);
       previewEditorViewport(nextZoom, session.panX, session.panY);
-    } else if (pointersRef.current.size === 1 && session.zoomScale > 1.02) {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const dx = (e.clientX - gestureRef.current.lastX) * dpr;
-      const dy = (e.clientY - gestureRef.current.lastY) * dpr;
-      previewEditorViewport(
-        session.zoomScale,
-        gestureRef.current.startPanX + dx,
-        gestureRef.current.startPanY + dy
+    } else if (pointersRef.current.size === 1) {
+      const moveDist = Math.hypot(
+        e.clientX - gestureRef.current.lastX,
+        e.clientY - gestureRef.current.lastY
       );
+      if (moveDist > 8) {
+        gestureRef.current.moved = true;
+        clearLongPressTimer();
+      }
+      if (session.zoomScale > 1.02 && !gestureRef.current.holdingCompare) {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const dx = (e.clientX - gestureRef.current.lastX) * dpr;
+        const dy = (e.clientY - gestureRef.current.lastY) * dpr;
+        previewEditorViewport(
+          session.zoomScale,
+          gestureRef.current.startPanX + dx,
+          gestureRef.current.startPanY + dy
+        );
+      }
     }
   };
 
   const onPointerUpOrCancel = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!pointersRef.current.has(e.pointerId)) return;
     pointersRef.current.delete(e.pointerId);
+    endHoldCompare();
     if (session.hasImage) {
       const clamped = previewEditorViewport(
         session.zoomScale,
@@ -204,15 +531,30 @@ export function EditorPage() {
     : null;
   const effectivePendingRecipe = activeRecipe ?? pendingRecipeToApply;
 
-  const openExportSheet = () => {
-    setRecipeName(
-      effectivePendingRecipe?.name ?? FILM_STOCK_META[session.filmStock].displayName
-    );
-    setIncludeExposure(Math.abs(session.params.exposureEv) > 0.05);
-    setExportSheetOpen(true);
-  };
-
   const params = session.params;
+  const lr = getLightroom(params);
+
+  const activeLookLabel = useMemo(() => {
+    if (params.recipeEnabled === false) return 'Màu gốc';
+    if (activeCommunityRecipe) return activeCommunityRecipe.name;
+    if (activeRecipe) return activeRecipe.name;
+    return FILM_STOCK_META[session.filmStock].displayName;
+  }, [
+    params.recipeEnabled,
+    activeCommunityRecipe,
+    activeRecipe,
+    session.filmStock,
+  ]);
+
+  const isShowingOriginal =
+    isHoldingCompare || session.isComparingToggle || params.showOriginal;
+
+  const activeToolMeta = activeTool
+    ? TOOL_DOCK_ITEMS.find((t) => t.id === activeTool) ?? null
+    : null;
+  const activeToolModifiedCount = activeTool
+    ? getToolModifiedCount(activeTool, params)
+    : 0;
 
   return (
     <div className="flex h-dvh flex-col bg-black">
@@ -224,77 +566,65 @@ export function EditorPage() {
         onChange={handleFileChange}
       />
 
-      {/* 1. Top Toolbar (matches RN DarkroomHeader) */}
-      <header className="flex h-13 shrink-0 items-center justify-between border-b border-[#262626] px-3">
-        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+      {/* 1. Minimal Lightroom Top Bar */}
+      <header className="flex h-12 shrink-0 items-center justify-between gap-2 bg-black px-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
           <button
             type="button"
             onClick={() => void handleBack()}
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white active:bg-[#1A1A1A]"
-            aria-label="Back"
+            aria-label="Quay lại"
           >
             <ArrowLeft className="h-5 w-5" />
           </button>
 
-          <div className="min-w-0">
-            <p className="truncate text-[14px] font-semibold text-white">
-              {session.hasImage ? session.displayName : 'Darkroom'}
-            </p>
-            <p className="font-mono-tech truncate text-[10px] text-[#7A7A7A]">
-              {session.hasImage
-                ? `${session.exifText} · ${session.megapixelsText}`
-                : 'No photo loaded'}
-            </p>
-          </div>
+          <p className="truncate text-sm font-medium text-white">
+            {session.hasImage ? session.displayName : 'Darkroom'}
+          </p>
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
-            onClick={() => navigate('/community')}
-            className="flex h-9 w-9 items-center justify-center rounded-full text-white active:bg-[#1A1A1A]"
-            aria-label="Community Recipes"
-            title="Thử công thức từ Community Recipes"
+            disabled={history.past.length === 0}
+            onClick={() => void handleUndo()}
+            className="flex h-8 w-8 items-center justify-center rounded-full text-white active:bg-[#1A1A1A] disabled:text-[#3A3A3A]"
+            aria-label="Hoàn tác"
           >
-            <Compass className="h-5 w-5" />
+            <Undo2 className="h-4 w-4" />
           </button>
 
           <button
             type="button"
-            onClick={() => setImportSheetOpen(true)}
-            className="flex h-9 w-9 items-center justify-center rounded-full text-white active:bg-[#1A1A1A]"
-            aria-label="Import Photo"
+            disabled={history.future.length === 0}
+            onClick={() => void handleRedo()}
+            className="flex h-8 w-8 items-center justify-center rounded-full text-white active:bg-[#1A1A1A] disabled:text-[#3A3A3A]"
+            aria-label="Làm lại"
           >
-            <ImagePlus className="h-5 w-5" />
+            <Redo2 className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMoreMenuOpen(true)}
+            className="flex h-8 w-8 items-center justify-center rounded-full text-white active:bg-[#1A1A1A]"
+            aria-label="Tùy chọn khác"
+          >
+            <MoreHorizontal className="h-4 w-4" />
           </button>
 
           <button
             type="button"
             disabled={!session.hasImage}
-            onClick={resetEditorParams}
-            className="flex h-9 w-9 items-center justify-center rounded-full text-white active:bg-[#1A1A1A] disabled:text-[#7A7A7A]"
-            aria-label="Reset Parameters"
+            onClick={() => setExportSheetOpen(true)}
+            className="ml-0.5 flex h-8 items-center rounded-full bg-white px-3 text-xs font-semibold text-black active:opacity-85 disabled:bg-[#1A1A1A] disabled:text-[#555555]"
           >
-            <RotateCcw className="h-5 w-5" />
-          </button>
-
-          <button
-            type="button"
-            disabled={!session.hasImage}
-            onClick={openExportSheet}
-            className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors disabled:text-[#7A7A7A] ${
-              exportSheetOpen
-                ? 'bg-white text-black'
-                : 'text-white active:bg-[#1A1A1A]'
-            }`}
-            aria-label="Export / Save"
-          >
-            <Download className="h-5 w-5" />
+            Xuất
           </button>
         </div>
       </header>
 
-      {/* 2. WebGL2 Photo Canvas */}
+      {/* 2. Uncluttered Photo Canvas */}
       <div
         ref={containerRef}
         onPointerDown={onPointerDown}
@@ -307,24 +637,17 @@ export function EditorPage() {
 
         {!session.hasImage && (
           <div className="absolute inset-0 flex items-center justify-center p-6">
-            <div className="flex w-full max-w-[300px] flex-col gap-2.5">
+            <div className="flex w-full max-w-[280px] flex-col gap-2.5">
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="flex w-full flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[#262626] bg-[#121212] p-6 text-center active:opacity-80"
+                className="flex w-full flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[#2A2A2A] bg-[#111111] p-6 text-center active:opacity-80"
               >
-                <ImagePlus className="h-7 w-7 text-white" />
-                <p className="text-sm font-semibold text-white">
-                  Import RAW or Photo
+                <ImagePlus className="h-6 w-6 text-white" />
+                <p className="text-sm font-medium text-white">Mở ảnh từ máy</p>
+                <p className="font-mono-tech text-xs text-[#7A7A7A]">
+                  RAF · DNG · JPG · PNG
                 </p>
-                <p className="font-mono-tech text-[11px] text-[#7A7A7A]">
-                  Từ thiết bị · .RAF · .DNG · .JPG · .PNG
-                </p>
-                {effectivePendingRecipe && (
-                  <span className="font-mono-tech mt-1 rounded-full border border-[#262626] bg-[#1A1A1A] px-2.5 py-0.5 text-[10px] text-white">
-                    {effectivePendingRecipe.name}
-                  </span>
-                )}
               </button>
 
               <button
@@ -335,323 +658,312 @@ export function EditorPage() {
                     openFirstInEditor: true,
                   })
                 }
-                className="flex w-full items-center justify-between rounded-2xl border border-[#262626] bg-[#121212] px-4 py-3.5 text-white active:bg-[#1A1A1A]"
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#242424] bg-[#111111] py-3 text-xs font-medium text-[#D4D4D4] active:bg-[#1A1A1A]"
               >
-                <div className="flex items-center gap-2.5">
-                  <HardDrive className="h-4 w-4 text-white" />
-                  <span className="text-xs font-semibold">
-                    Import từ Google Drive
-                  </span>
-                </div>
-                <span className="font-mono-tech text-[10px] text-[#7A7A7A]">
-                  PICKER
-                </span>
+                <HardDrive className="h-4 w-4" />
+                <span>Mở từ Google Drive</span>
               </button>
             </div>
           </div>
         )}
 
-        {/* Zoom Badge (when zoomed) */}
-        {session.hasImage && session.zoomScale > 1.02 && (
-          <button
-            type="button"
-            onClick={() => setEditorViewport(1, 0, 0)}
-            className="font-mono-tech absolute left-3 top-3 rounded-full border border-[#262626] bg-black/75 px-2.5 py-1 text-[11px] font-medium text-white"
+        {/* Rule of Thirds Grid (Crop mode only) */}
+        {session.hasImage && activeTool === 'CROP' && (
+          <div
+            className="pointer-events-none absolute inset-4 rounded border border-white/30"
+            aria-hidden="true"
           >
-            {session.zoomScale.toFixed(1)}x
-          </button>
+            <div className="absolute inset-x-0 top-1/3 h-px bg-white/20" />
+            <div className="absolute inset-x-0 top-2/3 h-px bg-white/20" />
+            <div className="absolute inset-y-0 left-1/3 w-px bg-white/20" />
+            <div className="absolute inset-y-0 left-2/3 w-px bg-white/20" />
+          </div>
         )}
 
-        {/* Compare Before/After floating button (bottom-right of canvas) */}
+        {/* Optional Histogram / Zoom Badge */}
+        {session.hasImage && (showHistogram || session.zoomScale > 1.02) && (
+          <div className="absolute left-3 top-2 flex flex-col items-start gap-2">
+            {showHistogram && <HistogramOverlay data={histogramData} />}
+            {session.zoomScale > 1.02 && (
+              <button
+                type="button"
+                onClick={() => setEditorViewport(1, 0, 0)}
+                className="font-mono-tech rounded-full bg-black/75 px-2.5 py-1 text-xs text-white backdrop-blur-sm"
+              >
+                {session.zoomScale.toFixed(1)}x
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Before/After Indicator */}
+        {session.hasImage && isShowingOriginal && (
+          <div className="pointer-events-none absolute right-3 top-2 rounded-full bg-black/75 px-2.5 py-1 backdrop-blur-sm">
+            <span className="font-mono-tech text-xs font-medium text-white">
+              ẢNH GỐC
+            </span>
+          </div>
+        )}
+
+        {/* Single Subtle Compare Toggle */}
         {session.hasImage && (
           <button
             type="button"
             onClick={() =>
               setEditorComparingToggle(!session.isComparingToggle)
             }
-            className={`absolute bottom-3 right-3 flex h-9 w-9 items-center justify-center rounded-full border transition-colors ${
-              session.isComparingToggle || params.showOriginal
+            className={`absolute bottom-3 right-3 flex h-8 w-8 items-center justify-center rounded-full border backdrop-blur-md transition-colors ${
+              isShowingOriginal
                 ? 'border-white bg-white text-black'
-                : 'border-[#262626] bg-black/75 text-white'
+                : 'border-white/15 bg-black/65 text-white'
             }`}
-            aria-label="Compare Before/After"
+            aria-label="So sánh trước/sau"
           >
             <SplitSquareHorizontal className="h-4 w-4" />
           </button>
         )}
-
-        {session.hasImage && session.isComparingToggle && (
-          <div className="pointer-events-none absolute right-3 top-3 rounded-full bg-black/75 px-2.5 py-1">
-            <span className="font-mono-tech text-[10px] font-semibold tracking-wider text-white">
-              ORIGINAL
-            </span>
-          </div>
-        )}
       </div>
 
-      {/* 3. Collapsible X-Processor 5 Adjustments Sheet (matches RN sheetPanel) */}
-      <div
-        className={`shrink-0 border-t border-[#262626] ${
-          isSheetExpanded ? 'bg-[#121212]' : 'bg-[#141414]'
-        }`}
-      >
-        <button
-          type="button"
-          onClick={() => setIsSheetExpanded((v) => !v)}
-          className="flex w-full flex-col items-center px-4 pb-2.5 pt-2"
-        >
-          <div className="mb-2 h-1 w-9 rounded-full bg-[#3A3A3A]" />
-          <div className="flex w-full items-center justify-between">
-            <div className="flex items-center gap-2">
-              <SlidersHorizontal className="h-4 w-4 text-white" />
-              <span className="text-[13px] font-semibold text-white">
-                Adjustments
+      {/* 3. Calm Contextual Panel */}
+      {activeTool && activeToolMeta && (
+        <section className="shrink-0 border-t border-[#1C1C1C] bg-[#111111]">
+          {activeTool !== 'PRESETS' && (
+            <div className="flex h-9 items-center justify-between px-4">
+              <span className="text-xs font-semibold text-white">
+                {activeToolMeta.panelTitle}
               </span>
+              <div className="flex items-center gap-2">
+                {activeToolModifiedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleResetActiveTool}
+                    className="text-xs text-[#8A8A8A] hover:text-white"
+                  >
+                    Đặt lại
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setActiveTool(null)}
+                  className="flex h-6 w-6 items-center justify-center rounded-full text-[#8A8A8A] hover:text-white"
+                  aria-label="Đóng"
+                >
+                  <ChevronDown className="h-4 w-4" />
+                </button>
+              </div>
             </div>
-            {isSheetExpanded ? (
-              <ChevronDown className="h-4 w-4 text-white" />
+          )}
+
+          <div
+            className={`overflow-y-auto px-4 ${
+              activeTool === 'PRESETS'
+                ? 'py-2.5'
+                : 'max-h-[225px] pb-3 pt-0.5'
+            }`}
+          >
+            {activeTool === 'PRESETS' ? (
+              <ColorPresetsPanel
+                subTab={presetSubTab}
+                onSubTabChange={setPresetSubTab}
+                params={params}
+                recipes={recipes}
+                activeRecipeId={session.activeRecipeId}
+                activeCommunityRecipeId={activeCommunityRecipe?.id ?? null}
+                onClearColorPreset={handleClearColorPreset}
+                onApplySavedRecipe={(r) => void handleApplySavedRecipe(r)}
+                onApplyCommunityRecipe={(r) =>
+                  void handleApplyCommunityRecipe(r)
+                }
+                onPreviewPresetAmount={previewPresetAmount}
+                onCommitPresetAmount={commitPresetAmount}
+              />
             ) : (
-              <ChevronUp className="h-4 w-4 text-white" />
+              <EditorAdjustmentPanels
+                tool={activeTool}
+                lr={lr}
+                hasImage={session.hasImage}
+                onPreviewLr={previewLr}
+                onCommitLr={commitLr}
+                onAutoLight={handleAutoLight}
+              />
             )}
           </div>
-        </button>
+        </section>
+      )}
 
-        {isSheetExpanded && (
-          <div className="max-h-64 overflow-y-auto border-t border-[#262626] px-4 py-3">
-            <div className="flex flex-col gap-2">
-              <SteppedRulerSlider
-                label="Exposure"
-                value={params.exposureEv}
-                min={-3}
-                max={3}
-                step={1 / 3}
-                formatValue={formatEv}
-                onPreview={(v) => previewPatch({ exposureEv: v })}
-                onCommit={(v) => commitPatch({ exposureEv: v })}
-              />
-              <SteppedRulerSlider
-                label="Highlight"
-                value={params.highlightTone}
-                min={-2}
-                max={4}
-                step={0.5}
-                formatValue={formatHalfStep}
-                onPreview={(v) => previewPatch({ highlightTone: v })}
-                onCommit={(v) => commitPatch({ highlightTone: v })}
-              />
-              <SteppedRulerSlider
-                label="Shadow"
-                value={params.shadowTone}
-                min={-2}
-                max={4}
-                step={0.5}
-                formatValue={formatHalfStep}
-                onPreview={(v) => previewPatch({ shadowTone: v })}
-                onCommit={(v) => commitPatch({ shadowTone: v })}
-              />
-              <SteppedRulerSlider
-                label="Color"
-                value={params.color}
-                min={-4}
-                max={4}
-                step={1}
-                formatValue={formatSignedInt}
-                onPreview={(v) => previewPatch({ color: v })}
-                onCommit={(v) => commitPatch({ color: v })}
-              />
-              <SegmentedRow
-                label="Color Chrome"
-                value={params.colorChromeEffect}
-                options={EFFECT_STRENGTH_OPTIONS.map((o) => ({
-                  value: o,
-                  label: EFFECT_STRENGTH_META[o].label,
-                }))}
-                onChange={(colorChromeEffect) =>
-                  commitPatch({ colorChromeEffect })
-                }
-              />
-              <SegmentedRow
-                label="FX Blue"
-                value={params.colorChromeBlue}
-                options={EFFECT_STRENGTH_OPTIONS.map((o) => ({
-                  value: o,
-                  label: EFFECT_STRENGTH_META[o].label,
-                }))}
-                onChange={(colorChromeBlue) => commitPatch({ colorChromeBlue })}
-              />
-              <SegmentedRow
-                label="White Balance"
-                value={params.wbMode}
-                options={WHITE_BALANCE_MODES.map((m) => ({
-                  value: m,
-                  label: WHITE_BALANCE_META[m].shortLabel,
-                }))}
-                onChange={(wbMode) => commitPatch({ wbMode })}
-              />
-              {params.wbMode === WhiteBalanceMode.KELVIN && (
-                <SteppedRulerSlider
-                  label="Color Temp"
-                  value={params.wbKelvin}
-                  min={2500}
-                  max={10000}
-                  step={100}
-                  defaultValue={5500}
-                  formatValue={(v) => `${Math.round(v)}K`}
-                  onPreview={(v) => previewPatch({ wbKelvin: v })}
-                  onCommit={(v) => commitPatch({ wbKelvin: v })}
+      {/* 4. Minimal Lightroom Bottom Dock */}
+      <nav
+        aria-label="Công cụ chỉnh ảnh"
+        className="grid shrink-0 grid-cols-6 border-t border-[#1C1C1C] bg-black px-1 pb-2 pt-1.5"
+      >
+        {TOOL_DOCK_ITEMS.map((item) => {
+          const Icon = item.icon;
+          const isActive = activeTool === item.id;
+          const modCount = getToolModifiedCount(item.id, params);
+
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() =>
+                setActiveTool((prev) => (prev === item.id ? null : item.id))
+              }
+              className={`flex flex-col items-center justify-center gap-1 py-1 transition-colors ${
+                isActive ? 'text-white' : 'text-[#7A7A7A] hover:text-[#B8B8B8]'
+              }`}
+            >
+              <div className="relative">
+                <Icon
+                  className="h-[18px] w-[18px]"
+                  strokeWidth={isActive ? 2.1 : 1.7}
                 />
-              )}
-              <WbShiftPad
-                red={params.wbShiftRed}
-                blue={params.wbShiftBlue}
-                onChange={(wbShiftRed, wbShiftBlue) =>
-                  commitPatch({ wbShiftRed, wbShiftBlue })
-                }
-              />
-              <SteppedRulerSlider
-                label="Clarity"
-                value={params.clarity}
-                min={-5}
-                max={5}
-                step={1}
-                formatValue={formatSignedInt}
-                onPreview={(v) => previewPatch({ clarity: v })}
-                onCommit={(v) => commitPatch({ clarity: v })}
-              />
-              <SteppedRulerSlider
-                label="Sharpness"
-                value={params.sharpness}
-                min={-4}
-                max={4}
-                step={1}
-                formatValue={formatSignedInt}
-                onPreview={(v) => previewPatch({ sharpness: v })}
-                onCommit={(v) => commitPatch({ sharpness: v })}
-              />
-              <SteppedRulerSlider
-                label="Noise Reduction"
-                value={params.noiseReduction}
-                min={-4}
-                max={4}
-                step={1}
-                formatValue={formatSignedInt}
-                onPreview={(v) => previewPatch({ noiseReduction: v })}
-                onCommit={(v) => commitPatch({ noiseReduction: v })}
-              />
-              <SegmentedRow
-                label="Grain Effect"
-                value={params.grain}
-                options={GRAIN_MODE_OPTIONS.map((o) => ({
-                  value: o,
-                  label: GRAIN_MODE_META[o].label,
-                }))}
-                onChange={(grain) => commitPatch({ grain })}
-              />
-              {params.grain !== 'OFF' && (
-                <SegmentedRow
-                  label="Grain Size"
-                  value={params.grainSize}
-                  options={GRAIN_SIZE_OPTIONS.map((o) => ({
-                    value: o,
-                    label: GRAIN_SIZE_META[o].label,
-                  }))}
-                  onChange={(grainSize) => commitPatch({ grainSize })}
-                />
-              )}
+                {modCount > 0 && (
+                  <span
+                    className="absolute -right-1.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-white"
+                    aria-hidden="true"
+                  />
+                )}
+              </div>
+              <span
+                className={`text-xs leading-none ${
+                  isActive ? 'font-semibold text-white' : 'font-normal'
+                }`}
+              >
+                {item.label}
+              </span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* 5. More Options Sheet (keeps top bar super clean) */}
+      <BottomSheet
+        open={moreMenuOpen}
+        onClose={() => setMoreMenuOpen(false)}
+        title="Tùy chọn"
+      >
+        <div className="flex flex-col gap-1.5">
+          {session.hasImage && (
+            <p className="font-mono-tech mb-1 px-1 text-xs text-[#8A8A8A]">
+              {session.exifText} · {session.megapixelsText} · {activeLookLabel}
+            </p>
+          )}
+
+          <button
+            type="button"
+            disabled={!session.hasImage}
+            onClick={() => {
+              setShowHistogram((v) => !v);
+              setMoreMenuOpen(false);
+            }}
+            className="flex items-center justify-between rounded-xl px-3 py-3 text-sm text-white active:bg-[#1E1E1E] disabled:opacity-40"
+          >
+            <div className="flex items-center gap-3">
+              <BarChart3 className="h-4 w-4 text-[#A3A3A3]" />
+              <span>Biểu đồ ánh sáng (Histogram)</span>
             </div>
-          </div>
-        )}
-      </div>
+            <span className="text-xs text-[#8A8A8A]">
+              {showHistogram ? 'Đang bật' : 'Tắt'}
+            </span>
+          </button>
 
-      {/* 4. Persistent Film Simulation Canister Strip */}
-      <div className="shrink-0 border-t border-[#262626] bg-black pb-3.5 pt-2.5">
-        <FilmCanisterStrip
-          selectedStock={session.filmStock}
-          onSelect={handleSelectFilm}
-          className="gap-1.5 px-3"
-        />
-      </div>
+          <button
+            type="button"
+            onClick={() => {
+              setMoreMenuOpen(false);
+              setImportSheetOpen(true);
+            }}
+            className="flex items-center gap-3 rounded-xl px-3 py-3 text-sm text-white active:bg-[#1E1E1E]"
+          >
+            <ImagePlus className="h-4 w-4 text-[#A3A3A3]" />
+            <span>Mở ảnh khác</span>
+          </button>
 
-      {/* 5. Export & Save Recipe Bottom Sheet */}
+          <button
+            type="button"
+            onClick={() => {
+              setMoreMenuOpen(false);
+              navigate('/community');
+            }}
+            className="flex items-center gap-3 rounded-xl px-3 py-3 text-sm text-white active:bg-[#1E1E1E]"
+          >
+            <ExternalLink className="h-4 w-4 text-[#A3A3A3]" />
+            <span>Khám phá màu Cộng đồng</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={!session.hasImage}
+            onClick={() => {
+              setMoreMenuOpen(false);
+              handleResetAll();
+            }}
+            className="flex items-center gap-3 rounded-xl px-3 py-3 text-sm text-[#FF6B6B] active:bg-[#1E1E1E] disabled:opacity-40"
+          >
+            <RotateCcw className="h-4 w-4" />
+            <span>Đặt lại toàn bộ chỉnh sửa</span>
+          </button>
+        </div>
+      </BottomSheet>
+
+      {/* 6. Clean Photo Export Sheet */}
       <BottomSheet
         open={exportSheetOpen}
         onClose={() => setExportSheetOpen(false)}
-        title="Develop & Save"
+        title="Xuất ảnh"
       >
         <div className="flex flex-col gap-4">
+          <div className="grid grid-cols-3 gap-2">
+            {EXPORT_QUALITY_OPTIONS.map((opt) => {
+              const selected = exportQuality === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setExportQuality(opt.value)}
+                  className={`flex flex-col items-start gap-0.5 rounded-xl border p-2.5 text-left transition-colors ${
+                    selected
+                      ? 'border-white bg-white text-black'
+                      : 'border-[#242424] bg-[#111111] text-white'
+                  }`}
+                >
+                  <span className="text-xs font-semibold">{opt.label}</span>
+                  <span
+                    className={`text-xs ${
+                      selected ? 'text-black/70' : 'text-[#8A8A8A]'
+                    }`}
+                  >
+                    {opt.desc}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
           <button
             type="button"
             onClick={() => {
               setExportSheetOpen(false);
-              void exportEditorFullRes(activeRecipe?.name ?? null);
+              void exportEditorFullRes(
+                params.recipeEnabled === false
+                  ? 'Lightroom'
+                  : (activeCommunityRecipe?.name ?? activeRecipe?.name ?? null),
+                exportQuality
+              );
             }}
-            className="flex items-center justify-center gap-2 rounded-xl bg-white py-3.5 text-sm font-semibold text-black"
+            className="flex items-center justify-center gap-2 rounded-xl bg-white py-3.5 text-sm font-semibold text-black active:opacity-90"
           >
             <Download className="h-4 w-4" />
-            Export Full-Res JPEG
+            <span>Lưu ảnh JPEG</span>
           </button>
-
-          <div className="rounded-xl border border-[#262626] bg-[#121212] p-3.5">
-            <p className="font-mono-tech mb-2.5 text-[11px] uppercase tracking-wider text-[#7A7A7A]">
-              SAVE AS CUSTOM RECIPE
-            </p>
-            <input
-              type="text"
-              value={recipeName}
-              onChange={(e) => setRecipeName(e.target.value)}
-              placeholder="Recipe name..."
-              className="mb-2.5 w-full rounded-lg border border-[#262626] bg-[#1A1A1A] px-3 py-2 text-xs text-white outline-none focus:border-white"
-            />
-            <label className="mb-3 flex items-center gap-2 text-xs text-[#B8B8B8]">
-              <input
-                type="checkbox"
-                checked={includeExposure}
-                onChange={(e) => setIncludeExposure(e.target.checked)}
-                className="accent-white"
-              />
-              Include Exposure ({session.params.exposureEv.toFixed(1)} EV)
-            </label>
-            <div className="flex gap-2">
-              {activeRecipe && (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await saveOrUpdateRecipe({
-                      name: recipeName,
-                      includeExposure,
-                      updateRecipeId: activeRecipe.id,
-                    });
-                    setExportSheetOpen(false);
-                  }}
-                  className="flex-1 rounded-lg border border-[#2A2A2A] bg-[#1A1A1A] py-2.5 text-xs font-semibold text-white"
-                >
-                  Update Recipe
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={async () => {
-                  await saveOrUpdateRecipe({
-                    name: recipeName,
-                    includeExposure,
-                  });
-                  setExportSheetOpen(false);
-                }}
-                className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-white/20 bg-white/10 py-2.5 text-xs font-semibold text-white"
-              >
-                <BookmarkPlus className="h-3.5 w-3.5" />
-                Save New
-              </button>
-            </div>
-          </div>
         </div>
       </BottomSheet>
 
-      {/* 6. Import Source Picker Bottom Sheet */}
+      {/* 7. Import Source Sheet */}
       <BottomSheet
         open={importSheetOpen}
         onClose={() => setImportSheetOpen(false)}
-        title="Chọn nguồn import"
+        title="Mở ảnh"
       >
         <div className="flex flex-col gap-2.5">
           <button
@@ -660,14 +972,14 @@ export function EditorPage() {
               setImportSheetOpen(false);
               fileInputRef.current?.click();
             }}
-            className="flex items-center justify-between rounded-2xl bg-white px-4 py-4 text-black active:opacity-90"
+            className="flex items-center justify-between rounded-xl bg-white px-4 py-3.5 text-black active:opacity-90"
           >
             <div className="flex items-center gap-3">
               <FolderOpen className="h-5 w-5" />
-              <span className="text-[15px] font-semibold">Từ thiết bị</span>
+              <span className="text-sm font-semibold">Từ thiết bị</span>
             </div>
-            <span className="font-mono-tech text-[11px] font-medium text-black/80">
-              RAF · DNG
+            <span className="font-mono-tech text-xs text-black/75">
+              RAF · DNG · JPG
             </span>
           </button>
 
@@ -680,15 +992,13 @@ export function EditorPage() {
                 openFirstInEditor: true,
               });
             }}
-            className="flex items-center justify-between rounded-2xl border border-[#262626] bg-[#1A1A1A] px-4 py-4 text-white active:opacity-85"
+            className="flex items-center justify-between rounded-xl border border-[#242424] bg-[#161616] px-4 py-3.5 text-white active:opacity-85"
           >
             <div className="flex items-center gap-3">
               <HardDrive className="h-5 w-5" />
-              <span className="text-[15px] font-semibold">
-                Import từ Google Drive
-              </span>
+              <span className="text-sm font-semibold">Google Drive</span>
             </div>
-            <span className="font-mono-tech text-[11px] text-white/70">
+            <span className="font-mono-tech text-xs text-[#8A8A8A]">
               PICKER
             </span>
           </button>
