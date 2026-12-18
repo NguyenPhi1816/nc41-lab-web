@@ -28,6 +28,7 @@ uniform int uHasLut;
 uniform float uLutSize;
 uniform float uLutStrength;
 uniform int uLutExpectsSrgb;
+uniform int uInputIsSrgb;
 uniform int uShowOriginal;
 
 // X-Processor 5 IQ Uniforms
@@ -110,13 +111,22 @@ float rgbToHue(vec3 c) {
 }
 
 vec3 applyExposureAndWb(vec3 lin) {
-    float totalEv = uExposureEv + 1.0;
+    float totalEv = (uInputIsSrgb != 0) ? uExposureEv : (uExposureEv + 1.0);
     vec3 c = lin * exp2(totalEv);
 
-    if (uWbMode == 1) {
-        c *= uWbWhiteGain;
-    } else if (uWbMode == 2) {
-        c *= uWbAmbGain;
+    if (uInputIsSrgb == 0) {
+        if (uWbMode == 1) {
+            c *= uWbWhiteGain;
+        } else if (uWbMode == 2) {
+            c *= uWbAmbGain;
+        } else if (uWbMode == 3) {
+            vec3 ref5500 = kelvinToLinearRgb(5500.0);
+            vec3 targetK = kelvinToLinearRgb(uWbKelvin);
+            vec3 kGain = ref5500 / targetK;
+            float norm = max(dot(kGain, LUMA_WEIGHTS), 0.001);
+            kGain /= norm;
+            c *= mix(vec3(1.0), kGain, 0.78);
+        }
     } else if (uWbMode == 3) {
         vec3 ref5500 = kelvinToLinearRgb(5500.0);
         vec3 targetK = kelvinToLinearRgb(uWbKelvin);
@@ -129,11 +139,24 @@ vec3 applyExposureAndWb(vec3 lin) {
     float rGain = exp2(uWbRed * 0.032);
     float bGain = exp2(uWbBlue * 0.032);
     float gGain = exp2(-(uWbRed + uWbBlue) * 0.008);
-    c *= vec3(rGain, gGain, bGain);
+    vec3 wbVec = vec3(rGain, gGain, bGain);
+    if (uInputIsSrgb != 0) {
+        wbVec /= max(getLuma(wbVec), 0.001);
+    }
+    c *= wbVec;
     return max(c, vec3(0.0));
 }
 
 vec3 applyDynamicRange(vec3 lin) {
+    if (uInputIsSrgb != 0) {
+        if (uDrMode == 1) {
+            return lin / (1.0 + max(lin - 0.65, vec3(0.0)) * 0.30);
+        } else if (uDrMode == 2) {
+            return lin / (1.0 + max(lin - 0.55, vec3(0.0)) * 0.45);
+        }
+        return lin;
+    }
+
     if (uDrMode == 0) {
         return lin / (1.0 + max(lin - 0.85, vec3(0.0)) * 0.35);
     }
@@ -357,6 +380,10 @@ vec3 applyFilmGrain(vec3 color, vec2 uv) {
 
 void main() {
     if (uShowOriginal == 1) {
+        if (uInputIsSrgb != 0) {
+            fragColor = vec4(linearToSrgb(clamp(texture(uImage, vTexCoord).rgb, 0.0, 1.0)), 1.0);
+            return;
+        }
         vec3 origLin = texture(uImage, vTexCoord).rgb * exp2(1.0);
         fragColor = vec4(linearToSrgb(origLin), 1.0);
         return;
@@ -368,6 +395,25 @@ void main() {
     vec3 srgbBase = linearToSrgb(linearImg);
     if (uHasLut == 0 || uLutSize < 2.0) {
         graded = srgbBase;
+    } else if (uInputIsSrgb != 0) {
+        float refLuma = getLuma(srgbBase);
+        vec3 lutInSrgb = clamp(linearToSrgb(clamp(linearImg * 0.36, 0.0, 1.0)), 0.0, 1.0);
+        vec3 lutCoord = (lutInSrgb * (uLutSize - 1.0) + 0.5) / uLutSize;
+        vec3 lutOut = texture(uLutTex, lutCoord).rgb;
+        float lutLuma = getLuma(lutOut);
+        float highlightGuard = 1.0 - smoothstep(0.45, 0.85, refLuma);
+        float targetLuma = min(refLuma + (lutLuma - refLuma) * (0.18 * highlightGuard), refLuma);
+        if (lutLuma > 0.002) {
+            vec3 scaled = lutOut * (targetLuma / lutLuma);
+            float maxC = max(scaled.r, max(scaled.g, scaled.b));
+            if (maxC > 1.0) {
+                float denom = max(maxC - targetLuma, 0.001);
+                scaled = vec3(targetLuma) + (scaled - vec3(targetLuma)) * ((1.0 - targetLuma) / denom);
+            }
+            graded = mix(srgbBase, clamp(scaled, 0.0, 1.0), uLutStrength);
+        } else {
+            graded = mix(srgbBase, lutOut, uLutStrength);
+        }
     } else if (uLutExpectsSrgb == 1) {
         graded = apply3DLut(srgbBase);
     } else {

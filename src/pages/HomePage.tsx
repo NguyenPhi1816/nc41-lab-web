@@ -1,30 +1,23 @@
 import {
-  Bookmark,
   ChevronDown,
   ChevronRight,
   ChevronUp,
-  Cloud,
   Compass,
-  FolderOpen,
-  HardDrive,
   ImagePlus,
-  LayoutGrid,
   MoreVertical,
   Plus,
-  Settings,
   Share2,
-  SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 
 import { BottomSheet } from '@/components/BottomSheet';
 import { CommunityRecipePublishModal } from '@/components/CommunityRecipePublishModal';
+import { DarkroomBottomNav } from '@/components/DarkroomBottomNav';
 import { getFilmCanisterSrc } from '@/components/FilmCanister';
 import { Nc41Logo } from '@/components/Nc41Logo';
 import { StoredThumbImage } from '@/components/StoredThumbImage';
-import { isSafeHttpUrl } from '@/services/googleAuth';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useBackendStore } from '@/store/useBackendStore';
 import { useDarkroomStore } from '@/store/useDarkroomStore';
@@ -107,13 +100,9 @@ export function HomePage() {
 
   const recipes = useDarkroomStore((s) => s.recipes);
   const recentEdits = useDarkroomStore((s) => s.recentEdits);
-  const cacheSizeMb = useDarkroomStore((s) => s.cacheSizeMb);
   const activeHomeTab = useDarkroomStore((s) => s.activeHomeTab);
   const setActiveHomeTab = useDarkroomStore((s) => s.setActiveHomeTab);
   const openFileInEditor = useDarkroomStore((s) => s.openFileInEditor);
-  const startGoogleDriveImport = useDarkroomStore(
-    (s) => s.startGoogleDriveImport
-  );
   const prepareEmptyEditor = useDarkroomStore((s) => s.prepareEmptyEditor);
   const setEditingRecipeId = useDarkroomStore((s) => s.setEditingRecipeId);
   const setViewerTarget = useDarkroomStore((s) => s.setViewerTarget);
@@ -123,21 +112,15 @@ export function HomePage() {
   const requestDeleteRecentEdits = useDarkroomStore(
     (s) => s.requestDeleteRecentEdits
   );
-  const clearRecentCache = useDarkroomStore((s) => s.clearRecentCache);
   const showToast = useDarkroomStore((s) => s.showToast);
 
-  const authUser = useAuthStore((s) => s.user);
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const hasDriveToken = useAuthStore((s) => s.hasDriveToken);
   const isReconnectingDrive = useAuthStore((s) => s.isReconnectingDrive);
-  const isDisconnectingDrive = useAuthStore((s) => s.isDisconnectingDrive);
   const setAccountSheetOpen = useAuthStore((s) => s.setAccountSheetOpen);
   const reconnectGoogleDrive = useAuthStore((s) => s.reconnectGoogleDrive);
-  const disconnectGoogleDrive = useAuthStore((s) => s.disconnectGoogleDrive);
   const runWithServerReady = useBackendStore((s) => s.runWithServerReady);
 
-  const [actionSheetOpen, setActionSheetOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [recipeFilter, setRecipeFilter] = useState<FilmStockId | null>(null);
   const [expandedRecipeIds, setExpandedRecipeIds] = useState<
     Record<string, boolean>
@@ -212,65 +195,13 @@ export function HomePage() {
         onChange={handleFileSelected}
       />
 
-      {/* Top App Header (matches RN DarkroomHeader) */}
+      {/* Top App Header */}
       <header className="flex h-13 shrink-0 items-center justify-between border-b border-[#262626] px-4">
         <div className="flex items-center gap-2.5">
           <Nc41Logo size="sm" />
           <h1 className="text-[17px] font-semibold tracking-tight text-white">
             NC41 Lab
           </h1>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setAccountSheetOpen(true)}
-            className="relative flex h-8 items-center gap-1.5 rounded-full border border-[#262626] bg-[#121212] px-2.5 text-white active:bg-[#1A1A1A]"
-            aria-label={isAuthenticated ? 'Tài khoản Google' : 'Đăng nhập Google'}
-          >
-            {isAuthenticated && authUser ? (
-              <>
-                {authUser.avatarUrl && isSafeHttpUrl(authUser.avatarUrl) ? (
-                  <img
-                    src={authUser.avatarUrl}
-                    alt={authUser.displayName}
-                    referrerPolicy="no-referrer"
-                    className="h-5 w-5 rounded-full object-cover"
-                  />
-                ) : (
-                  <span className="font-mono-tech flex h-5 w-5 items-center justify-center rounded-full bg-white text-[10px] font-semibold text-black">
-                    {(authUser.displayName || authUser.email)
-                      .slice(0, 1)
-                      .toUpperCase()}
-                  </span>
-                )}
-                <span className="max-w-[76px] truncate text-[11px] font-medium text-white">
-                  {authUser.displayName.split(' ')[0]}
-                </span>
-                {!hasDriveToken && (
-                  <span
-                    className="h-2 w-2 rounded-full bg-amber-400"
-                    title="Cần kết nối lại Google Drive"
-                  />
-                )}
-              </>
-            ) : (
-              <>
-                <Cloud className="h-3.5 w-3.5 text-white" />
-                <span className="font-mono-tech text-[11px] font-medium text-white">
-                  Sign in
-                </span>
-              </>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            className="flex h-9 w-9 items-center justify-center rounded-full text-white active:bg-[#1A1A1A]"
-            aria-label="Settings"
-          >
-            <Settings className="h-5 w-5" />
-          </button>
         </div>
       </header>
 
@@ -639,130 +570,7 @@ export function HomePage() {
         )}
       </main>
 
-      {/* Bottom Navigation Bar */}
-      <nav className="flex shrink-0 items-center justify-around border-t border-[#262626] bg-black px-3 pb-3 pt-2.5">
-        <button
-          type="button"
-          onClick={() => setActiveHomeTab('DARKROOM')}
-          className="flex flex-1 flex-col items-center justify-center gap-1 py-0.5"
-        >
-          <LayoutGrid
-            className={`h-5 w-5 ${
-              activeHomeTab === 'DARKROOM' ? 'text-white' : 'text-[#7A7A7A]'
-            }`}
-          />
-          <span
-            className={`text-[11px] font-medium ${
-              activeHomeTab === 'DARKROOM' ? 'text-white' : 'text-[#7A7A7A]'
-            }`}
-          >
-            Darkroom
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveHomeTab('RECIPES')}
-          className="flex flex-1 flex-col items-center justify-center gap-1 py-0.5"
-        >
-          <Bookmark
-            className={`h-5 w-5 ${
-              activeHomeTab === 'RECIPES' ? 'text-white' : 'text-[#7A7A7A]'
-            }`}
-          />
-          <span
-            className={`text-[11px] font-medium ${
-              activeHomeTab === 'RECIPES' ? 'text-white' : 'text-[#7A7A7A]'
-            }`}
-          >
-            Recipes
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActionSheetOpen(true)}
-          aria-label="Actions"
-          className="mx-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-black active:opacity-85"
-        >
-          <Plus className="h-5 w-5" />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => navigate('/community')}
-          className="flex flex-1 flex-col items-center justify-center gap-1 py-0.5"
-        >
-          <Compass className="h-5 w-5 text-[#7A7A7A]" />
-          <span className="text-[11px] font-medium text-[#7A7A7A]">
-            Community
-          </span>
-        </button>
-      </nav>
-
-      {/* + Action Bottom Sheet (matches DarkroomActionBottomSheet) */}
-      <BottomSheet
-        open={actionSheetOpen}
-        onClose={() => setActionSheetOpen(false)}
-      >
-        <div className="flex flex-col gap-2.5">
-          <button
-            type="button"
-            onClick={() => {
-              setActionSheetOpen(false);
-              triggerFilePick(null);
-            }}
-            className="flex items-center justify-between rounded-2xl bg-white px-4 py-4 text-black active:opacity-90"
-          >
-            <div className="flex items-center gap-3">
-              <FolderOpen className="h-5 w-5" />
-              <span className="text-[15px] font-semibold">
-                Import từ thiết bị
-              </span>
-            </div>
-            <span className="font-mono-tech text-[11px] font-medium text-black/80">
-              RAF · DNG
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setActionSheetOpen(false);
-              void startGoogleDriveImport();
-            }}
-            className="flex items-center justify-between rounded-2xl border border-[#262626] bg-[#1A1A1A] px-4 py-4 text-white active:opacity-85"
-          >
-            <div className="flex items-center gap-3">
-              <HardDrive className="h-5 w-5" />
-              <span className="text-[15px] font-semibold">
-                Import từ Google Drive
-              </span>
-            </div>
-            <span className="font-mono-tech text-[11px] text-white/70">
-              DRIVE
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setActionSheetOpen(false);
-              setEditingRecipeId(null);
-              navigate('/recipe-editor');
-            }}
-            className="flex items-center justify-between rounded-2xl border border-[#262626] bg-[#121212] px-4 py-4 text-white active:opacity-85"
-          >
-            <div className="flex items-center gap-3">
-              <SlidersHorizontal className="h-5 w-5" />
-              <span className="text-[15px] font-semibold">New Recipe</span>
-            </div>
-            <span className="font-mono-tech text-[11px] text-white/70">
-              CUSTOM
-            </span>
-          </button>
-        </div>
-      </BottomSheet>
+      <DarkroomBottomNav />
 
       {/* Delete confirmation is handled centrally in DarkroomOverlays for Drive compliance */}
 
@@ -948,134 +756,6 @@ export function HomePage() {
             </div>
           </div>
         )}
-      </BottomSheet>
-
-      {/* Settings Bottom Sheet (matches SettingsModal) */}
-      <BottomSheet open={settingsOpen} onClose={() => setSettingsOpen(false)}>
-        <div className="flex flex-col gap-3.5">
-          <div className="flex items-center gap-2.5">
-            <Nc41Logo size="sm" />
-            <h3 className="text-base font-semibold tracking-tight text-white">
-              NC41 Lab
-            </h3>
-          </div>
-
-          <div className="border-t border-[#262626]" />
-
-          <div className="flex flex-col gap-2.5">
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-xs text-[#7A7A7A]">Account</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setSettingsOpen(false);
-                  setAccountSheetOpen(true);
-                }}
-                className="font-mono-tech truncate text-xs font-medium text-white underline underline-offset-4"
-              >
-                {isAuthenticated && authUser
-                  ? authUser.email
-                  : 'Sign in with Google'}
-              </button>
-            </div>
-            {isAuthenticated && (
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-xs text-[#7A7A7A]">Google Drive</span>
-                {hasDriveToken ? (
-                  <button
-                    type="button"
-                    disabled={isDisconnectingDrive}
-                    onClick={() =>
-                      void runWithServerReady(async () => {
-                        const ok = await disconnectGoogleDrive();
-                        if (ok) {
-                          showToast('Đã ngắt kết nối Google Drive');
-                        }
-                      })
-                    }
-                    className="font-mono-tech text-xs font-medium text-[#FF8A8A] underline underline-offset-4 disabled:opacity-50"
-                  >
-                    {isDisconnectingDrive
-                      ? 'Đang ngắt kết nối...'
-                      : 'Ngắt kết nối Drive'}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={isReconnectingDrive}
-                    onClick={() =>
-                      void runWithServerReady(async () => {
-                        const ok = await reconnectGoogleDrive();
-                        if (ok) {
-                          showToast('Đã kết nối lại Google Drive');
-                        }
-                      })
-                    }
-                    className="font-mono-tech text-xs font-medium text-amber-300 underline underline-offset-4 disabled:opacity-50"
-                  >
-                    {isReconnectingDrive ? 'Đang kết nối...' : 'Kết nối lại'}
-                  </button>
-                )}
-              </div>
-            )}
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-[#7A7A7A]">Engine</span>
-              <span className="font-mono-tech text-xs font-medium text-white">
-                LibRaw · WebGL2
-              </span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-[#7A7A7A]">Recipes</span>
-              <span className="font-mono-tech text-xs font-medium text-white">
-                {recipes.length}
-              </span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-[#7A7A7A]">Photo Cache</span>
-              <span className="font-mono-tech text-xs font-medium text-white">
-                {recentEdits.length} · {cacheSizeMb.toFixed(1)} MB
-              </span>
-            </div>
-          </div>
-
-          <div className="border-t border-[#262626]" />
-
-          <div className="flex items-center justify-center gap-3 text-[11px] text-[#7A7A7A]">
-            <Link
-              to="/privacy"
-              onClick={() => setSettingsOpen(false)}
-              className="underline underline-offset-4 hover:text-white"
-            >
-              Privacy Policy
-            </Link>
-            <span aria-hidden="true">·</span>
-            <Link
-              to="/terms"
-              onClick={() => setSettingsOpen(false)}
-              className="underline underline-offset-4 hover:text-white"
-            >
-              Terms of Service
-            </Link>
-          </div>
-
-          <div className="flex gap-2.5">
-            <button
-              type="button"
-              disabled={recentEdits.length === 0}
-              onClick={() => void clearRecentCache()}
-              className="flex-1 rounded-xl border border-[#262626] bg-[#1A1A1A] py-3 text-xs font-semibold text-white disabled:opacity-40"
-            >
-              Clear Cache
-            </button>
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(false)}
-              className="flex-1 rounded-xl bg-white py-3 text-xs font-semibold text-black"
-            >
-              Done
-            </button>
-          </div>
-        </div>
       </BottomSheet>
     </div>
   );

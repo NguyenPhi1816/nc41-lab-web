@@ -79,6 +79,23 @@ export function resolveApiUrl(path: string): string {
   return `${base}${normalizedPath}`;
 }
 
+export function resolvePublicAssetUrl(
+  pathOrUrl: string | null | undefined
+): string | null {
+  if (typeof pathOrUrl !== 'string') return null;
+  const trimmed = pathOrUrl.trim();
+  if (!trimmed) return null;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+
+  const normalized = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  try {
+    const apiOrigin = new URL(getApiBaseUrl()).origin;
+    return new URL(normalized, apiOrigin).toString();
+  } catch {
+    return normalized;
+  }
+}
+
 const NON_WEB_RAW_MIME_SUBSTRINGS = [
   'fuji',
   'raf',
@@ -866,6 +883,8 @@ export function normalizeCommunityRecipe(
     sourceDynamicRangeLabel: normalizeNullableString(raw.sourceDynamicRangeLabel),
     sourceExposureNote: normalizeNullableString(raw.sourceExposureNote),
     sourceIsoNote: normalizeNullableString(raw.sourceIsoNote),
+    previewImageUrl: normalizeNullableString(raw.previewImageUrl),
+    previewThumbUrl: normalizeNullableString(raw.previewThumbUrl),
     createdAt: (raw.createdAt as string | number | undefined) ?? Date.now(),
     updatedAt: raw.updatedAt as string | number | undefined,
   };

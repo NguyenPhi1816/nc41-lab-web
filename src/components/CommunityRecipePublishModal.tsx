@@ -253,7 +253,7 @@ export function CommunityRecipePublishModal({
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xs md:items-center md:p-6">
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xs">
       <div
         className="absolute inset-0"
         onClick={() => {
@@ -264,9 +264,9 @@ export function CommunityRecipePublishModal({
 
       <form
         onSubmit={(e) => void handleSubmit(e)}
-        className="relative z-10 flex max-h-[92dvh] w-full max-w-[640px] flex-col overflow-hidden rounded-t-3xl border border-[#2A2A2A] bg-[#111111] shadow-2xl md:rounded-2xl"
+        className="relative z-10 flex max-h-[92dvh] w-full max-w-[480px] flex-col overflow-hidden rounded-t-3xl border-x border-t border-[#2A2A2A] bg-[#111111] shadow-2xl"
       >
-        <div className="mx-auto mt-2.5 h-1 w-9 shrink-0 rounded-full bg-[#3A3A3A] md:hidden" />
+        <div className="mx-auto mt-2.5 h-1 w-9 shrink-0 rounded-full bg-[#3A3A3A]" />
 
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#222222] px-5 py-4">
@@ -343,7 +343,7 @@ export function CommunityRecipePublishModal({
             {/* Direct Create: Full Fujifilm Recipe Fields */}
             {!isFromCustom && (
               <div className="flex flex-col gap-3.5 border-b border-[#222222] pb-4">
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-3">
                   <div className="flex flex-col gap-1.5">
                     <label
                       htmlFor="cr-name"
@@ -388,7 +388,7 @@ export function CommunityRecipePublishModal({
                 </div>
 
                 {/* WB & DR row */}
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="grid grid-cols-2 gap-3">
                   <div className="flex flex-col gap-1.5">
                     <label
                       htmlFor="cr-dr"
@@ -511,7 +511,7 @@ export function CommunityRecipePublishModal({
                 </div>
 
                 {/* Tone & Detail Numeric Row */}
-                <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-6">
+                <div className="grid grid-cols-3 gap-2.5">
                   <div className="flex flex-col gap-1">
                     <label
                       htmlFor="cr-hl"
@@ -647,7 +647,7 @@ export function CommunityRecipePublishModal({
                 </div>
 
                 {/* Effects & Grain Row */}
-                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                <div className="grid grid-cols-2 gap-2.5">
                   <div className="flex flex-col gap-1">
                     <label
                       htmlFor="cr-cce"
@@ -787,7 +787,7 @@ export function CommunityRecipePublishModal({
                 />
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3">
                 <div className="flex flex-col gap-1.5">
                   <label
                     htmlFor="cr-sensor"

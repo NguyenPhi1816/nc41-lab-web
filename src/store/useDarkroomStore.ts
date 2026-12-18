@@ -573,6 +573,7 @@ async function runDriveImportQueue(
                 wbAmbG: info.wbAmbG,
                 wbAmbB: info.wbAmbB,
                 lutExpectsSrgb,
+                inputIsSrgb: Boolean(info.isSrgbSource),
               });
 
               return recipeToApply
@@ -1163,6 +1164,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         wbAmbG: decoded.wbAmbG,
         wbAmbB: decoded.wbAmbB,
         lutExpectsSrgb,
+        inputIsSrgb: Boolean(decoded.isSrgbSource),
       });
 
       let finalParams: FilmParams;
@@ -1181,6 +1183,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
           wbAmbG: decoded.wbAmbG,
           wbAmbB: decoded.wbAmbB,
           lutExpectsSrgb,
+          inputIsSrgb: Boolean(decoded.isSrgbSource),
           showOriginal: false,
         };
       } else if (wasPreImageCustomized) {
@@ -1193,6 +1196,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
           wbAmbG: decoded.wbAmbG,
           wbAmbB: decoded.wbAmbB,
           lutExpectsSrgb,
+          inputIsSrgb: Boolean(decoded.isSrgbSource),
           showOriginal: false,
         };
       } else {
@@ -2220,6 +2224,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         wbAmbG: snap.params.wbAmbG,
         wbAmbB: snap.params.wbAmbB,
         lutExpectsSrgb: snap.lutExpectsSrgb,
+        inputIsSrgb: snap.params.inputIsSrgb,
         showOriginal: false,
       });
       if (snap.hasImage) {

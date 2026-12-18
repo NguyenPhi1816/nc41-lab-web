@@ -24,6 +24,7 @@ export interface FilmShaderUniforms {
   uLutSize: WebGLUniformLocation | null;
   uLutStrength: WebGLUniformLocation | null;
   uLutExpectsSrgb: WebGLUniformLocation | null;
+  uInputIsSrgb: WebGLUniformLocation | null;
   uShowOriginal: WebGLUniformLocation | null;
   uExposureEv: WebGLUniformLocation | null;
   uWbMode: WebGLUniformLocation | null;
@@ -94,6 +95,7 @@ export function createFilmProgram(gl: WebGL2RenderingContext): {
     uLutSize: loc('uLutSize'),
     uLutStrength: loc('uLutStrength'),
     uLutExpectsSrgb: loc('uLutExpectsSrgb'),
+    uInputIsSrgb: loc('uInputIsSrgb'),
     uShowOriginal: loc('uShowOriginal'),
     uExposureEv: loc('uExposureEv'),
     uWbMode: loc('uWbMode'),
@@ -135,6 +137,7 @@ export function bindFilmParamsUniforms(
   gl.uniform1f(u.uLutSize, lutSize);
   gl.uniform1f(u.uLutStrength, params.lutStrength);
   gl.uniform1i(u.uLutExpectsSrgb, params.lutExpectsSrgb ? 1 : 0);
+  gl.uniform1i(u.uInputIsSrgb, params.inputIsSrgb ? 1 : 0);
   gl.uniform1i(u.uShowOriginal, params.showOriginal ? 1 : 0);
 
   gl.uniform1f(u.uExposureEv, params.exposureEv);

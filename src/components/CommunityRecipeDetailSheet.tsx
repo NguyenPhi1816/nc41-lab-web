@@ -14,7 +14,10 @@ import { createPortal } from 'react-dom';
 import { getFilmCanisterSrc } from '@/components/FilmCanister';
 import { RecipeToneBar, WbShiftMiniGrid } from '@/components/RecipeColorSwatch';
 import { isSafeHttpUrl } from '@/services/googleAuth';
-import { nc41ApiClient } from '@/services/nc41ApiClient';
+import {
+  nc41ApiClient,
+  resolvePublicAssetUrl,
+} from '@/services/nc41ApiClient';
 import { useAuthStore } from '@/store/useAuthStore';
 import type { ApiCommunityRecipe } from '@/types/api';
 import {
@@ -76,10 +79,9 @@ export function CommunityRecipeDetailSheet({
     null
   );
   const [loadingDetail, setLoadingDetail] = useState(false);
-  const [showRenameInput, setShowRenameInput] = useState(false);
-  const [customSaveName, setCustomSaveName] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [loadedFullUrl, setLoadedFullUrl] = useState<string | null>(null);
 
   const activeRecipe =
     detailRecipe && initialRecipe && detailRecipe.id === initialRecipe.id
@@ -236,15 +238,15 @@ export function CommunityRecipeDetailSheet({
     activeRecipe.sourceUrl && isSafeHttpUrl(activeRecipe.sourceUrl)
       ? activeRecipe.sourceUrl
       : null;
-
-  const handleSaveSubmit = async () => {
-    const customName = showRenameInput ? customSaveName.trim() : undefined;
-    const ok = await onSave(activeRecipe, customName || undefined);
-    if (ok) {
-      setShowRenameInput(false);
-      setCustomSaveName('');
-    }
-  };
+  const previewFullSrc = resolvePublicAssetUrl(activeRecipe.previewImageUrl);
+  const previewThumbSrc = resolvePublicAssetUrl(activeRecipe.previewThumbUrl);
+  const detailPreviewSrc = previewFullSrc ?? previewThumbSrc;
+  const hasSeparateThumb = Boolean(
+    previewFullSrc && previewThumbSrc && previewFullSrc !== previewThumbSrc
+  );
+  const isFullLoaded = Boolean(
+    previewFullSrc && loadedFullUrl === previewFullSrc
+  );
 
   const handleDeleteConfirm = async () => {
     if (!onDelete || deleting) return;
@@ -261,7 +263,7 @@ export function CommunityRecipeDetailSheet({
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xs md:items-center md:p-6">
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xs">
       <div
         className="absolute inset-0"
         onClick={onClose}
@@ -272,10 +274,10 @@ export function CommunityRecipeDetailSheet({
         role="dialog"
         aria-modal="true"
         aria-label={activeRecipe.name}
-        className="relative z-10 flex max-h-[92dvh] w-full max-w-[700px] flex-col overflow-hidden rounded-t-3xl border border-[#2A2A2A] bg-[#111111] shadow-2xl md:rounded-2xl"
+        className="relative z-10 flex max-h-[92dvh] w-full max-w-[480px] flex-col overflow-hidden rounded-t-3xl border-x border-t border-[#2A2A2A] bg-[#111111] shadow-2xl"
       >
         {/* Mobile grab handle */}
-        <div className="mx-auto mt-2.5 h-1 w-9 shrink-0 rounded-full bg-[#3A3A3A] md:hidden" />
+        <div className="mx-auto mt-2.5 h-1 w-9 shrink-0 rounded-full bg-[#3A3A3A]" />
 
         {/* Header */}
         <div className="flex shrink-0 items-start justify-between gap-4 border-b border-[#222222] px-5 pb-4 pt-4">
@@ -337,6 +339,33 @@ export function CommunityRecipeDetailSheet({
         {/* Scrollable Content */}
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
           <div className="flex flex-col gap-5">
+            {detailPreviewSrc && (
+              <div className="relative aspect-square w-full overflow-hidden rounded-2xl border border-[#262626] bg-[#0A0A0A]">
+                {hasSeparateThumb && previewThumbSrc && !isFullLoaded && (
+                  <img
+                    src={previewThumbSrc}
+                    alt=""
+                    aria-hidden="true"
+                    className="h-full w-full object-cover"
+                  />
+                )}
+                <img
+                  src={detailPreviewSrc}
+                  alt={activeRecipe.name}
+                  onLoad={() => {
+                    if (previewFullSrc) {
+                      setLoadedFullUrl(previewFullSrc);
+                    }
+                  }}
+                  className={`h-full w-full object-cover transition-opacity duration-200 ${
+                    hasSeparateThumb
+                      ? `absolute inset-0 ${isFullLoaded ? 'opacity-100' : 'opacity-0'}`
+                      : ''
+                  }`}
+                />
+              </div>
+            )}
+
             {/* Tone Swatch + WB Shift Reticle */}
             <div className="flex flex-col gap-3">
               <RecipeToneBar
@@ -394,7 +423,7 @@ export function CommunityRecipeDetailSheet({
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-[#262626] bg-[#262626] sm:grid-cols-3 md:grid-cols-4">
+              <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-[#262626] bg-[#262626]">
                 {qMenuCells.map((cell) => (
                   <div
                     key={cell.code}
@@ -430,9 +459,9 @@ export function CommunityRecipeDetailSheet({
                   </p>
                 )}
 
-                <div className="grid grid-cols-1 gap-1.5 pt-0.5 text-xs sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-1.5 pt-0.5 text-xs">
                   {activeRecipe.sourceWbLabel && (
-                    <div className="flex items-center justify-between gap-2 border-b border-[#222222] pb-1 sm:border-0 sm:pb-0">
+                    <div className="flex items-center justify-between gap-2 border-b border-[#222222] pb-1">
                       <span className="text-[#8A8A8A]">WB gốc</span>
                       <span className="font-mono-tech tabular-nums text-white">
                         {activeRecipe.sourceWbLabel}
@@ -440,7 +469,7 @@ export function CommunityRecipeDetailSheet({
                     </div>
                   )}
                   {activeRecipe.sourceDynamicRangeLabel && (
-                    <div className="flex items-center justify-between gap-2 border-b border-[#222222] pb-1 sm:border-0 sm:pb-0">
+                    <div className="flex items-center justify-between gap-2 border-b border-[#222222] pb-1">
                       <span className="text-[#8A8A8A]">DR gốc</span>
                       <span className="font-mono-tech tabular-nums text-white">
                         {activeRecipe.sourceDynamicRangeLabel}
@@ -448,7 +477,7 @@ export function CommunityRecipeDetailSheet({
                     </div>
                   )}
                   {activeRecipe.sourceExposureNote && (
-                    <div className="flex items-center justify-between gap-2 border-b border-[#222222] pb-1 sm:border-0 sm:pb-0">
+                    <div className="flex items-center justify-between gap-2 border-b border-[#222222] pb-1">
                       <span className="text-[#8A8A8A]">Phơi sáng</span>
                       <span className="font-mono-tech tabular-nums text-white">
                         {activeRecipe.sourceExposureNote}
@@ -489,36 +518,6 @@ export function CommunityRecipeDetailSheet({
                 </a>
               )}
             </section>
-
-            {/* Optional Custom Rename before Saving */}
-            {showRenameInput && (
-              <div className="flex flex-col gap-2 rounded-xl border border-[#2A2A2A] bg-[#161616] p-3">
-                <label
-                  htmlFor="community-save-rename"
-                  className="text-xs font-medium text-[#B8B8B8]"
-                >
-                  Đổi tên khi lưu vào My Recipes (để trống nếu giữ nguyên)
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    id="community-save-rename"
-                    type="text"
-                    value={customSaveName}
-                    onChange={(e) => setCustomSaveName(e.target.value.slice(0, 48))}
-                    placeholder={activeRecipe.name}
-                    className="min-w-0 flex-1 rounded-lg border border-[#2E2E2E] bg-[#0D0D0D] px-3 py-2 text-xs text-white placeholder-[#666666] outline-none focus:border-white"
-                  />
-                  <button
-                    type="button"
-                    disabled={isSaving}
-                    onClick={() => void handleSaveSubmit()}
-                    className="shrink-0 rounded-lg bg-white px-3.5 py-2 text-xs font-semibold text-black active:opacity-85 disabled:opacity-50"
-                  >
-                    {isSaving ? 'Đang lưu...' : 'Xác nhận lưu'}
-                  </button>
-                </div>
-              </div>
-            )}
 
             {/* Owner Delete Confirmation */}
             {isOwner && onDelete && (
@@ -563,7 +562,7 @@ export function CommunityRecipeDetailSheet({
         </div>
 
         {/* Sticky Action Footer */}
-        <div className="flex shrink-0 flex-col gap-2 border-t border-[#222222] bg-[#111111] px-5 py-3.5 sm:flex-row sm:items-center">
+        <div className="flex shrink-0 flex-col gap-2 border-t border-[#222222] bg-[#111111] px-5 py-3.5">
           <button
             type="button"
             onClick={() => void onApply(activeRecipe)}
@@ -585,45 +584,25 @@ export function CommunityRecipeDetailSheet({
             </button>
           )}
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={isSaving}
-              onClick={() => {
-                if (showRenameInput) {
-                  void handleSaveSubmit();
-                } else {
-                  void onSave(activeRecipe);
-                }
-              }}
-              className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl border px-4 py-3 text-xs font-semibold transition-colors disabled:opacity-50 sm:flex-none ${
-                isSaved
-                  ? 'border-[#3A3A3A] bg-[#1D1D1D] text-[#E5A93C]'
-                  : 'border-[#2E2E2E] bg-[#1A1A1A] text-white hover:bg-[#242424]'
-              }`}
-            >
-              {isSaving ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : isSaved ? (
-                <BookmarkCheck className="h-3.5 w-3.5" />
-              ) : (
-                <Bookmark className="h-3.5 w-3.5" />
-              )}
-              {isSaved ? 'Lưu bản mới' : 'Lưu vào My Recipes'}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setShowRenameInput((prev) => !prev);
-                if (!customSaveName) setCustomSaveName(activeRecipe.name);
-              }}
-              className="rounded-xl border border-[#2A2A2A] bg-[#161616] px-3 py-3 text-xs font-medium text-[#B8B8B8] hover:text-white"
-              title="Đổi tên trước khi lưu"
-            >
-              Đổi tên
-            </button>
-          </div>
+          <button
+            type="button"
+            disabled={isSaving}
+            onClick={() => void onSave(activeRecipe)}
+            className={`flex items-center justify-center gap-1.5 rounded-xl border px-4 py-3 text-xs font-semibold transition-colors disabled:opacity-50 ${
+              isSaved
+                ? 'border-[#3A3A3A] bg-[#1D1D1D] text-[#E5A93C]'
+                : 'border-[#2E2E2E] bg-[#1A1A1A] text-white hover:bg-[#242424]'
+            }`}
+          >
+            {isSaving ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : isSaved ? (
+              <BookmarkCheck className="h-3.5 w-3.5" />
+            ) : (
+              <Bookmark className="h-3.5 w-3.5" />
+            )}
+            {isSaved ? 'Lưu bản mới' : 'Lưu vào My Recipes'}
+          </button>
         </div>
       </div>
     </div>,

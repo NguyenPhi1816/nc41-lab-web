@@ -553,6 +553,7 @@ async function decodeStandardImage(
     wbAmbB: converted.wbAmbB,
     exifSummary: formattedExif || fileName,
     megapixelsText: formatMegapixels(srcWidth, srcHeight),
+    isSrgbSource: true,
   };
 
   return { width, height, halfBuffer: converted.halfBuffer, info };
@@ -656,6 +657,7 @@ async function decodeRawWithWasm(
         formatExifSummary(cameraModel, iso, shutter, aperture, focalLength) ||
         fileName,
       megapixelsText: formatMegapixels(width, height),
+      isSrgbSource: false,
     };
 
     return { width, height, halfBuffer, info };

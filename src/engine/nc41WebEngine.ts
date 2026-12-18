@@ -104,6 +104,7 @@ class Nc41WebEngine implements INc41WebEngine {
     const params: FilmParams = {
       ...DEFAULT_FILM_PARAMS,
       ...options.params,
+      inputIsSrgb: Boolean(decoded.info.isSrgbSource),
     };
     return exportJpegWithWebGL2(decoded, lut, params, {
       quality: options.quality ?? 0.94,
@@ -124,6 +125,7 @@ class Nc41WebEngine implements INc41WebEngine {
     const params: FilmParams = {
       ...DEFAULT_FILM_PARAMS,
       ...options.params,
+      inputIsSrgb: Boolean(decoded.info.isSrgbSource),
     };
     return exportJpegWithWebGL2(decoded, lut, params, {
       quality: 0.85,

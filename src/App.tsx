@@ -4,6 +4,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { DarkroomOverlays } from '@/components/DarkroomOverlays';
 import { MobileShell } from '@/components/MobileShell';
 import { useBackendWarmup } from '@/hooks/useBackendWarmup';
+import { AdminCommunityRecipesPage } from '@/pages/AdminCommunityRecipesPage';
 import { CommunityRecipesPage } from '@/pages/CommunityRecipesPage';
 import { EditorPage } from '@/pages/EditorPage';
 import { HomePage } from '@/pages/HomePage';
@@ -11,6 +12,7 @@ import { LibraryPage } from '@/pages/LibraryPage';
 import { PrivacyPolicyPage } from '@/pages/PrivacyPolicyPage';
 import { RecipeEditorPage } from '@/pages/RecipeEditorPage';
 import { TermsOfServicePage } from '@/pages/TermsOfServicePage';
+import { UserPage } from '@/pages/UserPage';
 import { ViewerPage } from '@/pages/ViewerPage';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useBackendStore } from '@/store/useBackendStore';
@@ -23,10 +25,12 @@ function DarkroomAppShell() {
     <MobileShell>
       <Routes>
         <Route path="/" element={<HomePage />} />
+        <Route path="/community" element={<CommunityRecipesPage />} />
         <Route path="/editor" element={<EditorPage />} />
         <Route path="/recipe-editor" element={<RecipeEditorPage />} />
         <Route path="/library" element={<LibraryPage />} />
         <Route path="/viewer" element={<ViewerPage />} />
+        <Route path="/user" element={<UserPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       <DarkroomOverlays />
@@ -69,7 +73,7 @@ export function App() {
   return (
     <BrowserRouter>
       <Routes>
-        <Route path="/community" element={<CommunityRecipesPage />} />
+        <Route path="/admin" element={<AdminCommunityRecipesPage />} />
         <Route path="/privacy" element={<PrivacyPolicyPage />} />
         <Route path="/terms" element={<TermsOfServicePage />} />
         <Route path="/*" element={<DarkroomAppShell />} />

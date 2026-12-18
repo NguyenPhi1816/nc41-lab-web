@@ -323,6 +323,8 @@ export interface ApiCommunityRecipe {
   sourceDynamicRangeLabel: string | null;
   sourceExposureNote: string | null;
   sourceIsoNote: string | null;
+  previewImageUrl: string | null;
+  previewThumbUrl: string | null;
 
   createdAt: string | number;
   updatedAt?: string | number;
@@ -383,4 +385,66 @@ export interface CreateCommunityRecipeRequest extends RecipePayload {
   sourceExposureNote?: string;
   sourceIsoNote?: string;
 }
+
+// =========================================================================
+// Admin Community Recipes API Types
+// =========================================================================
+
+export const CommunityRecipeStatus = {
+  PUBLISHED: 'PUBLISHED',
+  PENDING: 'PENDING',
+  ARCHIVED: 'ARCHIVED',
+} as const;
+export type CommunityRecipeStatus =
+  (typeof CommunityRecipeStatus)[keyof typeof CommunityRecipeStatus];
+
+export interface AdminCommunityRecipe extends ApiCommunityRecipe {
+  status: CommunityRecipeStatus;
+  slug: string;
+}
+
+export interface AdminLoginResponse {
+  accessToken: string;
+  expiresInSeconds: number;
+  admin: {
+    username: string;
+    role: 'admin';
+  };
+}
+
+export interface AdminCommunityRecipesQuery extends CommunityRecipesListQuery {
+  status?: CommunityRecipeStatus | '';
+}
+
+export interface AdminCommunityRecipesStats {
+  total: number;
+  published: number;
+  pending: number;
+  archived: number;
+  featured: number;
+}
+
+export interface AdminCommunityRecipesResponse {
+  items: AdminCommunityRecipe[];
+  meta: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+  stats: AdminCommunityRecipesStats;
+}
+
+export interface AdminCreateCommunityRecipeRequest
+  extends CreateCommunityRecipeRequest {
+  source?: CommunityRecipeSource;
+  sourceName?: string;
+  sourceUrl?: string;
+  status?: CommunityRecipeStatus;
+  featured?: boolean;
+  sourceLikesCount?: number;
+}
+
+export type AdminUpdateCommunityRecipeRequest =
+  Partial<AdminCreateCommunityRecipeRequest>;
 

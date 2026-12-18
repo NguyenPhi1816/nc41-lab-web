@@ -152,6 +152,7 @@ export interface FilmParams {
   grainSize: GrainSizeMode;
   lutStrength: number;
   lutExpectsSrgb: boolean;
+  inputIsSrgb: boolean;
   showOriginal: boolean;
 }
 
@@ -180,6 +181,7 @@ export const DEFAULT_FILM_PARAMS: FilmParams = {
   grainSize: GrainSizeMode.SMALL,
   lutStrength: 1.0,
   lutExpectsSrgb: true,
+  inputIsSrgb: false,
   showOriginal: false,
 };
 
@@ -345,6 +347,7 @@ export interface RawDecodeInfo {
   wbAmbB: number;
   exifSummary: string;
   megapixelsText: string;
+  isSrgbSource?: boolean;
 }
 
 export interface EditorViewport {
