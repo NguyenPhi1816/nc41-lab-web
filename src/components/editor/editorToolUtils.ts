@@ -87,6 +87,14 @@ export function getToolModifiedCount(
     case 'CROP': {
       let c = 0;
       if (lr.cropAspect !== CropAspectRatio.ORIGINAL) c++;
+      if (
+        (lr.cropW ?? 1) < 0.995 ||
+        (lr.cropH ?? 1) < 0.995 ||
+        (lr.cropX ?? 0) > 0.005 ||
+        (lr.cropY ?? 0) > 0.005
+      ) {
+        c++;
+      }
       if (lr.rotation !== 0) c++;
       if (Math.abs(lr.straighten) > 0.1) c++;
       if (lr.flipH) c++;
@@ -141,6 +149,10 @@ export function getLightroomResetPatchForTool(
         flipH: false,
         flipV: false,
         cropAspect: CropAspectRatio.ORIGINAL,
+        cropX: 0,
+        cropY: 0,
+        cropW: 1,
+        cropH: 1,
       };
   }
 }

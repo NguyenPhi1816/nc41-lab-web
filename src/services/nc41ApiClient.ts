@@ -34,6 +34,7 @@ import {
   createDefaultLightroomAdjustments,
   createFilmParams,
   CropAspectRatio,
+  clampNormalizedCropRect,
   DynamicRangeMode,
   EffectStrength,
   FilmStockId,
@@ -982,6 +983,10 @@ export function filmParamsToApiParams(params: FilmParams): ApiPhotoParams {
         flipH: lr.flipH,
         flipV: lr.flipV,
         aspect: lr.cropAspect,
+        cropX: lr.cropX,
+        cropY: lr.cropY,
+        cropW: lr.cropW,
+        cropH: lr.cropH,
       },
     },
     color: params.color,
@@ -1161,6 +1166,12 @@ export function apiParamsToFilmParams(
         VALID_CROP_ASPECTS,
         CropAspectRatio.ORIGINAL
       ),
+      ...clampNormalizedCropRect({
+        cropX: toNumber(lrCrop?.cropX as number | string | undefined, 0),
+        cropY: toNumber(lrCrop?.cropY as number | string | undefined, 0),
+        cropW: toNumber(lrCrop?.cropW as number | string | undefined, 1),
+        cropH: toNumber(lrCrop?.cropH as number | string | undefined, 1),
+      }),
     }),
     color: toNumber(raw.color as number | string | undefined, 0),
     colorChromeEffect:

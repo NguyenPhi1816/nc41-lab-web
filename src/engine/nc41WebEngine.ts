@@ -86,6 +86,10 @@ class Nc41WebEngine implements INc41WebEngine {
     this.renderer?.updateParams(this.activeParams);
   }
 
+  setEditorCropPreviewMode(enabled: boolean): void {
+    this.renderer?.setCropPreviewMode(enabled);
+  }
+
   setEditorViewport(zoom: number, panX: number, panY: number): EditorViewport {
     if (!this.renderer) {
       return { zoom: Math.max(1, zoom), panX: 0, panY: 0 };

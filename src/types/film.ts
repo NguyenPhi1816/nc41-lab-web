@@ -129,6 +129,7 @@ export const WHITE_BALANCE_MODES: readonly WhiteBalanceMode[] = [
 
 export const CropAspectRatio = {
   ORIGINAL: 'ORIGINAL',
+  FREE: 'FREE',
   SQUARE: '1:1',
   PORTRAIT_4_5: '4:5',
   LANDSCAPE_3_2: '3:2',
@@ -145,6 +146,7 @@ export const CROP_ASPECT_OPTIONS: readonly {
   ratio: number | null;
 }[] = [
   { value: CropAspectRatio.ORIGINAL, label: 'Gốc', ratio: null },
+  { value: CropAspectRatio.FREE, label: 'Tự do', ratio: null },
   { value: CropAspectRatio.SQUARE, label: '1:1', ratio: 1 },
   { value: CropAspectRatio.PORTRAIT_4_5, label: '4:5', ratio: 4 / 5 },
   { value: CropAspectRatio.LANDSCAPE_3_2, label: '3:2', ratio: 3 / 2 },
@@ -158,6 +160,64 @@ export function getCropAspectNumericRatio(
 ): number | null {
   const found = CROP_ASPECT_OPTIONS.find((opt) => opt.value === aspect);
   return found ? found.ratio : null;
+}
+
+export interface NormalizedCropRect {
+  cropX: number;
+  cropY: number;
+  cropW: number;
+  cropH: number;
+}
+
+export function clampNormalizedCropRect(rect: NormalizedCropRect): NormalizedCropRect {
+  const minSize = 0.08;
+  const cropW = Math.max(minSize, Math.min(1, Number.isFinite(rect.cropW) ? rect.cropW : 1));
+  const cropH = Math.max(minSize, Math.min(1, Number.isFinite(rect.cropH) ? rect.cropH : 1));
+  const cropX = Math.max(0, Math.min(1 - cropW, Number.isFinite(rect.cropX) ? rect.cropX : 0));
+  const cropY = Math.max(0, Math.min(1 - cropH, Number.isFinite(rect.cropY) ? rect.cropY : 0));
+  return { cropX, cropY, cropW, cropH };
+}
+
+export function computeCropRectForAspect(
+  orientedWidth: number,
+  orientedHeight: number,
+  aspect: CropAspectRatio,
+  current?: NormalizedCropRect
+): NormalizedCropRect {
+  if (aspect === CropAspectRatio.ORIGINAL) {
+    return { cropX: 0, cropY: 0, cropW: 1, cropH: 1 };
+  }
+  if (aspect === CropAspectRatio.FREE) {
+    return current
+      ? clampNormalizedCropRect(current)
+      : { cropX: 0, cropY: 0, cropW: 1, cropH: 1 };
+  }
+
+  const targetRatio = getCropAspectNumericRatio(aspect);
+  const orientedAspect =
+    Math.max(1, orientedWidth) / Math.max(1, orientedHeight);
+  if (!targetRatio || targetRatio <= 0) {
+    return { cropX: 0, cropY: 0, cropW: 1, cropH: 1 };
+  }
+
+  let cropW = 1;
+  let cropH = 1;
+  if (orientedAspect > targetRatio) {
+    cropW = targetRatio / orientedAspect;
+    cropH = 1;
+  } else {
+    cropW = 1;
+    cropH = orientedAspect / targetRatio;
+  }
+
+  const centerX = current ? current.cropX + current.cropW * 0.5 : 0.5;
+  const centerY = current ? current.cropY + current.cropH * 0.5 : 0.5;
+  return clampNormalizedCropRect({
+    cropX: centerX - cropW * 0.5,
+    cropY: centerY - cropH * 0.5,
+    cropW,
+    cropH,
+  });
 }
 
 export interface HistogramData {
@@ -251,6 +311,10 @@ export interface LightroomAdjustments {
   flipH: boolean;
   flipV: boolean;
   cropAspect: CropAspectRatio;
+  cropX: number; // 0 .. 1 normalized left in oriented frame
+  cropY: number; // 0 .. 1 normalized top in oriented frame
+  cropW: number; // (0.08 .. 1] normalized width in oriented frame
+  cropH: number; // (0.08 .. 1] normalized height in oriented frame
 }
 
 export function createDefaultLightroomAdjustments(
@@ -283,6 +347,10 @@ export function createDefaultLightroomAdjustments(
     flipH: false,
     flipV: false,
     cropAspect: CropAspectRatio.ORIGINAL,
+    cropX: 0,
+    cropY: 0,
+    cropW: 1,
+    cropH: 1,
     ...overrides,
     hsl: overrides?.hsl
       ? {

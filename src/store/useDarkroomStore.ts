@@ -65,6 +65,8 @@ export interface ActiveEditorSession {
   isComparingToggle: boolean;
   hasImage: boolean;
   hasUnsavedThumbChanges: boolean;
+  imageWidth: number;
+  imageHeight: number;
 }
 
 export interface UploadProgressState {
@@ -154,6 +156,8 @@ const DEFAULT_EDITOR_SESSION: ActiveEditorSession = {
   isComparingToggle: false,
   hasImage: false,
   hasUnsavedThumbChanges: false,
+  imageWidth: 0,
+  imageHeight: 0,
 };
 
 const LEGACY_GUEST_RECIPE_STORAGE_KEYS = [
@@ -1269,6 +1273,8 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
           hasUnsavedThumbChanges: Boolean(
             options.existingRecent && options.recipeToApply
           ),
+          imageWidth: decoded.width,
+          imageHeight: decoded.height,
         },
       });
 

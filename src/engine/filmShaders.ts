@@ -81,10 +81,11 @@ uniform float uLrColorNoiseReduction;// 0 .. 100
 uniform int uRotation;               // 0 = 0, 1 = 90 CW, 2 = 180, 3 = 270 CW
 uniform float uStraightenRad;        // radians (-45 deg .. +45 deg)
 uniform float uStraightenScale;      // >= 1.0 auto-inscribed scale to avoid black corners
-uniform float uFrameAspect;          // output cropped width / height
+uniform float uOrientedAspect;       // oriented uncropped width / height
 uniform int uFlipH;                  // 0 or 1
 uniform int uFlipV;                  // 0 or 1
-uniform vec2 uCropUvScale;           // (0, 1] scale inside oriented frame
+uniform vec2 uCropUvOffset;          // [0, 1) top-left inside oriented frame
+uniform vec2 uCropUvScale;           // (0, 1] size inside oriented frame
 
 const vec3 LUMA_WEIGHTS = vec3(0.2126, 0.7152, 0.0722);
 
@@ -107,20 +108,19 @@ vec3 srgbToLinear(vec3 c) {
 }
 
 vec2 transformFrameUvToSource(vec2 frameUv) {
-    vec2 uv = frameUv;
-
-    if (abs(uStraightenRad) > 0.0005) {
-        vec2 p = uv - 0.5;
-        vec2 q = vec2(p.x * uFrameAspect, p.y);
-        float c = cos(-uStraightenRad);
-        float s = sin(-uStraightenRad);
-        vec2 rot = vec2(q.x * c - q.y * s, q.x * s + q.y * c) / max(uStraightenScale, 1.0);
-        uv = vec2(rot.x / max(uFrameAspect, 0.001), rot.y) + 0.5;
-    }
+    vec2 uv = uCropUvOffset + frameUv * uCropUvScale;
 
     if (uFlipH == 1) uv.x = 1.0 - uv.x;
     if (uFlipV == 1) uv.y = 1.0 - uv.y;
-    uv = (uv - 0.5) * uCropUvScale + 0.5;
+
+    if (abs(uStraightenRad) > 0.0005) {
+        vec2 p = uv - 0.5;
+        vec2 q = vec2(p.x * uOrientedAspect, p.y);
+        float c = cos(-uStraightenRad);
+        float s = sin(-uStraightenRad);
+        vec2 rot = vec2(q.x * c - q.y * s, q.x * s + q.y * c) / max(uStraightenScale, 1.0);
+        uv = vec2(rot.x / max(uOrientedAspect, 0.001), rot.y) + 0.5;
+    }
 
     if (uRotation == 1) {
         return vec2(uv.y, 1.0 - uv.x);
@@ -214,11 +214,11 @@ vec3 sampleNeutralLinear(vec2 uv) {
     if (uInputIsSrgb != 0) {
         return clamp(texture(uImage, uv).rgb, 0.0, 1.0);
     }
-    return max(texture(uImage, uv).rgb * exp2(1.0), vec3(0.0));
+    return max(texture(uImage, uv).rgb, vec3(0.0));
 }
 
 vec3 applyRecipeExposureAndWb(vec3 lin) {
-    float totalEv = (uInputIsSrgb != 0) ? uExposureEv : (uExposureEv + 1.0);
+    float totalEv = uExposureEv;
     vec3 c = lin * exp2(totalEv);
 
     if (uInputIsSrgb == 0) {

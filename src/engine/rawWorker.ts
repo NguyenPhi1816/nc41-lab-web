@@ -93,15 +93,36 @@ async function getWasmModule(): Promise<Nc41WasmModule> {
   }
   if (!wasmPromise) {
     wasmPromise = (async () => {
-      const wasmUrl = '/wasm/nc41_raw.js';
-      const mod = (await import(/* @vite-ignore */ wasmUrl)) as {
-        default: (opts?: Record<string, unknown>) => Promise<Nc41WasmModule>;
+      const wasmBaseUrl = new URL('/wasm/', self.location.origin).href;
+      const scriptUrl = `${wasmBaseUrl}nc41_raw.js`;
+      const response = await fetch(scriptUrl, { credentials: 'same-origin' });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status} while fetching ${scriptUrl}`);
+      }
+      const scriptSource = await response.text();
+      if (scriptSource.trimStart().startsWith('<')) {
+        throw new Error('nc41_raw.js not found (received HTML fallback)');
+      }
+
+      const blobUrl = URL.createObjectURL(
+        new Blob([scriptSource], { type: 'text/javascript' })
+      );
+      let mod: {
+        default?: (opts?: Record<string, unknown>) => Promise<Nc41WasmModule>;
       };
+      try {
+        mod = (await import(/* @vite-ignore */ blobUrl)) as {
+          default?: (opts?: Record<string, unknown>) => Promise<Nc41WasmModule>;
+        };
+      } finally {
+        URL.revokeObjectURL(blobUrl);
+      }
+
       if (typeof mod?.default !== 'function') {
         throw new Error('Invalid nc41_raw.js module export');
       }
       const instance = await mod.default({
-        locateFile: (path: string) => `/wasm/${path}`,
+        locateFile: (path: string) => `${wasmBaseUrl}${path}`,
       });
       try {
         instance.FS.mkdir('/tmp');

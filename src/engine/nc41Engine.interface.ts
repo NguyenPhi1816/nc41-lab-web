@@ -55,6 +55,7 @@ export interface INc41WebEngine {
   loadRawIntoEditor(file: Blob, fileName: string, halfSize: boolean): Promise<RawDecodeInfo>;
   setEditorLut(assetPath: string | null): Promise<CubeLutInfo | null>;
   updateEditorParams(params: Partial<FilmParams>): void;
+  setEditorCropPreviewMode(enabled: boolean): void;
   setEditorViewport(zoom: number, panX: number, panY: number): EditorViewport;
   computeEditorHistogram(bins?: number): HistogramData | null;
   exportJpeg(options: WebExportOptions): Promise<Blob>;

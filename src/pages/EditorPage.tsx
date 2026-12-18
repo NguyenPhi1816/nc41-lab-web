@@ -27,6 +27,7 @@ import {
   ColorPresetsPanel,
   type PresetSubTab,
 } from '@/components/editor/ColorPresetsPanel';
+import { CropOverlay } from '@/components/editor/CropOverlay';
 import { EditorAdjustmentPanels } from '@/components/editor/EditorAdjustmentPanels';
 import {
   computeAutoLightAdjustments,
@@ -144,6 +145,7 @@ export function EditorPage() {
     null
   );
   const [isHoldingCompare, setIsHoldingCompare] = useState(false);
+  const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
 
   const [historyState, setHistoryState] = useState<{
     sessionId: string | null;
@@ -180,6 +182,14 @@ export function EditorPage() {
   });
 
   useEffect(() => {
+    const isCropMode = activeTool === 'CROP' && session.hasImage;
+    nc41WebEngine.setEditorCropPreviewMode(isCropMode);
+    if (isCropMode && session.zoomScale > 1.02) {
+      setEditorViewport(1, 0, 0);
+    }
+  }, [activeTool, session.hasImage, session.zoomScale, setEditorViewport]);
+
+  useEffect(() => {
     const canvas = canvasRef.current;
     const container = containerRef.current;
     if (!canvas || !container) return;
@@ -187,6 +197,10 @@ export function EditorPage() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.max(1, Math.round(container.clientWidth * dpr));
     canvas.height = Math.max(1, Math.round(container.clientHeight * dpr));
+    setContainerSize({
+      width: container.clientWidth,
+      height: container.clientHeight,
+    });
     nc41WebEngine.attachCanvas(canvas);
 
     const observer = new ResizeObserver((entries) => {
@@ -194,6 +208,10 @@ export function EditorPage() {
       if (!entry) return;
       const w = Math.max(1, Math.round(entry.contentRect.width * dpr));
       const h = Math.max(1, Math.round(entry.contentRect.height * dpr));
+      setContainerSize({
+        width: entry.contentRect.width,
+        height: entry.contentRect.height,
+      });
       nc41WebEngine.resizeCanvas(w, h);
     });
     observer.observe(container);
@@ -203,6 +221,14 @@ export function EditorPage() {
       nc41WebEngine.detachCanvas();
     };
   }, []);
+
+  useEffect(() => {
+    const isCropMode = activeTool === 'CROP' && session.hasImage;
+    nc41WebEngine.setEditorCropPreviewMode(isCropMode);
+    if (isCropMode && session.zoomScale > 1.02) {
+      setEditorViewport(1, 0, 0);
+    }
+  }, [activeTool, session.hasImage, session.zoomScale, setEditorViewport]);
 
   useEffect(() => {
     if (!showHistogram || !session.hasImage) return;
@@ -302,6 +328,14 @@ export function EditorPage() {
     });
     await restoreSnapshot(next);
   }, [history.future, captureSnapshot, restoreSnapshot]);
+
+  useEffect(() => {
+    const isCropMode = activeTool === 'CROP' && session.hasImage;
+    nc41WebEngine.setEditorCropPreviewMode(isCropMode);
+    if (isCropMode && session.zoomScale > 1.02) {
+      setEditorViewport(1, 0, 0);
+    }
+  }, [activeTool, session.hasImage, session.zoomScale, setEditorViewport]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -667,17 +701,17 @@ export function EditorPage() {
           </div>
         )}
 
-        {/* Rule of Thirds Grid (Crop mode only) */}
+        {/* Interactive Crop Box (Crop mode only) */}
         {session.hasImage && activeTool === 'CROP' && (
-          <div
-            className="pointer-events-none absolute inset-4 rounded border border-white/30"
-            aria-hidden="true"
-          >
-            <div className="absolute inset-x-0 top-1/3 h-px bg-white/20" />
-            <div className="absolute inset-x-0 top-2/3 h-px bg-white/20" />
-            <div className="absolute inset-y-0 left-1/3 w-px bg-white/20" />
-            <div className="absolute inset-y-0 left-2/3 w-px bg-white/20" />
-          </div>
+          <CropOverlay
+            containerWidth={containerSize.width}
+            containerHeight={containerSize.height}
+            imageWidth={session.imageWidth}
+            imageHeight={session.imageHeight}
+            lr={lr}
+            onPreviewCrop={previewLr}
+            onCommitCrop={commitLr}
+          />
         )}
 
         {/* Optional Histogram / Zoom Badge */}
@@ -782,6 +816,8 @@ export function EditorPage() {
                 tool={activeTool}
                 lr={lr}
                 hasImage={session.hasImage}
+                imageWidth={session.imageWidth}
+                imageHeight={session.imageHeight}
                 onPreviewLr={previewLr}
                 onCommitLr={commitLr}
                 onAutoLight={handleAutoLight}

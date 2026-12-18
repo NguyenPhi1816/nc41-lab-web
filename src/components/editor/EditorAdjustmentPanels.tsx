@@ -14,6 +14,7 @@ import {
   CropAspectRatio,
   HslColorBand,
   ORDERED_HSL_BANDS,
+  computeCropRectForAspect,
   type HslChannelAdjustment,
   type LightroomAdjustments,
 } from '@/types/film';
@@ -23,6 +24,8 @@ interface EditorAdjustmentPanelsProps {
   tool: Exclude<EditorToolTab, 'PRESETS'>;
   lr: LightroomAdjustments;
   hasImage: boolean;
+  imageWidth?: number;
+  imageHeight?: number;
   onPreviewLr: (patch: Partial<LightroomAdjustments>) => void;
   onCommitLr: (patch: Partial<LightroomAdjustments>) => void;
   onAutoLight: () => void;
@@ -44,6 +47,8 @@ export function EditorAdjustmentPanels({
   tool,
   lr,
   hasImage,
+  imageWidth = 3,
+  imageHeight = 2,
   onPreviewLr,
   onCommitLr,
   onAutoLight,
@@ -497,6 +502,36 @@ export function EditorAdjustmentPanels({
   // =========================================================================
   const currentRotation = (((lr.rotation ?? 0) % 360) + 360) % 360;
   const currentAspect = lr.cropAspect ?? CropAspectRatio.ORIGINAL;
+  const rotCode = Math.round(currentRotation / 90) % 4;
+  const isRotated90 = rotCode === 1 || rotCode === 3;
+  const safeImgW = Math.max(1, imageWidth);
+  const safeImgH = Math.max(1, imageHeight);
+  const orientedW = isRotated90 ? safeImgH : safeImgW;
+  const orientedH = isRotated90 ? safeImgW : safeImgH;
+
+  const handleSelectAspect = (aspect: CropAspectRatio) => {
+    const nextRect = computeCropRectForAspect(orientedW, orientedH, aspect, {
+      cropX: lr.cropX ?? 0,
+      cropY: lr.cropY ?? 0,
+      cropW: lr.cropW ?? 1,
+      cropH: lr.cropH ?? 1,
+    });
+    onCommitLr({ cropAspect: aspect, ...nextRect });
+  };
+
+  const handleRotate90 = (deltaDeg: number) => {
+    const nextRot = (currentRotation + deltaDeg) % 360;
+    const nextRotCode = Math.round(nextRot / 90) % 4;
+    const nextRotated90 = nextRotCode === 1 || nextRotCode === 3;
+    const nextOrientedW = nextRotated90 ? safeImgH : safeImgW;
+    const nextOrientedH = nextRotated90 ? safeImgW : safeImgH;
+    const nextRect = computeCropRectForAspect(
+      nextOrientedW,
+      nextOrientedH,
+      currentAspect
+    );
+    onCommitLr({ rotation: nextRot, ...nextRect });
+  };
 
   return (
     <div className="flex flex-col gap-2.5">
@@ -507,7 +542,7 @@ export function EditorAdjustmentPanels({
             <button
               key={opt.value}
               type="button"
-              onClick={() => onCommitLr({ cropAspect: opt.value })}
+              onClick={() => handleSelectAspect(opt.value)}
               className={`font-mono-tech min-w-[46px] shrink-0 rounded-lg px-2.5 py-1.5 text-xs transition-colors ${
                 active
                   ? 'bg-white font-semibold text-black'
@@ -536,9 +571,7 @@ export function EditorAdjustmentPanels({
       <div className="grid grid-cols-4 gap-2">
         <button
           type="button"
-          onClick={() =>
-            onCommitLr({ rotation: (currentRotation + 270) % 360 })
-          }
+          onClick={() => handleRotate90(270)}
           className="flex h-9 items-center justify-center rounded-lg bg-[#1A1A1A] text-[#D4D4D4] active:bg-[#262626]"
           aria-label="Xoay trái 90 độ"
           title="Xoay trái 90°"
@@ -548,9 +581,7 @@ export function EditorAdjustmentPanels({
 
         <button
           type="button"
-          onClick={() =>
-            onCommitLr({ rotation: (currentRotation + 90) % 360 })
-          }
+          onClick={() => handleRotate90(90)}
           className="flex h-9 items-center justify-center rounded-lg bg-[#1A1A1A] text-[#D4D4D4] active:bg-[#262626]"
           aria-label="Xoay phải 90 độ"
           title="Xoay phải 90°"

@@ -335,7 +335,11 @@ export function paramsChangedComparedTo(a: FilmParams, b: FilmParams): boolean {
     Math.abs(lrA.straighten - lrB.straighten) > 0.01 ||
     lrA.flipH !== lrB.flipH ||
     lrA.flipV !== lrB.flipV ||
-    lrA.cropAspect !== lrB.cropAspect
+    lrA.cropAspect !== lrB.cropAspect ||
+    Math.abs((lrA.cropX ?? 0) - (lrB.cropX ?? 0)) > 0.001 ||
+    Math.abs((lrA.cropY ?? 0) - (lrB.cropY ?? 0)) > 0.001 ||
+    Math.abs((lrA.cropW ?? 1) - (lrB.cropW ?? 1)) > 0.001 ||
+    Math.abs((lrA.cropH ?? 1) - (lrB.cropH ?? 1)) > 0.001
   );
 }
 

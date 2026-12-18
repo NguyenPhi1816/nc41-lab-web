@@ -3,6 +3,7 @@ import { FRAGMENT_SHADER, VERTEX_SHADER } from './filmShaders';
 import { floatToHalf } from './halfFloat';
 import type { DecodedRawBuffer } from './rawDecoder.types';
 import {
+  CropAspectRatio,
   DEFAULT_FILM_PARAMS,
   DYNAMIC_RANGE_META,
   EFFECT_STRENGTH_META,
@@ -10,8 +11,9 @@ import {
   GRAIN_SIZE_META,
   ORDERED_HSL_BANDS,
   WHITE_BALANCE_META,
+  clampNormalizedCropRect,
+  computeCropRectForAspect,
   createDefaultLightroomAdjustments,
-  getCropAspectNumericRatio,
   type EditorViewport,
   type FilmParams,
   type HistogramData,
@@ -76,16 +78,22 @@ export interface FilmShaderUniforms {
   uRotation: WebGLUniformLocation | null;
   uStraightenRad: WebGLUniformLocation | null;
   uStraightenScale: WebGLUniformLocation | null;
-  uFrameAspect: WebGLUniformLocation | null;
+  uOrientedAspect: WebGLUniformLocation | null;
   uFlipH: WebGLUniformLocation | null;
   uFlipV: WebGLUniformLocation | null;
+  uCropUvOffset: WebGLUniformLocation | null;
   uCropUvScale: WebGLUniformLocation | null;
 }
 
 export interface ComputedFrameGeometry {
   rotCode: number;
+  orientedWidth: number;
+  orientedHeight: number;
+  orientedAspect: number;
   effWidth: number;
   effHeight: number;
+  cropUvOffsetX: number;
+  cropUvOffsetY: number;
   cropUvScaleX: number;
   cropUvScaleY: number;
   outputAspect: number;
@@ -96,7 +104,8 @@ export interface ComputedFrameGeometry {
 export function computeFrameGeometry(
   imageWidth: number,
   imageHeight: number,
-  params: FilmParams
+  params: FilmParams,
+  ignoreCrop = false
 ): ComputedFrameGeometry {
   const lr = params.lightroom ?? createDefaultLightroomAdjustments();
   const safeW = Math.max(1, imageWidth);
@@ -108,22 +117,30 @@ export function computeFrameGeometry(
   const orientedH = isRotated90 ? safeW : safeH;
   const orientedAspect = orientedW / orientedH;
 
-  const targetRatio = getCropAspectNumericRatio(lr.cropAspect);
-  let cropUvScaleX = 1;
-  let cropUvScaleY = 1;
-  let effWidth = orientedW;
-  let effHeight = orientedH;
-
-  if (targetRatio && targetRatio > 0) {
-    if (orientedAspect > targetRatio) {
-      cropUvScaleX = targetRatio / orientedAspect;
-      effWidth = Math.max(1, Math.round(orientedH * targetRatio));
-    } else {
-      cropUvScaleY = orientedAspect / targetRatio;
-      effHeight = Math.max(1, Math.round(orientedW / targetRatio));
+  let cropRect = { cropX: 0, cropY: 0, cropW: 1, cropH: 1 };
+  if (!ignoreCrop) {
+    const hasCustomRect =
+      (lr.cropW ?? 1) < 0.999 ||
+      (lr.cropH ?? 1) < 0.999 ||
+      (lr.cropX ?? 0) > 0.001 ||
+      (lr.cropY ?? 0) > 0.001;
+    if (hasCustomRect) {
+      cropRect = clampNormalizedCropRect({
+        cropX: lr.cropX ?? 0,
+        cropY: lr.cropY ?? 0,
+        cropW: lr.cropW ?? 1,
+        cropH: lr.cropH ?? 1,
+      });
+    } else if (
+      lr.cropAspect !== CropAspectRatio.ORIGINAL &&
+      lr.cropAspect !== CropAspectRatio.FREE
+    ) {
+      cropRect = computeCropRectForAspect(orientedW, orientedH, lr.cropAspect);
     }
   }
 
+  const effWidth = Math.max(1, Math.round(orientedW * cropRect.cropW));
+  const effHeight = Math.max(1, Math.round(orientedH * cropRect.cropH));
   const outputAspect = effWidth / effHeight;
   const straightenDeg = Math.max(-45, Math.min(45, lr.straighten ?? 0));
   const straightenRad = (straightenDeg * Math.PI) / 180;
@@ -131,16 +148,21 @@ export function computeFrameGeometry(
   const straightenScale =
     absRad > 0.0005
       ? Math.cos(absRad) +
-        Math.max(outputAspect, 1 / Math.max(outputAspect, 0.001)) *
+        Math.max(orientedAspect, 1 / Math.max(orientedAspect, 0.001)) *
           Math.sin(absRad)
       : 1;
 
   return {
     rotCode,
+    orientedWidth: orientedW,
+    orientedHeight: orientedH,
+    orientedAspect,
     effWidth,
     effHeight,
-    cropUvScaleX,
-    cropUvScaleY,
+    cropUvOffsetX: cropRect.cropX,
+    cropUvOffsetY: cropRect.cropY,
+    cropUvScaleX: cropRect.cropW,
+    cropUvScaleY: cropRect.cropH,
     outputAspect,
     straightenRad,
     straightenScale,
@@ -243,9 +265,10 @@ export function createFilmProgram(gl: WebGL2RenderingContext): {
     uRotation: loc('uRotation'),
     uStraightenRad: loc('uStraightenRad'),
     uStraightenScale: loc('uStraightenScale'),
-    uFrameAspect: loc('uFrameAspect'),
+    uOrientedAspect: loc('uOrientedAspect'),
     uFlipH: loc('uFlipH'),
     uFlipV: loc('uFlipV'),
+    uCropUvOffset: loc('uCropUvOffset'),
     uCropUvScale: loc('uCropUvScale'),
   };
 
@@ -258,7 +281,8 @@ export function bindFilmParamsUniforms(
   params: FilmParams,
   imageWidth: number,
   imageHeight: number,
-  lutSize: number
+  lutSize: number,
+  ignoreCrop = false
 ): void {
   gl.uniform2f(
     u.uTexelSize,
@@ -299,7 +323,7 @@ export function bindFilmParamsUniforms(
   gl.uniform1i(u.uGrainSize, GRAIN_SIZE_META[params.grainSize].code);
 
   const lr = params.lightroom ?? createDefaultLightroomAdjustments();
-  const geom = computeFrameGeometry(imageWidth, imageHeight, params);
+  const geom = computeFrameGeometry(imageWidth, imageHeight, params, ignoreCrop);
 
   gl.uniform1f(u.uLrExposure, lr.exposure);
   gl.uniform1f(u.uLrContrast, lr.contrast);
@@ -346,9 +370,10 @@ export function bindFilmParamsUniforms(
   gl.uniform1i(u.uRotation, geom.rotCode);
   gl.uniform1f(u.uStraightenRad, geom.straightenRad);
   gl.uniform1f(u.uStraightenScale, geom.straightenScale);
-  gl.uniform1f(u.uFrameAspect, geom.outputAspect);
+  gl.uniform1f(u.uOrientedAspect, geom.orientedAspect);
   gl.uniform1i(u.uFlipH, lr.flipH ? 1 : 0);
   gl.uniform1i(u.uFlipV, lr.flipV ? 1 : 0);
+  gl.uniform2f(u.uCropUvOffset, geom.cropUvOffsetX, geom.cropUvOffsetY);
   gl.uniform2f(u.uCropUvScale, geom.cropUvScaleX, geom.cropUvScaleY);
 }
 
@@ -437,6 +462,7 @@ export class WebGLFilmRenderer {
 
   private params: FilmParams = { ...DEFAULT_FILM_PARAMS };
   private viewport: EditorViewport = { zoom: 1, panX: 0, panY: 0 };
+  private cropPreviewMode = false;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -521,18 +547,26 @@ export class WebGLFilmRenderer {
     this.scheduleRender();
   }
 
+  setCropPreviewMode(enabled: boolean): void {
+    if (this.cropPreviewMode === enabled) return;
+    this.cropPreviewMode = enabled;
+    this.scheduleRender();
+  }
+
   private computeFitScale(): [number, number] {
     if (this.imageWidth <= 0 || this.imageHeight <= 0) return [1, 1];
     const geom = computeFrameGeometry(
       this.imageWidth,
       this.imageHeight,
-      this.params
+      this.params,
+      this.cropPreviewMode
     );
     const imgAspect = geom.outputAspect;
     const viewAspect = this.viewWidth / this.viewHeight;
+    const pad = this.cropPreviewMode ? 0.88 : 1;
     return imgAspect > viewAspect
-      ? [1, viewAspect / imgAspect]
-      : [imgAspect / viewAspect, 1];
+      ? [pad, (viewAspect / imgAspect) * pad]
+      : [(imgAspect / viewAspect) * pad, pad];
   }
 
   setViewport(zoom: number, panX: number, panY: number): EditorViewport {
@@ -596,7 +630,8 @@ export class WebGLFilmRenderer {
       this.params,
       this.imageWidth,
       this.imageHeight,
-      this.lutSize
+      this.lutSize,
+      this.cropPreviewMode
     );
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -671,7 +706,8 @@ export class WebGLFilmRenderer {
       this.params,
       this.imageWidth,
       this.imageHeight,
-      this.lutSize
+      this.lutSize,
+      this.cropPreviewMode
     );
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
