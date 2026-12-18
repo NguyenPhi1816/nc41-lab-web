@@ -1641,8 +1641,9 @@ export const nc41ApiClient = {
         ? raw.data
         : [];
     const items = rawItems.map(normalizeCommunityRecipe);
-    const metaObj = (raw?.meta && typeof raw.meta === 'object'
-      ? raw.meta
+    const rawMeta = raw?.pagination ?? raw?.meta;
+    const metaObj = (rawMeta && typeof rawMeta === 'object'
+      ? rawMeta
       : {}) as Record<string, unknown>;
     const page = Math.max(
       1,

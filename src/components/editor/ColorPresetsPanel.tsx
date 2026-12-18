@@ -7,7 +7,14 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import {
+  type UIEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { LightroomSlider } from './LightroomSlider';
 import { getFilmCanisterSrc } from '@/components/FilmCanister';
@@ -41,7 +48,7 @@ interface ColorPresetsPanelProps {
   onCommitPresetAmount: (strength: number) => void;
 }
 
-const COMMUNITY_PAGE_LIMIT = 18;
+const COMMUNITY_PAGE_LIMIT = 36;
 
 let cachedDefaultCommunityItems: ApiCommunityRecipe[] | null = null;
 let cachedDefaultCommunityMeta: {
@@ -82,6 +89,7 @@ export function ColorPresetsPanel({
     () => !cachedDefaultCommunityItems
   );
   const [communityLoadingMore, setCommunityLoadingMore] = useState(false);
+  const communityLoadingMoreRef = useRef(false);
   const [communityError, setCommunityError] = useState<string | null>(null);
   const [communityReloadNonce, setCommunityReloadNonce] = useState(0);
   const [savedCommunityIds, setSavedCommunityIds] = useState<Set<string>>(
@@ -179,13 +187,14 @@ export function ColorPresetsPanel({
     };
   }, [subTab, debouncedQuery, communityReloadNonce]);
 
-  const handleLoadMoreCommunity = async () => {
+  const handleLoadMoreCommunity = useCallback(async () => {
     if (
-      communityLoadingMore ||
+      communityLoadingMoreRef.current ||
       communityMeta.page >= communityMeta.totalPages
     ) {
       return;
     }
+    communityLoadingMoreRef.current = true;
     setCommunityLoadingMore(true);
     try {
       const res = await nc41ApiClient.getCommunityRecipes({
@@ -196,18 +205,44 @@ export function ColorPresetsPanel({
       });
       setCommunityItems((prev) => {
         const seen = new Set(prev.map((r) => r.id));
-        return [...prev, ...res.items.filter((r) => !seen.has(r.id))];
+        const merged = [...prev, ...res.items.filter((r) => !seen.has(r.id))];
+        if (!debouncedQuery) {
+          cachedDefaultCommunityItems = merged;
+        }
+        return merged;
       });
-      setCommunityMeta({
+      const nextMeta = {
         page: res.meta.page,
         totalPages: res.meta.totalPages,
-      });
+      };
+      setCommunityMeta(nextMeta);
+      if (!debouncedQuery) {
+        cachedDefaultCommunityMeta = nextMeta;
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Tải thêm thất bại.');
     } finally {
+      communityLoadingMoreRef.current = false;
       setCommunityLoadingMore(false);
     }
-  };
+  }, [communityMeta.page, communityMeta.totalPages, debouncedQuery, showToast]);
+
+  const handleCommunityScroll = useCallback(
+    (e: UIEvent<HTMLDivElement>) => {
+      if (
+        communityLoadingMoreRef.current ||
+        communityMeta.page >= communityMeta.totalPages
+      ) {
+        return;
+      }
+      const el = e.currentTarget;
+      const remaining = el.scrollWidth - el.scrollLeft - el.clientWidth;
+      if (remaining <= 240) {
+        void handleLoadMoreCommunity();
+      }
+    },
+    [communityMeta.page, communityMeta.totalPages, handleLoadMoreCommunity]
+  );
 
   const handleSaveCommunityRecipe = async (recipe: ApiCommunityRecipe) => {
     if (savingCommunityId) return;
@@ -328,7 +363,10 @@ export function ColorPresetsPanel({
 
       {/* Horizontal Lightroom Preset Strip */}
       {subTab === 'SAVED' ? (
-        <div className="no-scrollbar flex items-start gap-2.5 overflow-x-auto pb-0.5 pt-0.5">
+        <div
+          onScroll={handleCommunityScroll}
+          className="no-scrollbar flex items-start gap-2.5 overflow-x-auto pb-0.5 pt-0.5"
+        >
           {/* Original / None Tile */}
           <button
             type="button"
@@ -444,7 +482,10 @@ export function ColorPresetsPanel({
           </button>
         </div>
       ) : (
-        <div className="no-scrollbar flex items-start gap-2.5 overflow-x-auto pb-0.5 pt-0.5">
+        <div
+          onScroll={handleCommunityScroll}
+          className="no-scrollbar flex items-start gap-2.5 overflow-x-auto pb-0.5 pt-0.5"
+        >
           {/* Original / None Tile */}
           <button
             type="button"
