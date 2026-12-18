@@ -270,6 +270,9 @@ interface DarkroomStoreState {
     recipeToApply?: CustomRecipe | null
   ) => Promise<boolean>;
   selectEditorFilm: (entry: LutEntry) => Promise<void>;
+  applyRecipeToActiveEditor: (
+    recipe: CustomRecipe
+  ) => Promise<'applied' | 'prepared'>;
   applyEditorParams: (nextParams: FilmParams, markThumbDirty?: boolean) => void;
   previewEditorParams: (nextParams: FilmParams) => void;
   resetEditorParams: () => void;
@@ -296,6 +299,7 @@ interface DarkroomStoreState {
     recipe: CustomRecipe,
     existingId?: string | null
   ) => Promise<number>;
+  upsertSavedCustomRecipe: (recipe: CustomRecipe) => Promise<number>;
   renameRecipe: (recipeId: string, newName: string) => Promise<void>;
   duplicateRecipe: (recipe: CustomRecipe) => Promise<void>;
   deleteRecipe: (recipeId: string) => Promise<void>;
@@ -2127,6 +2131,61 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
       }
     },
 
+    applyRecipeToActiveEditor: async (recipe) => {
+      const snap = get().activeEditorSession;
+      if (!snap.hasImage) {
+        get().prepareEmptyEditor(recipe);
+        return 'prepared';
+      }
+
+      const entry = resolveLutEntryForStock(recipe.filmStock);
+      const lutInfo = entry?.assetPath
+        ? await nc41WebEngine.setEditorLut(entry.assetPath)
+        : await nc41WebEngine.setEditorLut(null);
+      const lutExpectsSrgb = lutInfo ? !lutInfo.isLinearInputDefault : true;
+
+      const nextParams = applyRecipeToFilmParams(recipe, {
+        ...snap.params,
+        lutExpectsSrgb,
+      });
+      nc41WebEngine.updateEditorParams(nextParams);
+
+      const matchedLocalRecipe = get().recipes.find((r) => r.id === recipe.id);
+      const nextActiveRecipeId = matchedLocalRecipe ? matchedLocalRecipe.id : null;
+
+      set((s) => ({
+        pendingRecipeToApply: null,
+        activeEditorSession: {
+          ...s.activeEditorSession,
+          filmStock: recipe.filmStock,
+          lutAssetPath: entry?.assetPath ?? null,
+          lutExpectsSrgb,
+          activeRecipeId: nextActiveRecipeId,
+          params: nextParams,
+          isComparingToggle: false,
+          hasUnsavedThumbChanges: true,
+        },
+      }));
+
+      if (snap.recentId && snap.rawFileKey) {
+        const existing = get().recentEdits.find((r) => r.id === snap.recentId);
+        await upsertRecentEntry({
+          id: snap.recentId,
+          rawFileKey: snap.rawFileKey,
+          thumbnailKey: existing?.thumbnailKey ?? `thumb_${snap.recentId}.jpg`,
+          displayName: snap.displayName,
+          exifSummary: snap.exifText,
+          megapixelsText: snap.megapixelsText,
+          filmStock: recipe.filmStock,
+          filmParams: nextParams,
+          activeRecipeId: nextActiveRecipeId,
+          source: existing?.source ?? PhotoSource.IMPORTED,
+          createdAt: existing?.createdAt,
+        });
+      }
+      return 'applied';
+    },
+
     applyEditorParams: (nextParams, markThumbDirty = true) => {
       const snap = get().activeEditorSession;
       if (snap.hasImage) {
@@ -2581,6 +2640,22 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
           }
         }
         list.push(finalRecipe);
+        slotNum = list.length;
+      }
+      await webDarkroomStorage.saveRecipes(list);
+      set({ recipes: list });
+      return slotNum;
+    },
+
+    upsertSavedCustomRecipe: async (recipe) => {
+      const list = [...get().recipes];
+      const existingIdx = list.findIndex((r) => r.id === recipe.id);
+      let slotNum: number;
+      if (existingIdx >= 0) {
+        list[existingIdx] = recipe;
+        slotNum = existingIdx + 1;
+      } else {
+        list.push(recipe);
         slotNum = list.length;
       }
       await webDarkroomStorage.saveRecipes(list);

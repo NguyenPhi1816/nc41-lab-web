@@ -3,6 +3,7 @@ import {
   BookmarkPlus,
   ChevronDown,
   ChevronUp,
+  Compass,
   Download,
   FolderOpen,
   HardDrive,
@@ -48,6 +49,7 @@ export function EditorPage() {
   const session = useDarkroomStore((s) => s.activeEditorSession);
   const officialLuts = useDarkroomStore((s) => s.officialLuts);
   const recipes = useDarkroomStore((s) => s.recipes);
+  const pendingRecipeToApply = useDarkroomStore((s) => s.pendingRecipeToApply);
   const openFileInEditor = useDarkroomStore((s) => s.openFileInEditor);
   const startGoogleDriveImport = useDarkroomStore(
     (s) => s.startGoogleDriveImport
@@ -200,10 +202,11 @@ export function EditorPage() {
   const activeRecipe = session.activeRecipeId
     ? recipes.find((r) => r.id === session.activeRecipeId) ?? null
     : null;
+  const effectivePendingRecipe = activeRecipe ?? pendingRecipeToApply;
 
   const openExportSheet = () => {
     setRecipeName(
-      activeRecipe?.name ?? FILM_STOCK_META[session.filmStock].displayName
+      effectivePendingRecipe?.name ?? FILM_STOCK_META[session.filmStock].displayName
     );
     setIncludeExposure(Math.abs(session.params.exposureEv) > 0.05);
     setExportSheetOpen(true);
@@ -246,6 +249,16 @@ export function EditorPage() {
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => navigate('/community')}
+            className="flex h-9 w-9 items-center justify-center rounded-full text-white active:bg-[#1A1A1A]"
+            aria-label="Community Recipes"
+            title="Thử công thức từ Community Recipes"
+          >
+            <Compass className="h-5 w-5" />
+          </button>
+
           <button
             type="button"
             onClick={() => setImportSheetOpen(true)}
@@ -307,9 +320,9 @@ export function EditorPage() {
                 <p className="font-mono-tech text-[11px] text-[#7A7A7A]">
                   Từ thiết bị · .RAF · .DNG · .JPG · .PNG
                 </p>
-                {activeRecipe && (
+                {effectivePendingRecipe && (
                   <span className="font-mono-tech mt-1 rounded-full border border-[#262626] bg-[#1A1A1A] px-2.5 py-0.5 text-[10px] text-white">
-                    {activeRecipe.name}
+                    {effectivePendingRecipe.name}
                   </span>
                 )}
               </button>
@@ -318,7 +331,7 @@ export function EditorPage() {
                 type="button"
                 onClick={() =>
                   void startGoogleDriveImport({
-                    recipeToApply: activeRecipe,
+                    recipeToApply: effectivePendingRecipe,
                     openFirstInEditor: true,
                   })
                 }

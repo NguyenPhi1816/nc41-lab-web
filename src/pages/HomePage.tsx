@@ -4,6 +4,7 @@ import {
   ChevronRight,
   ChevronUp,
   Cloud,
+  Compass,
   FolderOpen,
   HardDrive,
   ImagePlus,
@@ -11,6 +12,7 @@ import {
   MoreVertical,
   Plus,
   Settings,
+  Share2,
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
@@ -18,6 +20,7 @@ import { useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
 import { BottomSheet } from '@/components/BottomSheet';
+import { CommunityRecipePublishModal } from '@/components/CommunityRecipePublishModal';
 import { getFilmCanisterSrc } from '@/components/FilmCanister';
 import { Nc41Logo } from '@/components/Nc41Logo';
 import { StoredThumbImage } from '@/components/StoredThumbImage';
@@ -145,6 +148,17 @@ export function HomePage() {
   } | null>(null);
   const [renameTarget, setRenameTarget] = useState<CustomRecipe | null>(null);
   const [renameText, setRenameText] = useState('');
+  const [publishRecipeTarget, setPublishRecipeTarget] =
+    useState<CustomRecipe | null>(null);
+
+  const openShareToCommunity = (recipe: CustomRecipe) => {
+    if (!isAuthenticated) {
+      showToast('Đăng nhập Google để chia sẻ công thức lên cộng đồng');
+      setAccountSheetOpen(true);
+      return;
+    }
+    setPublishRecipeTarget(recipe);
+  };
 
   const toggleRecipeExpanded = (recipeId: string) => {
     setExpandedRecipeIds((prev) => ({
@@ -443,6 +457,30 @@ export function HomePage() {
         ) : (
           /* RECIPES TAB */
           <div className="flex flex-col gap-3">
+            {/* Community Recipes Entry Bar */}
+            <div className="px-4">
+              <button
+                type="button"
+                onClick={() => navigate('/community')}
+                className="flex w-full items-center justify-between gap-3 rounded-2xl border border-[#262626] bg-[#121212] px-4 py-3 text-left transition-colors active:bg-[#1A1A1A]"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#2A2A2A] bg-[#1A1A1A] text-[#E5A93C]">
+                    <Compass className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-semibold text-white">
+                      Community Recipes
+                    </p>
+                    <p className="truncate text-[11px] text-[#8A8A8A]">
+                      Khám phá công thức Fujifilm X Weekly, FUJISTYLE & cộng đồng
+                    </p>
+                  </div>
+                </div>
+                <ChevronRight className="h-4 w-4 shrink-0 text-[#7A7A7A]" />
+              </button>
+            </div>
+
             {/* Filter Pills */}
             <div className="no-scrollbar flex gap-2 overflow-x-auto px-4 pb-1">
               <button
@@ -477,10 +515,17 @@ export function HomePage() {
 
             <div className="flex flex-col gap-3 px-4">
               {filteredRecipes.length === 0 ? (
-                <div className="py-12 text-center">
+                <div className="flex flex-col items-center gap-2.5 py-12 text-center">
                   <p className="font-mono-tech text-xs text-[#7A7A7A]">
                     No recipes found.
                   </p>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/community')}
+                    className="rounded-xl border border-[#262626] bg-[#141414] px-3.5 py-2 text-xs font-medium text-white active:opacity-80"
+                  >
+                    Khám phá Community Recipes
+                  </button>
                 </div>
               ) : (
                 filteredRecipes.map(({ recipe, slotNumber }) => {
@@ -570,6 +615,19 @@ export function HomePage() {
                               </div>
                             ))}
                           </div>
+                          <div className="flex items-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openShareToCommunity(recipe);
+                              }}
+                              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#2C2C2C] bg-[#1A1A1A] px-3 py-2 text-xs font-medium text-white active:opacity-80"
+                            >
+                              <Share2 className="h-3.5 w-3.5" />
+                              Chia sẻ lên cộng đồng
+                            </button>
+                          </div>
                         </>
                       )}
                     </div>
@@ -581,8 +639,8 @@ export function HomePage() {
         )}
       </main>
 
-      {/* Bottom Navigation Bar (matches RN bottomBar) */}
-      <nav className="flex shrink-0 items-center justify-around border-t border-[#262626] bg-black px-4 pb-3 pt-2.5">
+      {/* Bottom Navigation Bar */}
+      <nav className="flex shrink-0 items-center justify-around border-t border-[#262626] bg-black px-3 pb-3 pt-2.5">
         <button
           type="button"
           onClick={() => setActiveHomeTab('DARKROOM')}
@@ -604,15 +662,6 @@ export function HomePage() {
 
         <button
           type="button"
-          onClick={() => setActionSheetOpen(true)}
-          aria-label="Actions"
-          className="flex h-11 w-11 items-center justify-center rounded-full bg-white text-black active:opacity-85"
-        >
-          <Plus className="h-5 w-5" />
-        </button>
-
-        <button
-          type="button"
           onClick={() => setActiveHomeTab('RECIPES')}
           className="flex flex-1 flex-col items-center justify-center gap-1 py-0.5"
         >
@@ -627,6 +676,26 @@ export function HomePage() {
             }`}
           >
             Recipes
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActionSheetOpen(true)}
+          aria-label="Actions"
+          className="mx-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-black active:opacity-85"
+        >
+          <Plus className="h-5 w-5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => navigate('/community')}
+          className="flex flex-1 flex-col items-center justify-center gap-1 py-0.5"
+        >
+          <Compass className="h-5 w-5 text-[#7A7A7A]" />
+          <span className="text-[11px] font-medium text-[#7A7A7A]">
+            Community
           </span>
         </button>
       </nav>
@@ -788,6 +857,19 @@ export function HomePage() {
               Copy Recipe
             </button>
 
+            <button
+              type="button"
+              onClick={() => {
+                const target = menuRecipeTarget.recipe;
+                setMenuRecipeTarget(null);
+                openShareToCommunity(target);
+              }}
+              className="flex items-center justify-between py-3 text-left text-sm font-medium text-[#E5A93C] active:opacity-70"
+            >
+              <span>Chia sẻ lên cộng đồng</span>
+              <Share2 className="h-4 w-4" />
+            </button>
+
             <div className="border-t border-[#262626]" />
 
             <button
@@ -804,6 +886,14 @@ export function HomePage() {
           </div>
         )}
       </BottomSheet>
+
+      {/* Publish Custom Recipe to Community Modal */}
+      <CommunityRecipePublishModal
+        key={publishRecipeTarget?.id ?? 'closed'}
+        open={Boolean(publishRecipeTarget)}
+        customRecipe={publishRecipeTarget}
+        onClose={() => setPublishRecipeTarget(null)}
+      />
 
       {/* Rename Recipe Bottom Sheet (matches RenameRecipeModal) */}
       <BottomSheet

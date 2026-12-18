@@ -1,9 +1,15 @@
 import type {
+  ApiCommunityRecipe,
   ApiPhotoEdit,
   ApiPhotoParams,
   ApiRecipe,
   AuthSessionResponse,
   AuthUser,
+  CommunityRecipeFacetItem,
+  CommunityRecipeFiltersResponse,
+  CommunityRecipesListQuery,
+  CommunityRecipesListResponse,
+  CreateCommunityRecipeRequest,
   CreatePhotoRequest,
   DisconnectDriveResponse,
   DriveFoldersResponse,
@@ -14,8 +20,10 @@ import type {
   GoogleAuthConfigResponse,
   HealthResponse,
   PhotosListResponse,
+  PublishFromCustomRecipeRequest,
   RecipePayload,
   RecipesSyncResponse,
+  SaveCommunityRecipeResponse,
   UpdatePhotoRequest,
   UploadSessionRequest,
   UploadSessionResponse,
@@ -736,6 +744,161 @@ export function mapCustomRecipeToPayload(
   return payload;
 }
 
+const VALID_FILM_STOCKS = new Set<string>(Object.values(FilmStockId));
+const VALID_DR_MODES = new Set<string>(Object.values(DynamicRangeMode));
+const VALID_EFFECTS = new Set<string>(Object.values(EffectStrength));
+const VALID_WB_MODES = new Set<string>(Object.values(WhiteBalanceMode));
+const VALID_GRAIN_MODES = new Set<string>(Object.values(GrainMode));
+const VALID_GRAIN_SIZES = new Set<string>(Object.values(GrainSizeMode));
+
+function coerceEnum<T extends string>(
+  raw: unknown,
+  validSet: Set<string>,
+  fallback: T
+): T {
+  if (typeof raw === 'string' && validSet.has(raw)) {
+    return raw as T;
+  }
+  return fallback;
+}
+
+function normalizeNullableString(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function normalizeFacetArray(raw: unknown): CommunityRecipeFacetItem[] {
+  if (!Array.isArray(raw)) return [];
+  const items: CommunityRecipeFacetItem[] = [];
+  for (const entry of raw) {
+    if (typeof entry === 'string') {
+      const value = entry.trim();
+      if (value) items.push({ value, count: 0 });
+      continue;
+    }
+    if (!entry || typeof entry !== 'object') continue;
+    const obj = entry as Record<string, unknown>;
+    const valueRaw =
+      obj.value ?? obj.key ?? obj.name ?? obj.source ?? obj.tag ?? obj.id;
+    if (typeof valueRaw !== 'string' || !valueRaw.trim()) continue;
+    const labelRaw = typeof obj.label === 'string' ? obj.label.trim() : undefined;
+    const count = toNumber(obj.count as number | string | undefined, 0);
+    items.push({
+      value: valueRaw.trim(),
+      label: labelRaw || undefined,
+      count,
+    });
+  }
+  return items;
+}
+
+export function normalizeCommunityRecipe(
+  rawInput: unknown
+): ApiCommunityRecipe {
+  const raw = (rawInput && typeof rawInput === 'object'
+    ? rawInput
+    : {}) as Record<string, unknown>;
+
+  const source =
+    normalizeNullableString(raw.source) ?? 'COMMUNITY';
+  const defaultSourceName =
+    source === 'FUJIXWEEKLY'
+      ? 'Fujifilm X Weekly'
+      : source === 'FUJISTYLE'
+        ? 'FUJISTYLE'
+        : 'Cộng đồng NC41';
+
+  const rawTags = Array.isArray(raw.tags)
+    ? raw.tags
+        .filter((t): t is string => typeof t === 'string')
+        .map((t) => t.trim())
+        .filter(Boolean)
+    : [];
+
+  return {
+    id: String(raw.id ?? ''),
+    slug: String(raw.slug ?? raw.id ?? ''),
+    name: normalizeNullableString(raw.name) ?? 'Untitled Recipe',
+    summary: normalizeNullableString(raw.summary),
+    source,
+    sourceName: normalizeNullableString(raw.sourceName) ?? defaultSourceName,
+    sourceUrl: normalizeNullableString(raw.sourceUrl),
+    authorName: normalizeNullableString(raw.authorName) ?? 'NC41 Photographer',
+    submittedByUserId: normalizeNullableString(raw.submittedByUserId),
+    sensor: normalizeNullableString(raw.sensor),
+    cameraModel: normalizeNullableString(raw.cameraModel),
+    lighting: normalizeNullableString(raw.lighting),
+    tags: rawTags,
+    featured: Boolean(raw.featured ?? raw.isFeatured),
+    saveCount: Math.max(0, Math.round(toNumber(raw.saveCount as number | string | undefined, 0))),
+    sourceLikesCount: Math.max(
+      0,
+      Math.round(toNumber(raw.sourceLikesCount as number | string | undefined, 0))
+    ),
+    filmStock: coerceEnum(raw.filmStock, VALID_FILM_STOCKS, FilmStockId.CLASSIC_NEG),
+    includeExposure: Boolean(raw.includeExposure),
+    exposureEv: toNumber(raw.exposureEv as number | string | undefined, 0),
+    dynamicRange: coerceEnum(raw.dynamicRange, VALID_DR_MODES, DynamicRangeMode.DR100),
+    highlightTone: toNumber(raw.highlightTone as number | string | undefined, 0),
+    shadowTone: toNumber(raw.shadowTone as number | string | undefined, 0),
+    color: toNumber(raw.color as number | string | undefined, 0),
+    colorChromeEffect: coerceEnum(
+      raw.colorChromeEffect,
+      VALID_EFFECTS,
+      EffectStrength.OFF
+    ),
+    colorChromeBlue: coerceEnum(
+      raw.colorChromeBlue,
+      VALID_EFFECTS,
+      EffectStrength.OFF
+    ),
+    wbMode: coerceEnum(raw.wbMode, VALID_WB_MODES, WhiteBalanceMode.AUTO),
+    wbKelvin: Math.round(toNumber(raw.wbKelvin as number | string | undefined, 5500)),
+    wbShiftRed: Math.round(toNumber(raw.wbShiftRed as number | string | undefined, 0)),
+    wbShiftBlue: Math.round(toNumber(raw.wbShiftBlue as number | string | undefined, 0)),
+    clarity: toNumber(raw.clarity as number | string | undefined, 0),
+    sharpness: toNumber(raw.sharpness as number | string | undefined, 0),
+    noiseReduction: toNumber(raw.noiseReduction as number | string | undefined, 0),
+    grain: coerceEnum(raw.grain, VALID_GRAIN_MODES, GrainMode.OFF),
+    grainSize: coerceEnum(raw.grainSize, VALID_GRAIN_SIZES, GrainSizeMode.SMALL),
+    sourceWbLabel: normalizeNullableString(raw.sourceWbLabel),
+    sourceDynamicRangeLabel: normalizeNullableString(raw.sourceDynamicRangeLabel),
+    sourceExposureNote: normalizeNullableString(raw.sourceExposureNote),
+    sourceIsoNote: normalizeNullableString(raw.sourceIsoNote),
+    createdAt: (raw.createdAt as string | number | undefined) ?? Date.now(),
+    updatedAt: raw.updatedAt as string | number | undefined,
+  };
+}
+
+export function mapCommunityRecipeToCustomRecipe(
+  recipe: ApiCommunityRecipe
+): CustomRecipe {
+  return {
+    id: `community_${recipe.id}`,
+    name: recipe.name,
+    filmStock: recipe.filmStock,
+    includeExposure: recipe.includeExposure,
+    exposureEv: recipe.exposureEv,
+    dynamicRange: recipe.dynamicRange,
+    highlightTone: recipe.highlightTone,
+    shadowTone: recipe.shadowTone,
+    color: recipe.color,
+    colorChromeEffect: recipe.colorChromeEffect,
+    colorChromeBlue: recipe.colorChromeBlue,
+    wbMode: recipe.wbMode,
+    wbKelvin: recipe.wbKelvin,
+    wbShiftRed: recipe.wbShiftRed,
+    wbShiftBlue: recipe.wbShiftBlue,
+    clarity: recipe.clarity,
+    sharpness: recipe.sharpness,
+    noiseReduction: recipe.noiseReduction,
+    grain: recipe.grain,
+    grainSize: recipe.grainSize,
+    createdAt: parseTimestamp(recipe.createdAt),
+  };
+}
+
 export function filmParamsToApiParams(params: FilmParams): ApiPhotoParams {
   return {
     exposure: params.exposureEv,
@@ -1211,6 +1374,207 @@ export const nc41ApiClient = {
         method: 'DELETE',
         auth: true,
         requireDriveToken: true,
+      }
+    );
+  },
+
+  // Community Recipes
+  async getCommunityRecipeFilters(
+    signal?: AbortSignal
+  ): Promise<CommunityRecipeFiltersResponse> {
+    const raw = await apiRequest<Record<string, unknown>>(
+      '/community-recipes/filters',
+      {
+        auth: false,
+        signal,
+      }
+    );
+    return {
+      sources: normalizeFacetArray(raw?.sources),
+      filmStocks: normalizeFacetArray(raw?.filmStocks),
+      sensors: normalizeFacetArray(raw?.sensors),
+      lightings: normalizeFacetArray(raw?.lightings ?? raw?.lighting),
+      tags: normalizeFacetArray(raw?.tags),
+    };
+  },
+
+  async getCommunityRecipes(
+    query: CommunityRecipesListQuery = {},
+    signal?: AbortSignal
+  ): Promise<CommunityRecipesListResponse> {
+    const params = new URLSearchParams();
+    if (query.q && query.q.trim()) params.set('q', query.q.trim());
+    if (query.source && query.source.trim()) params.set('source', query.source.trim());
+    if (query.filmStock) params.set('filmStock', query.filmStock);
+    if (query.sensor && query.sensor.trim()) params.set('sensor', query.sensor.trim());
+    if (query.lighting && query.lighting.trim()) {
+      params.set('lighting', query.lighting.trim());
+    }
+    if (query.tag && query.tag.trim()) params.set('tag', query.tag.trim());
+    if (query.sort) params.set('sort', query.sort);
+    if (query.featured) params.set('featured', 'true');
+    params.set('page', String(query.page ?? 1));
+    params.set('limit', String(query.limit ?? 18));
+
+    const qs = params.toString();
+    const raw = await apiRequest<Record<string, unknown>>(
+      `/community-recipes${qs ? `?${qs}` : ''}`,
+      {
+        auth: false,
+        signal,
+      }
+    );
+
+    const rawItems = Array.isArray(raw?.items)
+      ? raw.items
+      : Array.isArray(raw?.data)
+        ? raw.data
+        : [];
+    const items = rawItems.map(normalizeCommunityRecipe);
+    const metaObj = (raw?.meta && typeof raw.meta === 'object'
+      ? raw.meta
+      : {}) as Record<string, unknown>;
+    const page = Math.max(
+      1,
+      Math.round(toNumber(metaObj.page as number | string | undefined, query.page ?? 1))
+    );
+    const limit = Math.max(
+      1,
+      Math.round(toNumber(metaObj.limit as number | string | undefined, query.limit ?? 18))
+    );
+    const total = Math.max(
+      items.length,
+      Math.round(
+        toNumber(
+          (metaObj.total ?? raw?.total) as number | string | undefined,
+          items.length
+        )
+      )
+    );
+    const totalPages = Math.max(
+      1,
+      Math.round(
+        toNumber(
+          metaObj.totalPages as number | string | undefined,
+          Math.ceil(total / limit)
+        )
+      )
+    );
+
+    return {
+      items,
+      meta: { page, limit, total, totalPages },
+    };
+  },
+
+  async getCommunityRecipeDetail(
+    idOrSlug: string,
+    signal?: AbortSignal
+  ): Promise<ApiCommunityRecipe> {
+    const raw = await apiRequest<unknown>(
+      `/community-recipes/${encodeURIComponent(idOrSlug)}`,
+      {
+        auth: false,
+        signal,
+      }
+    );
+    return normalizeCommunityRecipe(raw);
+  },
+
+  async getSavedCommunityRecipeIds(signal?: AbortSignal): Promise<string[]> {
+    const raw = await apiRequest<unknown>('/community-recipes/me/saved-ids', {
+      auth: true,
+      signal,
+    });
+    if (Array.isArray(raw)) {
+      return raw.filter((v): v is string => typeof v === 'string');
+    }
+    if (raw && typeof raw === 'object') {
+      const obj = raw as Record<string, unknown>;
+      const list = obj.savedIds ?? obj.ids ?? obj.items ?? obj.communityRecipeIds;
+      if (Array.isArray(list)) {
+        return list.filter((v): v is string => typeof v === 'string');
+      }
+    }
+    return [];
+  },
+
+  async saveCommunityRecipe(
+    idOrSlug: string,
+    options?: { name?: string }
+  ): Promise<SaveCommunityRecipeResponse> {
+    const trimmedName = options?.name?.trim();
+    const raw = await apiRequest<Record<string, unknown>>(
+      `/community-recipes/${encodeURIComponent(idOrSlug)}/save`,
+      {
+        method: 'POST',
+        auth: true,
+        body: trimmedName ? { name: trimmedName } : {},
+      }
+    );
+
+    const recipeObj = (raw?.recipe ??
+      raw?.customRecipe ??
+      raw?.savedRecipe ??
+      raw) as ApiRecipe;
+    const communityObj = (raw?.communityRecipe &&
+    typeof raw.communityRecipe === 'object'
+      ? raw.communityRecipe
+      : null) as Record<string, unknown> | null;
+
+    const saveCountRaw =
+      raw?.saveCount ?? communityObj?.saveCount;
+    const saveCount =
+      saveCountRaw !== undefined
+        ? Math.max(0, Math.round(toNumber(saveCountRaw as number | string, 0)))
+        : undefined;
+
+    return {
+      recipe: recipeObj,
+      saveCount,
+      communityRecipeId:
+        typeof raw?.communityRecipeId === 'string'
+          ? raw.communityRecipeId
+          : typeof communityObj?.id === 'string'
+            ? communityObj.id
+            : undefined,
+    };
+  },
+
+  async publishFromCustomRecipe(
+    customRecipeId: string,
+    payload: PublishFromCustomRecipeRequest
+  ): Promise<ApiCommunityRecipe> {
+    const raw = await apiRequest<unknown>(
+      `/community-recipes/publish-from-custom/${encodeURIComponent(customRecipeId)}`,
+      {
+        method: 'POST',
+        auth: true,
+        body: payload,
+      }
+    );
+    return normalizeCommunityRecipe(raw);
+  },
+
+  async createCommunityRecipe(
+    payload: CreateCommunityRecipeRequest
+  ): Promise<ApiCommunityRecipe> {
+    const raw = await apiRequest<unknown>('/community-recipes', {
+      method: 'POST',
+      auth: true,
+      body: payload,
+    });
+    return normalizeCommunityRecipe(raw);
+  },
+
+  async deleteCommunityRecipe(
+    id: string
+  ): Promise<{ deleted: boolean; id: string }> {
+    return apiRequest<{ deleted: boolean; id: string }>(
+      `/community-recipes/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
+        auth: true,
       }
     );
   },

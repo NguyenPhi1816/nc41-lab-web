@@ -4,6 +4,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { DarkroomOverlays } from '@/components/DarkroomOverlays';
 import { MobileShell } from '@/components/MobileShell';
 import { useBackendWarmup } from '@/hooks/useBackendWarmup';
+import { CommunityRecipesPage } from '@/pages/CommunityRecipesPage';
 import { EditorPage } from '@/pages/EditorPage';
 import { HomePage } from '@/pages/HomePage';
 import { LibraryPage } from '@/pages/LibraryPage';
@@ -68,6 +69,7 @@ export function App() {
   return (
     <BrowserRouter>
       <Routes>
+        <Route path="/community" element={<CommunityRecipesPage />} />
         <Route path="/privacy" element={<PrivacyPolicyPage />} />
         <Route path="/terms" element={<TermsOfServicePage />} />
         <Route path="/*" element={<DarkroomAppShell />} />

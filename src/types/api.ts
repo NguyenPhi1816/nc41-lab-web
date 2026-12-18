@@ -247,3 +247,140 @@ export interface UpdatePhotoRequest {
   thumbnailSizeBytes?: number | null;
   confirmReplaceThumbnail?: boolean;
 }
+
+// =========================================================================
+// Community Recipes API Types
+// =========================================================================
+
+export const CommunityRecipeSource = {
+  FUJIXWEEKLY: 'FUJIXWEEKLY',
+  FUJISTYLE: 'FUJISTYLE',
+  COMMUNITY: 'COMMUNITY',
+} as const;
+export type CommunityRecipeSource =
+  (typeof CommunityRecipeSource)[keyof typeof CommunityRecipeSource];
+
+export type CommunityRecipeSort =
+  | 'popular'
+  | 'source_likes'
+  | 'newest'
+  | 'name';
+
+export interface CommunityRecipeFacetItem {
+  value: string;
+  label?: string;
+  count: number;
+}
+
+export interface CommunityRecipeFiltersResponse {
+  sources: CommunityRecipeFacetItem[];
+  filmStocks: CommunityRecipeFacetItem[];
+  sensors: CommunityRecipeFacetItem[];
+  lightings: CommunityRecipeFacetItem[];
+  tags: CommunityRecipeFacetItem[];
+}
+
+export interface ApiCommunityRecipe {
+  id: string;
+  slug: string;
+  name: string;
+  summary: string | null;
+  source: CommunityRecipeSource | string;
+  sourceName: string;
+  sourceUrl: string | null;
+  authorName: string;
+  submittedByUserId: string | null;
+  sensor: string | null;
+  cameraModel: string | null;
+  lighting: string | null;
+  tags: string[];
+  featured: boolean;
+  saveCount: number;
+  sourceLikesCount: number;
+
+  // Fujifilm simulation parameters (compatible with CustomRecipe)
+  filmStock: FilmStockId;
+  includeExposure: boolean;
+  exposureEv: number;
+  dynamicRange: DynamicRangeMode;
+  highlightTone: number;
+  shadowTone: number;
+  color: number;
+  colorChromeEffect: EffectStrength;
+  colorChromeBlue: EffectStrength;
+  wbMode: WhiteBalanceMode;
+  wbKelvin: number;
+  wbShiftRed: number;
+  wbShiftBlue: number;
+  clarity: number;
+  sharpness: number;
+  noiseReduction: number;
+  grain: GrainMode;
+  grainSize: GrainSizeMode;
+
+  // Original camera notes (e.g. WB preset converted to Kelvin)
+  sourceWbLabel: string | null;
+  sourceDynamicRangeLabel: string | null;
+  sourceExposureNote: string | null;
+  sourceIsoNote: string | null;
+
+  createdAt: string | number;
+  updatedAt?: string | number;
+}
+
+export interface CommunityRecipesListQuery {
+  q?: string;
+  source?: string;
+  filmStock?: FilmStockId | '';
+  sensor?: string;
+  lighting?: string;
+  tag?: string;
+  sort?: CommunityRecipeSort;
+  featured?: boolean;
+  page?: number;
+  limit?: number;
+}
+
+export interface CommunityRecipesListResponse {
+  items: ApiCommunityRecipe[];
+  meta: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}
+
+export interface SaveCommunityRecipeResponse {
+  recipe: ApiRecipe;
+  saveCount?: number;
+  communityRecipeId?: string;
+}
+
+export interface PublishFromCustomRecipeRequest {
+  name?: string;
+  summary?: string;
+  sensor?: string;
+  cameraModel?: string;
+  lighting?: string;
+  tags?: string[];
+  authorName?: string;
+  sourceWbLabel?: string;
+  sourceDynamicRangeLabel?: string;
+  sourceExposureNote?: string;
+  sourceIsoNote?: string;
+}
+
+export interface CreateCommunityRecipeRequest extends RecipePayload {
+  summary?: string;
+  sensor?: string;
+  cameraModel?: string;
+  lighting?: string;
+  tags?: string[];
+  authorName?: string;
+  sourceWbLabel?: string;
+  sourceDynamicRangeLabel?: string;
+  sourceExposureNote?: string;
+  sourceIsoNote?: string;
+}
+
