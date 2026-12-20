@@ -496,25 +496,18 @@ vec3 evaluateRecipeLayer(vec2 srcUv, vec2 frameUv) {
 
     if (uHasLut == 0 || uLutSize < 2.0) {
         graded = srgbBase;
-    } else if (uInputIsSrgb != 0) {
+    } else if (uInputIsSrgb != 0 && uLutExpectsSrgb == 1) {
+        // abpy/FujifilmCameraProfiles *_sRGB.cube LUTs bake in a steep camera-profile
+        // base curve (mapping sRGB 0.45 -> 0.62..0.70, 0.60 -> 0.79..0.87).
+        // Pre-scale linear input by 0.55 (~ -0.86 EV) so midtones land ~1:1 in the LUT,
+        // then blend luminance additively toward the original image so highlights
+        // don't blow out, shadows don't crush, and toe color casts aren't amplified.
         float refLuma = getLuma(srgbBase);
-        vec3 lutInSrgb = clamp(linearToSrgb(clamp(linearImg * 0.36, 0.0, 1.0)), 0.0, 1.0);
-        vec3 lutCoord = (lutInSrgb * (uLutSize - 1.0) + 0.5) / uLutSize;
-        vec3 lutOut = texture(uLutTex, lutCoord).rgb;
+        vec3 lutInSrgb = clamp(linearToSrgb(clamp(linearImg * 0.55, 0.0, 1.0)), 0.0, 1.0);
+        vec3 lutOut = apply3DLutFull(lutInSrgb);
         float lutLuma = getLuma(lutOut);
-        float highlightGuard = 1.0 - smoothstep(0.45, 0.85, refLuma);
-        float targetLuma = min(refLuma + (lutLuma - refLuma) * (0.18 * highlightGuard), refLuma);
-        if (lutLuma > 0.002) {
-            vec3 scaled = lutOut * (targetLuma / lutLuma);
-            float maxC = max(scaled.r, max(scaled.g, scaled.b));
-            if (maxC > 1.0) {
-                float denom = max(maxC - targetLuma, 0.001);
-                scaled = vec3(targetLuma) + (scaled - vec3(targetLuma)) * ((1.0 - targetLuma) / denom);
-            }
-            graded = clamp(scaled, 0.0, 1.0);
-        } else {
-            graded = lutOut;
-        }
+        float targetLuma = mix(refLuma, lutLuma, 0.35);
+        graded = clamp(lutOut + vec3(targetLuma - lutLuma), 0.0, 1.0);
     } else if (uLutExpectsSrgb == 1) {
         graded = apply3DLutFull(srgbBase);
     } else {

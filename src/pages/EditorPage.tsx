@@ -1,18 +1,18 @@
 import {
   ArrowLeft,
-  BarChart3,
-  ChevronDown,
+  Check,
   Crop,
   Download,
-  ExternalLink,
   FolderOpen,
   HardDrive,
   ImagePlus,
   Layers,
+  Loader2,
   MoreHorizontal,
   Palette,
   Redo2,
   RotateCcw,
+  Save,
   Sparkles,
   SplitSquareHorizontal,
   Sun,
@@ -43,6 +43,7 @@ import { useDarkroomStore } from '@/store/useDarkroomStore';
 import type { ApiCommunityRecipe } from '@/types/api';
 import type { CustomRecipe } from '@/types/darkroom';
 import {
+  DEFAULT_FILM_PARAMS,
   FILM_STOCK_META,
   createDefaultLightroomAdjustments,
   type FilmParams,
@@ -112,9 +113,14 @@ export function EditorPage() {
     (s) => s.previewEditorViewport
   );
   const setEditorViewport = useDarkroomStore((s) => s.setEditorViewport);
+  const saveEditorProgress = useDarkroomStore((s) => s.saveEditorProgress);
+  const discardEditorChanges = useDarkroomStore((s) => s.discardEditorChanges);
   const leaveEditor = useDarkroomStore((s) => s.leaveEditor);
   const exportEditorFullRes = useDarkroomStore((s) => s.exportEditorFullRes);
   const showToast = useDarkroomStore((s) => s.showToast);
+
+  const [isSavingProgress, setIsSavingProgress] = useState(false);
+  const [unsavedExitOpen, setUnsavedExitOpen] = useState(false);
 
   const [activeTool, setActiveTool] = useState<EditorToolTab | null>('PRESETS');
   const [presetSubTab, setPresetSubTab] = useState<PresetSubTab>(() =>
@@ -140,7 +146,6 @@ export function EditorPage() {
     []
   );
 
-  const [showHistogram, setShowHistogram] = useState(false);
   const [histogramData, setHistogramData] = useState<HistogramData | null>(
     null
   );
@@ -231,13 +236,13 @@ export function EditorPage() {
   }, [activeTool, session.hasImage, session.zoomScale, setEditorViewport]);
 
   useEffect(() => {
-    if (!showHistogram || !session.hasImage) return;
+    if (!session.hasImage) return;
     const timer = window.setTimeout(() => {
       const next = nc41WebEngine.computeEditorHistogram(48);
       if (next) setHistogramData(next);
     }, 60);
     return () => window.clearTimeout(timer);
-  }, [showHistogram, session.hasImage, session.filmStock, session.params]);
+  }, [session.hasImage, session.filmStock, session.params]);
 
   const captureSnapshot = useCallback((): EditorHistorySnapshot => {
     const current = useDarkroomStore.getState().activeEditorSession;
@@ -337,6 +342,26 @@ export function EditorPage() {
     }
   }, [activeTool, session.hasImage, session.zoomScale, setEditorViewport]);
 
+  const handleSaveProgress = useCallback(async (): Promise<boolean> => {
+    if (!session.hasImage || isSavingProgress) return false;
+    setIsSavingProgress(true);
+    try {
+      return await saveEditorProgress();
+    } finally {
+      setIsSavingProgress(false);
+    }
+  }, [session.hasImage, isSavingProgress, saveEditorProgress]);
+
+  useEffect(() => {
+    if (!session.hasImage || !session.hasUnsavedThumbChanges) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [session.hasImage, session.hasUnsavedThumbChanges]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -348,7 +373,12 @@ export function EditorPage() {
       ) {
         return;
       }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        if (session.hasImage && session.hasUnsavedThumbChanges) {
+          e.preventDefault();
+          void handleSaveProgress();
+        }
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (e.shiftKey) void handleRedo();
         else void handleUndo();
@@ -365,13 +395,33 @@ export function EditorPage() {
   }, [
     handleUndo,
     handleRedo,
+    handleSaveProgress,
     session.hasImage,
+    session.hasUnsavedThumbChanges,
     session.isComparingToggle,
     setEditorComparingToggle,
   ]);
 
   const handleBack = async () => {
+    if (session.hasImage && session.hasUnsavedThumbChanges) {
+      setUnsavedExitOpen(true);
+      return;
+    }
     await leaveEditor();
+    navigate('/');
+  };
+
+  const handleSaveAndExit = async () => {
+    const ok = await handleSaveProgress();
+    if (ok) {
+      setUnsavedExitOpen(false);
+      navigate('/');
+    }
+  };
+
+  const handleDiscardAndExit = async () => {
+    setUnsavedExitOpen(false);
+    await discardEditorChanges();
     navigate('/');
   };
 
@@ -386,7 +436,23 @@ export function EditorPage() {
     pushHistoryBeforeMutation();
     setEditorActiveRecipeId(null);
     setActiveCommunityRecipe(null);
-    applyEditorParams({ ...session.params, recipeEnabled: false }, true);
+    applyEditorParams(
+      {
+        ...DEFAULT_FILM_PARAMS,
+        recipeEnabled: false,
+        wbWhiteR: session.params.wbWhiteR,
+        wbWhiteG: session.params.wbWhiteG,
+        wbWhiteB: session.params.wbWhiteB,
+        wbAmbR: session.params.wbAmbR,
+        wbAmbG: session.params.wbAmbG,
+        wbAmbB: session.params.wbAmbB,
+        lutExpectsSrgb: session.params.lutExpectsSrgb,
+        inputIsSrgb: session.params.inputIsSrgb,
+        showOriginal: session.params.showOriginal,
+        lightroom: session.params.lightroom,
+      },
+      true
+    );
   };
 
   const handleApplySavedRecipe = async (recipe: CustomRecipe) => {
@@ -415,6 +481,34 @@ export function EditorPage() {
   const commitPresetAmount = (lutStrength: number) => {
     pushHistoryBeforeMutation();
     applyEditorParams({ ...session.params, lutStrength }, true);
+  };
+
+  const handleSelectCustomFilmStock = async (stockId: FilmStockId) => {
+    const entry = officialLuts.find((l) => l.stockId === stockId);
+    if (!entry) return;
+    pushHistoryBeforeMutation();
+    setActiveCommunityRecipe(null);
+    await selectEditorFilm(entry);
+    if (useDarkroomStore.getState().activeEditorSession.params.recipeEnabled === false) {
+      applyEditorParams(
+        {
+          ...useDarkroomStore.getState().activeEditorSession.params,
+          recipeEnabled: true,
+        },
+        true
+      );
+    }
+  };
+
+  const handlePreviewRecipeParams = (next: FilmParams) => {
+    previewEditorParams(next);
+  };
+
+  const handleCommitRecipeParams = (next: FilmParams) => {
+    pushHistoryBeforeMutation();
+    setEditorActiveRecipeId(null);
+    setActiveCommunityRecipe(null);
+    applyEditorParams(next, true);
   };
 
   const previewLr = (patch: Partial<LightroomAdjustments>) => {
@@ -600,21 +694,35 @@ export function EditorPage() {
         onChange={handleFileChange}
       />
 
-      {/* 1. Minimal Lightroom Top Bar */}
-      <header className="flex h-12 shrink-0 items-center justify-between gap-2 bg-black px-2.5">
-        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+      {/* 1. Minimal Frosted Mobile Top Bar */}
+      <header className="flex min-h-[52px] shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] bg-black/85 px-2.5 pt-[env(safe-area-inset-top)] backdrop-blur-xl">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
           <button
             type="button"
             onClick={() => void handleBack()}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white active:bg-[#1A1A1A]"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white transition-all active:scale-90 active:bg-white/10"
             aria-label="Quay lại"
           >
             <ArrowLeft className="h-5 w-5" />
           </button>
 
-          <p className="truncate text-sm font-medium text-white">
-            {session.hasImage ? session.displayName : 'Darkroom'}
-          </p>
+          <div className="flex min-w-0 flex-col">
+            <p className="truncate text-sm font-semibold leading-tight text-white">
+              {session.hasImage ? session.displayName : 'Darkroom'}
+            </p>
+            {session.hasImage && (
+              <div className="mt-0.5 flex items-center gap-1.5">
+                <span className="truncate text-xs leading-none text-[#8A8A8A]">
+                  {activeLookLabel}
+                </span>
+                {!params.inputIsSrgb && (
+                  <span className="font-mono-tech shrink-0 rounded bg-[#E5A93C]/15 px-1.5 py-0.5 text-xs font-medium leading-none text-[#E5A93C]">
+                    RAW
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
@@ -622,7 +730,7 @@ export function EditorPage() {
             type="button"
             disabled={history.past.length === 0}
             onClick={() => void handleUndo()}
-            className="flex h-8 w-8 items-center justify-center rounded-full text-white active:bg-[#1A1A1A] disabled:text-[#3A3A3A]"
+            className="flex h-9 w-9 items-center justify-center rounded-full text-white transition-all active:scale-90 active:bg-white/10 disabled:text-[#3A3A3A]"
             aria-label="Hoàn tác"
           >
             <Undo2 className="h-4 w-4" />
@@ -632,7 +740,7 @@ export function EditorPage() {
             type="button"
             disabled={history.future.length === 0}
             onClick={() => void handleRedo()}
-            className="flex h-8 w-8 items-center justify-center rounded-full text-white active:bg-[#1A1A1A] disabled:text-[#3A3A3A]"
+            className="flex h-9 w-9 items-center justify-center rounded-full text-white transition-all active:scale-90 active:bg-white/10 disabled:text-[#3A3A3A]"
             aria-label="Làm lại"
           >
             <Redo2 className="h-4 w-4" />
@@ -641,7 +749,7 @@ export function EditorPage() {
           <button
             type="button"
             onClick={() => setMoreMenuOpen(true)}
-            className="flex h-8 w-8 items-center justify-center rounded-full text-white active:bg-[#1A1A1A]"
+            className="flex h-9 w-9 items-center justify-center rounded-full text-white transition-all active:scale-90 active:bg-white/10"
             aria-label="Tùy chọn khác"
           >
             <MoreHorizontal className="h-4 w-4" />
@@ -649,11 +757,41 @@ export function EditorPage() {
 
           <button
             type="button"
+            disabled={
+              !session.hasImage ||
+              !session.hasUnsavedThumbChanges ||
+              isSavingProgress
+            }
+            onClick={() => void handleSaveProgress()}
+            className={`ml-0.5 flex h-8 items-center gap-1 rounded-full px-3 text-xs font-semibold transition-all active:scale-95 ${
+              session.hasImage && session.hasUnsavedThumbChanges
+                ? 'bg-[#E5A93C] text-black shadow-sm active:opacity-90'
+                : 'bg-white/[0.08] text-[#7A7A7A]'
+            }`}
+            aria-label="Lưu tiến độ chỉnh sửa"
+          >
+            {isSavingProgress ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : session.hasImage && !session.hasUnsavedThumbChanges ? (
+              <Check className="h-3.5 w-3.5" />
+            ) : (
+              <Save className="h-3.5 w-3.5" />
+            )}
+            <span>
+              {session.hasImage && !session.hasUnsavedThumbChanges
+                ? 'Đã lưu'
+                : 'Lưu'}
+            </span>
+          </button>
+
+          <button
+            type="button"
             disabled={!session.hasImage}
             onClick={() => setExportSheetOpen(true)}
-            className="ml-0.5 flex h-8 items-center rounded-full bg-white px-3 text-xs font-semibold text-black active:opacity-85 disabled:bg-[#1A1A1A] disabled:text-[#555555]"
+            className="flex h-8 items-center gap-1.5 rounded-full bg-white px-3 text-xs font-semibold text-black shadow-sm transition-all active:scale-95 active:opacity-90 disabled:bg-[#1A1A1A] disabled:text-[#555555]"
           >
-            Xuất
+            <Download className="h-3.5 w-3.5" />
+            <span>Xuất</span>
           </button>
         </div>
       </header>
@@ -670,16 +808,20 @@ export function EditorPage() {
         <canvas ref={canvasRef} className="block h-full w-full" />
 
         {!session.hasImage && (
-          <div className="absolute inset-0 flex items-center justify-center p-6">
-            <div className="flex w-full max-w-[280px] flex-col gap-2.5">
+          <div className="absolute inset-0 flex items-center justify-center bg-[radial-gradient(circle_at_center,rgba(255,255,255,0.05)_0%,rgba(0,0,0,0)_65%)] p-6">
+            <div className="flex w-full max-w-[300px] flex-col gap-3">
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="flex w-full flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[#2A2A2A] bg-[#111111] p-6 text-center active:opacity-80"
+                className="flex w-full flex-col items-center justify-center gap-2.5 rounded-3xl border border-dashed border-white/15 bg-white/[0.04] p-7 text-center backdrop-blur-md transition-all active:scale-[0.98] active:bg-white/[0.08]"
               >
-                <ImagePlus className="h-6 w-6 text-white" />
-                <p className="text-sm font-medium text-white">Mở ảnh từ máy</p>
-                <p className="font-mono-tech text-xs text-[#7A7A7A]">
+                <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/10 text-white">
+                  <ImagePlus className="h-6 w-6" />
+                </div>
+                <p className="text-sm font-semibold text-white">
+                  Mở ảnh từ máy
+                </p>
+                <p className="font-mono-tech text-xs text-[#8A8A8A]">
                   RAF · DNG · JPG · PNG
                 </p>
               </button>
@@ -692,7 +834,7 @@ export function EditorPage() {
                     openFirstInEditor: true,
                   })
                 }
-                className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#242424] bg-[#111111] py-3 text-xs font-medium text-[#D4D4D4] active:bg-[#1A1A1A]"
+                className="flex w-full items-center justify-center gap-2 rounded-2xl border border-white/10 bg-white/[0.04] py-3.5 text-xs font-medium text-[#E5E5E5] backdrop-blur-md transition-all active:scale-[0.98] active:bg-white/[0.08]"
               >
                 <HardDrive className="h-4 w-4" />
                 <span>Mở từ Google Drive</span>
@@ -714,13 +856,14 @@ export function EditorPage() {
           />
         )}
 
-        {/* Optional Histogram / Zoom Badge */}
-        {session.hasImage && (showHistogram || session.zoomScale > 1.02) && (
-          <div className="absolute left-3 top-2 flex flex-col items-start gap-2">
-            {showHistogram && <HistogramOverlay data={histogramData} />}
+        {/* Always-On Histogram & Optional Zoom Badge */}
+        {session.hasImage && (
+          <div className="absolute left-3 top-2.5 flex flex-col items-start gap-2">
+            <HistogramOverlay data={histogramData} />
             {session.zoomScale > 1.02 && (
               <button
                 type="button"
+                onPointerDown={(e) => e.stopPropagation()}
                 onClick={() => setEditorViewport(1, 0, 0)}
                 className="font-mono-tech rounded-full bg-black/75 px-2.5 py-1 text-xs text-white backdrop-blur-sm"
               >
@@ -730,75 +873,134 @@ export function EditorPage() {
           </div>
         )}
 
-        {/* Before/After Indicator */}
+        {/* Before/After Indicator (Top-Center Floating Pill) */}
         {session.hasImage && isShowingOriginal && (
-          <div className="pointer-events-none absolute right-3 top-2 rounded-full bg-black/75 px-2.5 py-1 backdrop-blur-sm">
+          <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-full border border-white/15 bg-black/75 px-3 py-1 shadow-lg backdrop-blur-md">
             <span className="font-mono-tech text-xs font-medium text-white">
               ẢNH GỐC
             </span>
           </div>
         )}
 
-        {/* Single Subtle Compare Toggle */}
+        {/* Full-Screen Look Pill when bottom sheet is collapsed */}
+        {session.hasImage && !activeTool && (
+          <button
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => setActiveTool('PRESETS')}
+            className="absolute bottom-3 left-3 flex items-center gap-1.5 rounded-full border border-white/15 bg-black/65 px-3 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur-md transition-all active:scale-95"
+          >
+            <Layers className="h-3.5 w-3.5 text-[#E5A93C]" />
+            <span className="max-w-[160px] truncate">{activeLookLabel}</span>
+          </button>
+        )}
+
+        {/* Press-and-Hold Compare Original Button */}
         {session.hasImage && (
           <button
             type="button"
-            onClick={() =>
-              setEditorComparingToggle(!session.isComparingToggle)
-            }
-            className={`absolute bottom-3 right-3 flex h-8 w-8 items-center justify-center rounded-full border backdrop-blur-md transition-colors ${
+            onContextMenu={(e) => e.preventDefault()}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              (e.currentTarget as HTMLButtonElement).setPointerCapture(
+                e.pointerId
+              );
+              setIsHoldingCompare(true);
+              previewEditorParams({
+                ...useDarkroomStore.getState().activeEditorSession.params,
+                showOriginal: true,
+              });
+            }}
+            onPointerUp={(e) => {
+              e.stopPropagation();
+              setIsHoldingCompare(false);
+              const latest =
+                useDarkroomStore.getState().activeEditorSession;
+              previewEditorParams({
+                ...latest.params,
+                showOriginal: latest.isComparingToggle,
+              });
+            }}
+            onPointerCancel={(e) => {
+              e.stopPropagation();
+              setIsHoldingCompare(false);
+              const latest =
+                useDarkroomStore.getState().activeEditorSession;
+              previewEditorParams({
+                ...latest.params,
+                showOriginal: latest.isComparingToggle,
+              });
+            }}
+            onLostPointerCapture={() => {
+              setIsHoldingCompare(false);
+              const latest =
+                useDarkroomStore.getState().activeEditorSession;
+              previewEditorParams({
+                ...latest.params,
+                showOriginal: latest.isComparingToggle,
+              });
+            }}
+            className={`absolute bottom-3 right-3 flex h-9 w-9 touch-none select-none items-center justify-center rounded-full border shadow-lg backdrop-blur-md transition-all active:scale-90 ${
               isShowingOriginal
                 ? 'border-white bg-white text-black'
                 : 'border-white/15 bg-black/65 text-white'
             }`}
-            aria-label="So sánh trước/sau"
+            aria-label="Nhấn giữ để xem ảnh gốc"
+            title="Nhấn giữ để xem ảnh gốc"
           >
             <SplitSquareHorizontal className="h-4 w-4" />
           </button>
         )}
       </div>
 
-      {/* 3. Calm Contextual Panel */}
+      {/* 3. Calm iOS-Style Contextual Sheet */}
       {activeTool && activeToolMeta && (
-        <section className="shrink-0 border-t border-[#1C1C1C] bg-[#111111]">
+        <section className="shrink-0 rounded-t-2xl border-t border-white/[0.08] bg-[#111111]/95 backdrop-blur-xl">
+          {/* Tappable Collapse Handle */}
+          <button
+            type="button"
+            onClick={() => setActiveTool(null)}
+            className="flex w-full items-center justify-center pb-0.5 pt-2"
+            aria-label="Thu gọn bảng công cụ"
+          >
+            <span className="h-1 w-9 rounded-full bg-white/20" />
+          </button>
+
           {activeTool !== 'PRESETS' && (
-            <div className="flex h-9 items-center justify-between px-4">
-              <span className="text-xs font-semibold text-white">
-                {activeToolMeta.panelTitle}
-              </span>
-              <div className="flex items-center gap-2">
+            <div className="flex h-8 items-center justify-between px-4">
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-semibold text-white">
+                  {activeToolMeta.panelTitle}
+                </span>
                 {activeToolModifiedCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleResetActiveTool}
-                    className="text-xs text-[#8A8A8A] hover:text-white"
-                  >
-                    Đặt lại
-                  </button>
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#E5A93C]" />
                 )}
+              </div>
+              {activeToolModifiedCount > 0 && (
                 <button
                   type="button"
-                  onClick={() => setActiveTool(null)}
-                  className="flex h-6 w-6 items-center justify-center rounded-full text-[#8A8A8A] hover:text-white"
-                  aria-label="Đóng"
+                  onClick={handleResetActiveTool}
+                  className="flex items-center gap-1 rounded-full px-2 py-0.5 text-xs text-[#9A9A9A] transition-colors hover:text-white active:scale-95"
                 >
-                  <ChevronDown className="h-4 w-4" />
+                  <RotateCcw className="h-3 w-3" />
+                  <span>Đặt lại</span>
                 </button>
-              </div>
+              )}
             </div>
           )}
 
           <div
             className={`overflow-y-auto px-4 ${
               activeTool === 'PRESETS'
-                ? 'py-2.5'
-                : 'max-h-[225px] pb-3 pt-0.5'
+                ? 'pb-2.5 pt-1.5'
+                : 'max-h-[232px] pb-3 pt-0.5'
             }`}
           >
             {activeTool === 'PRESETS' ? (
               <ColorPresetsPanel
                 subTab={presetSubTab}
                 onSubTabChange={setPresetSubTab}
+                filmStock={session.filmStock}
                 params={params}
                 recipes={recipes}
                 activeRecipeId={session.activeRecipeId}
@@ -808,6 +1010,9 @@ export function EditorPage() {
                 onApplyCommunityRecipe={(r) =>
                   void handleApplyCommunityRecipe(r)
                 }
+                onSelectFilmStock={(s) => void handleSelectCustomFilmStock(s)}
+                onPreviewParams={handlePreviewRecipeParams}
+                onCommitParams={handleCommitRecipeParams}
                 onPreviewPresetAmount={previewPresetAmount}
                 onCommitPresetAmount={commitPresetAmount}
               />
@@ -827,10 +1032,10 @@ export function EditorPage() {
         </section>
       )}
 
-      {/* 4. Minimal Lightroom Bottom Dock */}
+      {/* 4. Minimal Frosted Mobile Bottom Dock */}
       <nav
         aria-label="Công cụ chỉnh ảnh"
-        className="grid shrink-0 grid-cols-6 border-t border-[#1C1C1C] bg-black px-1 pb-2 pt-1.5"
+        className="grid shrink-0 grid-cols-6 border-t border-white/[0.06] bg-[#0A0A0A]/95 px-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur-xl"
       >
         {TOOL_DOCK_ITEMS.map((item) => {
           const Icon = item.icon;
@@ -844,18 +1049,22 @@ export function EditorPage() {
               onClick={() =>
                 setActiveTool((prev) => (prev === item.id ? null : item.id))
               }
-              className={`flex flex-col items-center justify-center gap-1 py-1 transition-colors ${
+              className={`flex flex-col items-center justify-center gap-1 py-0.5 transition-all active:scale-95 ${
                 isActive ? 'text-white' : 'text-[#7A7A7A] hover:text-[#B8B8B8]'
               }`}
             >
-              <div className="relative">
+              <div
+                className={`relative flex items-center justify-center rounded-full px-3 py-1 transition-colors ${
+                  isActive ? 'bg-white/12' : 'bg-transparent'
+                }`}
+              >
                 <Icon
                   className="h-[18px] w-[18px]"
                   strokeWidth={isActive ? 2.1 : 1.7}
                 />
                 {modCount > 0 && (
                   <span
-                    className="absolute -right-1.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-white"
+                    className="absolute right-2 top-0.5 h-1.5 w-1.5 rounded-full bg-[#E5A93C]"
                     aria-hidden="true"
                   />
                 )}
@@ -887,24 +1096,6 @@ export function EditorPage() {
 
           <button
             type="button"
-            disabled={!session.hasImage}
-            onClick={() => {
-              setShowHistogram((v) => !v);
-              setMoreMenuOpen(false);
-            }}
-            className="flex items-center justify-between rounded-xl px-3 py-3 text-sm text-white active:bg-[#1E1E1E] disabled:opacity-40"
-          >
-            <div className="flex items-center gap-3">
-              <BarChart3 className="h-4 w-4 text-[#A3A3A3]" />
-              <span>Biểu đồ ánh sáng (Histogram)</span>
-            </div>
-            <span className="text-xs text-[#8A8A8A]">
-              {showHistogram ? 'Đang bật' : 'Tắt'}
-            </span>
-          </button>
-
-          <button
-            type="button"
             onClick={() => {
               setMoreMenuOpen(false);
               setImportSheetOpen(true);
@@ -913,18 +1104,6 @@ export function EditorPage() {
           >
             <ImagePlus className="h-4 w-4 text-[#A3A3A3]" />
             <span>Mở ảnh khác</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setMoreMenuOpen(false);
-              navigate('/community');
-            }}
-            className="flex items-center gap-3 rounded-xl px-3 py-3 text-sm text-white active:bg-[#1E1E1E]"
-          >
-            <ExternalLink className="h-4 w-4 text-[#A3A3A3]" />
-            <span>Khám phá màu Cộng đồng</span>
           </button>
 
           <button
@@ -1038,6 +1217,56 @@ export function EditorPage() {
               PICKER
             </span>
           </button>
+        </div>
+      </BottomSheet>
+      {/* 8. Unsaved Changes Exit Confirmation Sheet */}
+      <BottomSheet
+        open={unsavedExitOpen}
+        onClose={() => {
+          if (!isSavingProgress) setUnsavedExitOpen(false);
+        }}
+        title="Chưa lưu chỉnh sửa"
+      >
+        <div className="flex flex-col gap-3">
+          <p className="text-sm leading-relaxed text-[#A3A3A3]">
+            {session.savedBaseline?.hasSavedVersion
+              ? 'Bạn có thay đổi chưa lưu. Nếu thoát ngay, ảnh sẽ quay về bản đã lưu gần nhất.'
+              : 'Bạn chưa lưu tiến độ chỉnh sửa cho ảnh này. Nếu thoát ngay, ảnh sẽ quay về bản gốc ban đầu.'}
+          </p>
+
+          <div className="flex flex-col gap-2 pt-1">
+            <button
+              type="button"
+              disabled={isSavingProgress}
+              onClick={() => void handleSaveAndExit()}
+              className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-white text-sm font-semibold text-black transition-all active:scale-[0.98] disabled:opacity-60"
+            >
+              {isSavingProgress ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Save className="h-4 w-4" />
+              )}
+              <span>Lưu và thoát</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isSavingProgress}
+              onClick={() => void handleDiscardAndExit()}
+              className="flex h-11 w-full items-center justify-center rounded-2xl bg-[#FF6B6B]/15 text-sm font-semibold text-[#FF6B6B] transition-all active:scale-[0.98] disabled:opacity-50"
+            >
+              Thoát không lưu
+            </button>
+
+            <button
+              type="button"
+              disabled={isSavingProgress}
+              onClick={() => setUnsavedExitOpen(false)}
+              className="flex h-10 w-full items-center justify-center rounded-2xl text-sm font-medium text-[#9A9A9A] transition-colors hover:text-white active:scale-[0.98]"
+            >
+              Tiếp tục chỉnh sửa
+            </button>
+          </div>
         </div>
       </BottomSheet>
     </div>

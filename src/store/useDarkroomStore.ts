@@ -48,6 +48,15 @@ import {
 
 export type HomeTab = 'DARKROOM' | 'RECIPES';
 
+export interface SavedEditorBaseline {
+  hasSavedVersion: boolean;
+  filmStock: FilmStockId;
+  lutAssetPath: string | null;
+  lutExpectsSrgb: boolean;
+  activeRecipeId: string | null;
+  params: FilmParams;
+}
+
 export interface ActiveEditorSession {
   recentId: string | null;
   rawFileKey: string | null;
@@ -65,6 +74,7 @@ export interface ActiveEditorSession {
   isComparingToggle: boolean;
   hasImage: boolean;
   hasUnsavedThumbChanges: boolean;
+  savedBaseline: SavedEditorBaseline | null;
   imageWidth: number;
   imageHeight: number;
 }
@@ -156,6 +166,7 @@ const DEFAULT_EDITOR_SESSION: ActiveEditorSession = {
   isComparingToggle: false,
   hasImage: false,
   hasUnsavedThumbChanges: false,
+  savedBaseline: null,
   imageWidth: 0,
   imageHeight: 0,
 };
@@ -288,6 +299,8 @@ interface DarkroomStoreState {
     panX: number,
     panY: number
   ) => { zoom: number; panX: number; panY: number };
+  saveEditorProgress: () => Promise<boolean>;
+  discardEditorChanges: () => Promise<void>;
   leaveEditor: () => Promise<void>;
   exportEditorFullRes: (
     savedRecipeLabel?: string | null,
@@ -1251,6 +1264,46 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
       const megapixelsText = decoded.megapixelsText || '24MP';
       const source = options.existingRecent?.source ?? PhotoSource.IMPORTED;
 
+      const originalParams = createFilmParams({
+        ...baseWithWb,
+        recipeEnabled: false,
+      });
+
+      const savedBaseline: SavedEditorBaseline = options.existingRecent
+        ? {
+            hasSavedVersion: true,
+            filmStock: options.existingRecent.filmStock,
+            lutAssetPath:
+              resolveLutEntryForStock(options.existingRecent.filmStock)
+                ?.assetPath ?? null,
+            lutExpectsSrgb,
+            activeRecipeId: options.existingRecent.activeRecipeId ?? null,
+            params: createFilmParams({
+              ...options.existingRecent.params,
+              wbWhiteR: decoded.wbWhiteR,
+              wbWhiteG: decoded.wbWhiteG,
+              wbWhiteB: decoded.wbWhiteB,
+              wbAmbR: decoded.wbAmbR,
+              wbAmbG: decoded.wbAmbG,
+              wbAmbB: decoded.wbAmbB,
+              lutExpectsSrgb,
+              inputIsSrgb: Boolean(decoded.isSrgbSource),
+              showOriginal: false,
+            }),
+          }
+        : {
+            hasSavedVersion: false,
+            filmStock: targetStock,
+            lutAssetPath,
+            lutExpectsSrgb,
+            activeRecipeId: null,
+            params: originalParams,
+          };
+
+      const startsWithUnsavedChanges = Boolean(
+        options.recipeToApply || (!options.existingRecent && wasPreImageCustomized)
+      );
+
       set({
         pendingRecipeToApply: null,
         hasPreImageEdits: false,
@@ -1270,27 +1323,32 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
           panY: 0,
           isComparingToggle: false,
           hasImage: true,
-          hasUnsavedThumbChanges: Boolean(
-            options.existingRecent && options.recipeToApply
-          ),
+          hasUnsavedThumbChanges: startsWithUnsavedChanges,
+          savedBaseline,
           imageWidth: decoded.width,
           imageHeight: decoded.height,
         },
       });
 
-      await upsertRecentEntry({
-        id: options.recentId,
-        rawFileKey: options.rawFileKey,
-        thumbnailKey,
-        displayName: options.displayName,
-        exifSummary,
-        megapixelsText,
-        filmStock: targetStock,
-        filmParams: finalParams,
-        activeRecipeId: resolvedRecipeId,
-        source,
-        createdAt: options.existingRecent?.createdAt,
-      });
+      if (!options.existingRecent || !startsWithUnsavedChanges) {
+        await upsertRecentEntry({
+          id: options.recentId,
+          rawFileKey: options.rawFileKey,
+          thumbnailKey,
+          displayName: options.displayName,
+          exifSummary,
+          megapixelsText,
+          filmStock: savedBaseline.hasSavedVersion
+            ? savedBaseline.filmStock
+            : targetStock,
+          filmParams: savedBaseline.hasSavedVersion
+            ? savedBaseline.params
+            : originalParams,
+          activeRecipeId: savedBaseline.activeRecipeId,
+          source,
+          createdAt: options.existingRecent?.createdAt,
+        });
+      }
 
       if (options.isNewImport && isCloudSignedIn()) {
         // Upload directly to Google Drive in background while user edits
@@ -2296,9 +2354,9 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
       }));
     },
 
-    leaveEditor: async () => {
+    saveEditorProgress: async () => {
       const snap = get().activeEditorSession;
-      if (!snap.hasImage || !snap.recentId || !snap.rawFileKey) return;
+      if (!snap.hasImage || !snap.recentId || !snap.rawFileKey) return false;
 
       const existing = get().recentEdits.find((r) => r.id === snap.recentId);
       const cleanParams: FilmParams = {
@@ -2309,24 +2367,20 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
       const thumbnailKey = existing?.thumbnailKey ?? `thumb_${snap.recentId}.jpg`;
       let newThumbBlob: Blob | null = null;
 
-      if (snap.hasUnsavedThumbChanges) {
-        const fileBlob = await webDarkroomStorage.loadBinaryFile(
-          snap.rawFileKey
-        );
-        if (fileBlob) {
-          try {
-            newThumbBlob = await nc41WebEngine.renderThumbnail({
-              file: fileBlob,
-              fileName: snap.displayName,
-              lutAssetPath: snap.lutAssetPath,
-              params: cleanParams,
-              maxEdge: 540,
-              halfSize: true,
-            });
-            await webDarkroomStorage.saveBinaryFile(thumbnailKey, newThumbBlob);
-          } catch {
-            // ignore thumbnail error on leave
-          }
+      const fileBlob = await webDarkroomStorage.loadBinaryFile(snap.rawFileKey);
+      if (fileBlob) {
+        try {
+          newThumbBlob = await nc41WebEngine.renderThumbnail({
+            file: fileBlob,
+            fileName: snap.displayName,
+            lutAssetPath: snap.lutAssetPath,
+            params: cleanParams,
+            maxEdge: 540,
+            halfSize: true,
+          });
+          await webDarkroomStorage.saveBinaryFile(thumbnailKey, newThumbBlob);
+        } catch {
+          // ignore thumbnail error on save
         }
       }
 
@@ -2344,21 +2398,26 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         createdAt: existing?.createdAt,
       });
 
+      const nextBaseline: SavedEditorBaseline = {
+        hasSavedVersion: true,
+        filmStock: snap.filmStock,
+        lutAssetPath: snap.lutAssetPath,
+        lutExpectsSrgb: snap.lutExpectsSrgb,
+        activeRecipeId: snap.activeRecipeId,
+        params: cleanParams,
+      };
+
       set((s) => ({
         activeEditorSession: {
           ...s.activeEditorSession,
           hasUnsavedThumbChanges: false,
+          savedBaseline: nextBaseline,
         },
       }));
 
       // Sync edited photo params / thumbnail replacement to backend
       if (isCloudSignedIn() && existing?.syncedToCloud) {
-        if (
-          snap.hasUnsavedThumbChanges &&
-          newThumbBlob &&
-          existing.thumbnailDriveFileId
-        ) {
-          // Mandatory confirmation modal before deleting/replacing old Drive thumbnail
+        if (newThumbBlob && existing.thumbnailDriveFileId) {
           set({
             pendingDriveConfirm: {
               type: 'REPLACE_THUMBNAIL',
@@ -2372,12 +2431,10 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
             },
           });
         } else if (
-          snap.hasUnsavedThumbChanges &&
           newThumbBlob &&
           !existing.thumbnailDriveFileId &&
           isDriveAccessAvailable()
         ) {
-          // No old thumbnail on Drive to delete -> upload new thumbnail directly
           try {
             const thumbMime = newThumbBlob.type || 'image/jpeg';
             const session = await nc41ApiClient.createUploadSession({
@@ -2407,7 +2464,6 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
             set({ recentEdits: nextList });
             await webDarkroomStorage.saveRecentEdits(nextList);
           } catch {
-            // fallback to metadata-only update
             void nc41ApiClient
               .updatePhoto(existing.id, {
                 filmStock: snap.filmStock,
@@ -2425,6 +2481,87 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
             })
             .catch(() => {});
         }
+      }
+
+      showToast('Đã lưu tiến độ chỉnh sửa');
+      return true;
+    },
+
+    discardEditorChanges: async () => {
+      const snap = get().activeEditorSession;
+      if (!snap.hasImage || !snap.recentId || !snap.rawFileKey) return;
+
+      const baseline = snap.savedBaseline;
+      if (!baseline) {
+        set((s) => ({
+          activeEditorSession: {
+            ...s.activeEditorSession,
+            hasUnsavedThumbChanges: false,
+          },
+        }));
+        return;
+      }
+
+      if (baseline.lutAssetPath !== snap.lutAssetPath) {
+        await nc41WebEngine.setEditorLut(baseline.lutAssetPath);
+      }
+      nc41WebEngine.updateEditorParams(baseline.params);
+
+      if (!baseline.hasSavedVersion) {
+        const existing = get().recentEdits.find((r) => r.id === snap.recentId);
+        const thumbnailKey =
+          existing?.thumbnailKey ?? `thumb_${snap.recentId}.jpg`;
+        const fileBlob = await webDarkroomStorage.loadBinaryFile(
+          snap.rawFileKey
+        );
+        if (fileBlob) {
+          try {
+            const origThumb = await nc41WebEngine.renderThumbnail({
+              file: fileBlob,
+              fileName: snap.displayName,
+              lutAssetPath: baseline.lutAssetPath,
+              params: baseline.params,
+              maxEdge: 540,
+              halfSize: true,
+            });
+            await webDarkroomStorage.saveBinaryFile(thumbnailKey, origThumb);
+          } catch {
+            // ignore thumbnail fallback error
+          }
+        }
+        await upsertRecentEntry({
+          id: snap.recentId,
+          rawFileKey: snap.rawFileKey,
+          thumbnailKey,
+          displayName: snap.displayName,
+          exifSummary: snap.exifText,
+          megapixelsText: snap.megapixelsText,
+          filmStock: baseline.filmStock,
+          filmParams: baseline.params,
+          activeRecipeId: null,
+          source: existing?.source ?? PhotoSource.IMPORTED,
+          createdAt: existing?.createdAt,
+        });
+      }
+
+      set((s) => ({
+        activeEditorSession: {
+          ...s.activeEditorSession,
+          filmStock: baseline.filmStock,
+          lutAssetPath: baseline.lutAssetPath,
+          lutExpectsSrgb: baseline.lutExpectsSrgb,
+          activeRecipeId: baseline.activeRecipeId,
+          params: baseline.params,
+          hasUnsavedThumbChanges: false,
+        },
+      }));
+    },
+
+    leaveEditor: async () => {
+      const snap = get().activeEditorSession;
+      if (!snap.hasImage) return;
+      if (snap.hasUnsavedThumbChanges) {
+        await get().discardEditorChanges();
       }
     },
 

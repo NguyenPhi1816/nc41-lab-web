@@ -682,9 +682,26 @@ async function decodeRawWithWasm(
     };
 
     return { width, height, halfBuffer, info };
+  } catch (err) {
+    if (err instanceof WebAssembly.RuntimeError) {
+      // A WASM trap can leave Emscripten's stack/global state corrupted;
+      // drop the cached instance so the next decode starts clean.
+      wasmPromise = null;
+    }
+    throw err;
   } finally {
-    if (handle) mod._nc41_wasm_destroy(handle);
-    mod._free(pathPtr);
+    if (handle) {
+      try {
+        mod._nc41_wasm_destroy(handle);
+      } catch {
+        // ignore cleanup error after a WASM trap
+      }
+    }
+    try {
+      mod._free(pathPtr);
+    } catch {
+      // ignore cleanup error after a WASM trap
+    }
     try {
       mod.FS.unlink(vfsPath);
     } catch {
@@ -706,16 +723,29 @@ self.onmessage = async (event: MessageEvent<RawWorkerRequest>) => {
 
     if (STANDARD_IMAGE_EXTENSIONS.has(ext)) {
       result = await decodeStandardImage(file, fileName, halfSize);
+      console.info(
+        `[NC41 RawWorker] ${fileName}: standard image (${result.width}x${result.height}, isSrgbSource=${result.info.isSrgbSource})`
+      );
     } else {
       try {
         result = await decodeRawWithWasm(file, fileName, halfSize);
+        console.info(
+          `[NC41 RawWorker] ${fileName}: WASM RAW decoded (${result.width}x${result.height}, isSrgbSource=${result.info.isSrgbSource})`
+        );
       } catch (wasmErr) {
+        console.warn(
+          `[NC41 RawWorker] ${fileName}: WASM RAW decode failed, using embedded JPEG fallback:`,
+          wasmErr
+        );
         // Fallback: extract embedded JPEG preview + EXIF from .RAF / camera RAW
         result = await decodeRawEmbeddedPreviewFallback(
           file,
           fileName,
           halfSize,
           wasmErr
+        );
+        console.info(
+          `[NC41 RawWorker] ${fileName}: embedded JPEG fallback loaded (${result.width}x${result.height}, isSrgbSource=${result.info.isSrgbSource})`
         );
       }
     }

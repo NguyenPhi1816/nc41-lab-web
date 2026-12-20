@@ -183,11 +183,13 @@ export function LightroomSlider({
         setIsDragging(false);
         setDraftState(null);
       }}
-      className="relative flex h-6 w-full cursor-pointer touch-pan-y select-none items-center focus-visible:outline-none"
+      className={`relative flex w-full cursor-pointer touch-pan-y select-none items-center focus-visible:outline-none ${
+        compact ? 'h-7' : 'h-8'
+      }`}
     >
       <div
-        className="pointer-events-none relative mx-[7px] h-[2.5px] w-full overflow-hidden rounded-full"
-        style={{ background: gradient ?? '#2A2A2A' }}
+        className="pointer-events-none relative mx-[7px] h-[3px] w-full overflow-hidden rounded-full"
+        style={{ background: gradient ?? '#2B2B2B' }}
       >
         {!gradient && fillWidthPct > 0.2 && (
           <div
@@ -202,7 +204,7 @@ export function LightroomSlider({
 
       {zeroRatio > 0.02 && zeroRatio < 0.98 && (
         <div
-          className="pointer-events-none absolute top-1/2 h-2 w-px -translate-y-1/2 bg-white/40"
+          className="pointer-events-none absolute top-1/2 h-2.5 w-px -translate-y-1/2 bg-white/45"
           style={{
             left: `calc(${THUMB_PAD}px + ${zeroRatio} * (100% - ${THUMB_PAD * 2}px))`,
           }}
@@ -210,8 +212,10 @@ export function LightroomSlider({
       )}
 
       <div
-        className={`pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-black bg-white transition-transform duration-75 ${
-          isDragging ? 'h-4 w-4 scale-110' : 'h-3.5 w-3.5'
+        className={`pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-black bg-white transition-all duration-100 ${
+          isDragging
+            ? 'h-[18px] w-[18px] shadow-[0_0_0_5px_rgba(255,255,255,0.16)]'
+            : 'h-4 w-4 shadow-[0_1px_4px_rgba(0,0,0,0.65)]'
         }`}
         style={{
           left: `calc(${THUMB_PAD}px + ${ratio} * (100% - ${THUMB_PAD * 2}px))`,
@@ -222,14 +226,26 @@ export function LightroomSlider({
 
   if (compact) {
     return (
-      <div className="flex items-center gap-2.5">
-        <span className="shrink-0 text-xs text-[#9A9A9A]">{label}</span>
+      <div className="flex items-center gap-3">
+        <span
+          className={`shrink-0 text-xs transition-colors ${
+            isDragging || isModified
+              ? 'font-medium text-white'
+              : 'text-[#9A9A9A]'
+          }`}
+        >
+          {label}
+        </span>
         <div className="min-w-0 flex-1">{trackElement}</div>
         <button
           type="button"
           onClick={handleReadoutClick}
           onDoubleClick={resetToDefault}
-          className="font-mono-tech w-10 shrink-0 text-right text-xs tabular-nums text-[#D4D4D4]"
+          className={`font-mono-tech w-11 shrink-0 text-right text-xs tabular-nums transition-colors ${
+            isDragging || isModified
+              ? 'font-medium text-white'
+              : 'text-[#9A9A9A]'
+          }`}
           title="Nhấn đúp để đặt lại"
         >
           {display}
@@ -243,7 +259,9 @@ export function LightroomSlider({
       <div className="flex items-center justify-between gap-2">
         <span
           className={`truncate text-xs transition-colors ${
-            isModified ? 'font-medium text-white' : 'text-[#A3A3A3]'
+            isDragging || isModified
+              ? 'font-medium text-white'
+              : 'text-[#A3A3A3]'
           }`}
         >
           {label}
@@ -254,7 +272,9 @@ export function LightroomSlider({
           onClick={handleReadoutClick}
           onDoubleClick={resetToDefault}
           className={`font-mono-tech shrink-0 text-xs tabular-nums transition-colors ${
-            isModified ? 'font-medium text-white' : 'text-[#7A7A7A]'
+            isDragging || isModified
+              ? 'font-medium text-white'
+              : 'text-[#7A7A7A]'
           }`}
           title="Nhấn đúp để đặt lại"
         >

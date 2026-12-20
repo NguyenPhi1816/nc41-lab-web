@@ -16,6 +16,7 @@ import {
   useState,
 } from 'react';
 
+import { CustomColorRecipePanel } from './CustomColorRecipePanel';
 import { LightroomSlider } from './LightroomSlider';
 import { getFilmCanisterSrc } from '@/components/FilmCanister';
 import { RecipeToneBar } from '@/components/RecipeColorSwatch';
@@ -30,13 +31,18 @@ import { useAuthStore } from '@/store/useAuthStore';
 import { useDarkroomStore } from '@/store/useDarkroomStore';
 import type { ApiCommunityRecipe } from '@/types/api';
 import type { CustomRecipe } from '@/types/darkroom';
-import { FILM_STOCK_META, type FilmParams } from '@/types/film';
+import {
+  FILM_STOCK_META,
+  type FilmParams,
+  type FilmStockId,
+} from '@/types/film';
 
-export type PresetSubTab = 'SAVED' | 'COMMUNITY';
+export type PresetSubTab = 'SAVED' | 'COMMUNITY' | 'CUSTOM';
 
 interface ColorPresetsPanelProps {
   subTab: PresetSubTab;
   onSubTabChange: (tab: PresetSubTab) => void;
+  filmStock: FilmStockId;
   params: FilmParams;
   recipes: CustomRecipe[];
   activeRecipeId: string | null;
@@ -44,6 +50,9 @@ interface ColorPresetsPanelProps {
   onClearColorPreset: () => void;
   onApplySavedRecipe: (recipe: CustomRecipe) => void;
   onApplyCommunityRecipe: (recipe: ApiCommunityRecipe) => void;
+  onSelectFilmStock: (stockId: FilmStockId) => void;
+  onPreviewParams: (next: FilmParams) => void;
+  onCommitParams: (next: FilmParams) => void;
   onPreviewPresetAmount: (strength: number) => void;
   onCommitPresetAmount: (strength: number) => void;
 }
@@ -59,6 +68,7 @@ let cachedDefaultCommunityMeta: {
 export function ColorPresetsPanel({
   subTab,
   onSubTabChange,
+  filmStock,
   params,
   recipes,
   activeRecipeId,
@@ -66,6 +76,9 @@ export function ColorPresetsPanel({
   onClearColorPreset,
   onApplySavedRecipe,
   onApplyCommunityRecipe,
+  onSelectFilmStock,
+  onPreviewParams,
+  onCommitParams,
   onPreviewPresetAmount,
   onCommitPresetAmount,
 }: ColorPresetsPanelProps) {
@@ -282,17 +295,17 @@ export function ColorPresetsPanel({
   const amountPct = Math.round((params.lutStrength ?? 1) * 100);
 
   return (
-    <div className="flex flex-col gap-2">
-      {/* Slim Sub-Tab Row + Toggleable Search */}
+    <div className="flex flex-col gap-2.5">
+      {/* iOS-Style Segmented Sub-Tab Row + Toggleable Search */}
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-4">
+        <div className="inline-flex items-center rounded-full bg-white/[0.06] p-0.5">
           <button
             type="button"
             onClick={() => onSubTabChange('SAVED')}
-            className={`pb-0.5 text-xs transition-colors ${
+            className={`rounded-full px-3 py-1 text-xs transition-all active:scale-95 ${
               subTab === 'SAVED'
-                ? 'border-b border-white font-semibold text-white'
-                : 'text-[#8A8A8A] hover:text-white'
+                ? 'bg-white font-semibold text-black shadow-sm'
+                : 'text-[#9A9A9A] hover:text-white'
             }`}
           >
             Đã lưu{recipes.length > 0 ? ` (${recipes.length})` : ''}
@@ -301,43 +314,56 @@ export function ColorPresetsPanel({
           <button
             type="button"
             onClick={() => onSubTabChange('COMMUNITY')}
-            className={`pb-0.5 text-xs transition-colors ${
+            className={`rounded-full px-3 py-1 text-xs transition-all active:scale-95 ${
               subTab === 'COMMUNITY'
-                ? 'border-b border-white font-semibold text-white'
-                : 'text-[#8A8A8A] hover:text-white'
+                ? 'bg-white font-semibold text-black shadow-sm'
+                : 'text-[#9A9A9A] hover:text-white'
             }`}
           >
             Cộng đồng
           </button>
+          <button
+            type="button"
+            onClick={() => onSubTabChange('CUSTOM')}
+            className={`rounded-full px-3 py-1 text-xs transition-all active:scale-95 ${
+              subTab === 'CUSTOM'
+                ? 'bg-white font-semibold text-black shadow-sm'
+                : 'text-[#9A9A9A] hover:text-white'
+            }`}
+          >
+            Tùy chỉnh
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setSearchOpen((v) => {
-              if (v) setQuery('');
-              return !v;
-            });
-          }}
-          className={`flex h-7 w-7 items-center justify-center rounded-full transition-colors ${
-            searchOpen
-              ? 'bg-white/15 text-white'
-              : 'text-[#8A8A8A] hover:text-white'
-          }`}
-          aria-label="Tìm màu"
-        >
-          {searchOpen ? (
-            <X className="h-3.5 w-3.5" />
-          ) : (
-            <Search className="h-3.5 w-3.5" />
-          )}
-        </button>
+        {subTab !== 'CUSTOM' && (
+          <button
+            type="button"
+            onClick={() => {
+              setSearchOpen((v) => {
+                if (v) setQuery('');
+                return !v;
+              });
+            }}
+            className={`flex h-8 w-8 items-center justify-center rounded-full transition-all active:scale-90 ${
+              searchOpen
+                ? 'bg-white/15 text-white'
+                : 'bg-white/[0.06] text-[#9A9A9A] hover:text-white'
+            }`}
+            aria-label="Tìm màu"
+          >
+            {searchOpen ? (
+              <X className="h-3.5 w-3.5" />
+            ) : (
+              <Search className="h-3.5 w-3.5" />
+            )}
+          </button>
+        )}
       </div>
 
       {/* Expandable Search Input (hidden by default to keep UI calm) */}
-      {searchOpen && (
+      {subTab !== 'CUSTOM' && searchOpen && (
         <div className="relative">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#7A7A7A]" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#7A7A7A]" />
           <input
             type="text"
             value={query}
@@ -346,13 +372,13 @@ export function ColorPresetsPanel({
               subTab === 'SAVED' ? 'Tìm màu đã lưu...' : 'Tìm màu cộng đồng...'
             }
             autoFocus
-            className="h-8 w-full rounded-lg border border-[#242424] bg-[#0B0B0B] pl-8 pr-7 text-xs text-white placeholder-[#7A7A7A] outline-none focus:border-white/40"
+            className="h-9 w-full rounded-xl border border-white/10 bg-black/70 pl-9 pr-8 text-xs text-white placeholder-[#7A7A7A] outline-none transition-colors focus:border-white/35"
           />
           {query && (
             <button
               type="button"
               onClick={() => setQuery('')}
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-[#7A7A7A] hover:text-white"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#7A7A7A] hover:text-white"
               aria-label="Xóa tìm kiếm"
             >
               <X className="h-3.5 w-3.5" />
@@ -361,23 +387,31 @@ export function ColorPresetsPanel({
         </div>
       )}
 
-      {/* Horizontal Lightroom Preset Strip */}
-      {subTab === 'SAVED' ? (
+      {/* Horizontal Lightroom Preset Strip or Custom X-Processor Controls */}
+      {subTab === 'CUSTOM' ? (
+        <CustomColorRecipePanel
+          filmStock={filmStock}
+          params={params}
+          onSelectFilmStock={onSelectFilmStock}
+          onPreviewParams={onPreviewParams}
+          onCommitParams={onCommitParams}
+        />
+      ) : subTab === 'SAVED' ? (
         <div
           onScroll={handleCommunityScroll}
-          className="no-scrollbar flex items-start gap-2.5 overflow-x-auto pb-0.5 pt-0.5"
+          className="no-scrollbar flex snap-x snap-mandatory items-start gap-2.5 overflow-x-auto pb-0.5 pt-1"
         >
           {/* Original / None Tile */}
           <button
             type="button"
             onClick={onClearColorPreset}
-            className="flex w-[72px] shrink-0 flex-col items-center gap-1.5"
+            className="flex w-[72px] shrink-0 snap-start flex-col items-center gap-1.5 transition-transform active:scale-95"
           >
             <div
-              className={`flex h-[68px] w-[68px] items-center justify-center rounded-xl border bg-[#0B0B0B] transition-colors ${
+              className={`flex h-[68px] w-[68px] items-center justify-center rounded-2xl border bg-[#0B0B0B] transition-all ${
                 !isRecipeEnabled
-                  ? 'border-white text-white'
-                  : 'border-[#242424] text-[#7A7A7A]'
+                  ? 'border-white text-white ring-2 ring-white/25'
+                  : 'border-white/10 text-[#7A7A7A]'
               }`}
             >
               <Ban className="h-5 w-5" />
@@ -416,11 +450,13 @@ export function ColorPresetsPanel({
                   key={recipe.id}
                   type="button"
                   onClick={() => onApplySavedRecipe(recipe)}
-                  className="flex w-[72px] shrink-0 flex-col items-center gap-1.5"
+                  className="flex w-[72px] shrink-0 snap-start flex-col items-center gap-1.5 transition-transform active:scale-95"
                 >
                   <div
-                    className={`relative flex h-[68px] w-[68px] flex-col items-center justify-center overflow-hidden rounded-xl border bg-[#0B0B0B] p-1.5 transition-colors ${
-                      isActive ? 'border-white' : 'border-[#242424]'
+                    className={`relative flex h-[68px] w-[68px] flex-col items-center justify-center overflow-hidden rounded-2xl border bg-[#0B0B0B] p-1.5 transition-all ${
+                      isActive
+                        ? 'border-white ring-2 ring-white/25'
+                        : 'border-white/10'
                     }`}
                   >
                     <img
@@ -484,19 +520,19 @@ export function ColorPresetsPanel({
       ) : (
         <div
           onScroll={handleCommunityScroll}
-          className="no-scrollbar flex items-start gap-2.5 overflow-x-auto pb-0.5 pt-0.5"
+          className="no-scrollbar flex snap-x snap-mandatory items-start gap-2.5 overflow-x-auto pb-0.5 pt-1"
         >
           {/* Original / None Tile */}
           <button
             type="button"
             onClick={onClearColorPreset}
-            className="flex w-[72px] shrink-0 flex-col items-center gap-1.5"
+            className="flex w-[72px] shrink-0 snap-start flex-col items-center gap-1.5 transition-transform active:scale-95"
           >
             <div
-              className={`flex h-[68px] w-[68px] items-center justify-center rounded-xl border bg-[#0B0B0B] transition-colors ${
+              className={`flex h-[68px] w-[68px] items-center justify-center rounded-2xl border bg-[#0B0B0B] transition-all ${
                 !isRecipeEnabled
-                  ? 'border-white text-white'
-                  : 'border-[#242424] text-[#7A7A7A]'
+                  ? 'border-white text-white ring-2 ring-white/25'
+                  : 'border-white/10 text-[#7A7A7A]'
               }`}
             >
               <Ban className="h-5 w-5" />
@@ -539,11 +575,13 @@ export function ColorPresetsPanel({
                         onApplyCommunityRecipe(item);
                       }
                     }}
-                    className="flex w-[72px] shrink-0 cursor-pointer flex-col items-center gap-1.5"
+                    className="flex w-[72px] shrink-0 snap-start cursor-pointer flex-col items-center gap-1.5 transition-transform active:scale-95"
                   >
                     <div
-                      className={`relative flex h-[68px] w-[68px] items-center justify-center overflow-hidden rounded-xl border bg-[#0B0B0B] transition-colors ${
-                        isActive ? 'border-white' : 'border-[#242424]'
+                      className={`relative flex h-[68px] w-[68px] items-center justify-center overflow-hidden rounded-2xl border bg-[#0B0B0B] transition-all ${
+                        isActive
+                          ? 'border-white ring-2 ring-white/25'
+                          : 'border-white/10'
                       }`}
                     >
                       {previewSrc ? (

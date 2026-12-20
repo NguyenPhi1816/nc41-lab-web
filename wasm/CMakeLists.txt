@@ -40,7 +40,7 @@ target_include_directories(libraw_static PUBLIC
     "${LIBRAW_DIR}"
     "${LIBRAW_DIR}/libraw"
 )
-target_compile_definitions(libraw_static PRIVATE
+target_compile_definitions(libraw_static PUBLIC
     LIBRAW_NODLL
     LIBRAW_NOTHREADS
     NO_JASPER
@@ -49,6 +49,7 @@ target_compile_definitions(libraw_static PRIVATE
 target_compile_features(libraw_static PRIVATE cxx_std_17)
 target_compile_options(libraw_static PRIVATE
     -O3
+    -fexceptions
     -Wno-deprecated-declarations
     -Wno-narrowing
     -Wno-format-security
@@ -83,6 +84,8 @@ target_link_options(nc41_raw PRIVATE
     -sEXPORT_ES6=1
     -sEXPORT_NAME=createNc41Wasm
     -sENVIRONMENT=worker
+    -sSTACK_SIZE=8388608
+    -sINITIAL_MEMORY=134217728
     -sALLOW_MEMORY_GROWTH=1
     -sMAXIMUM_MEMORY=2147483648
     -sFILESYSTEM=1

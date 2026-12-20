@@ -63,15 +63,15 @@ export function EditorAdjustmentPanels({
   // =========================================================================
   if (tool === 'LIGHT') {
     return (
-      <div className="flex flex-col gap-0.5">
-        <div className="mb-1 flex justify-end">
+      <div className="flex flex-col gap-1">
+        <div className="mb-0.5 flex justify-end">
           <button
             type="button"
             disabled={!hasImage}
             onClick={onAutoLight}
-            className="flex items-center gap-1 rounded-full border border-[#2B2B2B] bg-[#1A1A1A] px-2.5 py-1 text-xs font-medium text-white active:bg-[#262626] disabled:opacity-40"
+            className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.07] px-3 py-1 text-xs font-medium text-white transition-all hover:bg-white/[0.12] active:scale-95 disabled:opacity-40"
           >
-            <Wand2 className="h-3 w-3" />
+            <Wand2 className="h-3.5 w-3.5 text-[#E5A93C]" />
             <span>Tự động</span>
           </button>
         </div>
@@ -179,16 +179,16 @@ export function EditorAdjustmentPanels({
     };
 
     return (
-      <div className="flex flex-col gap-1.5">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
+      <div className="flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="inline-flex items-center rounded-full bg-white/[0.06] p-0.5">
             <button
               type="button"
               onClick={() => setColorMixOpen(false)}
-              className={`pb-0.5 text-xs transition-colors ${
+              className={`rounded-full px-3 py-1 text-xs transition-all active:scale-95 ${
                 !colorMixOpen
-                  ? 'border-b border-white font-semibold text-white'
-                  : 'text-[#8A8A8A] hover:text-white'
+                  ? 'bg-white font-semibold text-black shadow-sm'
+                  : 'text-[#9A9A9A] hover:text-white'
               }`}
             >
               Cơ bản
@@ -196,23 +196,31 @@ export function EditorAdjustmentPanels({
             <button
               type="button"
               onClick={() => setColorMixOpen(true)}
-              className={`pb-0.5 text-xs transition-colors ${
+              className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs transition-all active:scale-95 ${
                 colorMixOpen
-                  ? 'border-b border-white font-semibold text-white'
-                  : 'text-[#8A8A8A] hover:text-white'
+                  ? 'bg-white font-semibold text-black shadow-sm'
+                  : 'text-[#9A9A9A] hover:text-white'
               }`}
             >
-              HSL{hslModCount > 0 ? ` (${hslModCount})` : ''}
+              <span>HSL</span>
+              {hslModCount > 0 && (
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    colorMixOpen ? 'bg-black' : 'bg-[#E5A93C]'
+                  }`}
+                  aria-hidden="true"
+                />
+              )}
             </button>
           </div>
 
           <button
             type="button"
             onClick={() => onCommitLr({ bw: !lr.bw })}
-            className={`rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors ${
+            className={`rounded-full px-3 py-1 text-xs transition-all active:scale-95 ${
               lr.bw
-                ? 'bg-white font-semibold text-black'
-                : 'border border-[#2A2A2A] text-[#A3A3A3] hover:text-white'
+                ? 'bg-white font-semibold text-black shadow-sm'
+                : 'bg-white/[0.07] font-medium text-[#A3A3A3] hover:text-white'
             }`}
           >
             B&amp;W
@@ -220,8 +228,8 @@ export function EditorAdjustmentPanels({
         </div>
 
         {colorMixOpen ? (
-          <div className="flex flex-col gap-1">
-            <div className="grid grid-cols-8 py-1">
+          <div className="flex flex-col gap-1.5">
+            <div className="grid grid-cols-8 rounded-2xl bg-white/[0.04] px-1.5 py-2">
               {ORDERED_HSL_BANDS.map((band) => {
                 const ch = lr.hsl[band.id];
                 const edited =
@@ -235,20 +243,20 @@ export function EditorAdjustmentPanels({
                     key={band.id}
                     type="button"
                     onClick={() => setActiveHslBand(band.id)}
-                    className="flex flex-col items-center gap-1 py-0.5"
+                    className="flex flex-col items-center gap-1.5 py-0.5 transition-transform active:scale-90"
                     aria-label={band.label}
                   >
                     <span
-                      className={`h-5 w-5 rounded-full transition-transform ${
+                      className={`h-6 w-6 rounded-full transition-all ${
                         selected
-                          ? 'scale-115 ring-2 ring-white ring-offset-2 ring-offset-[#111111]'
-                          : 'opacity-80'
+                          ? 'scale-110 ring-2 ring-white ring-offset-2 ring-offset-[#161616]'
+                          : 'opacity-80 hover:opacity-100'
                       }`}
                       style={{ backgroundColor: band.swatch }}
                     />
                     <span
-                      className={`h-1 w-1 rounded-full ${
-                        edited ? 'bg-white' : 'bg-transparent'
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        edited ? 'bg-[#E5A93C]' : 'bg-transparent'
                       }`}
                     />
                   </button>
@@ -257,8 +265,8 @@ export function EditorAdjustmentPanels({
             </div>
 
             {bandModified && (
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-[#8A8A8A]">
+              <div className="flex items-center justify-between px-0.5">
+                <span className="text-xs font-medium text-[#A3A3A3]">
                   {activeBandMeta.label}
                 </span>
                 <button
@@ -266,9 +274,10 @@ export function EditorAdjustmentPanels({
                   onClick={() =>
                     patchHslBand('commit', { hue: 0, sat: 0, lum: 0 })
                   }
-                  className="text-xs text-[#8A8A8A] hover:text-white"
+                  className="flex items-center gap-1 rounded-full px-2 py-0.5 text-xs text-[#9A9A9A] transition-colors hover:text-white active:scale-95"
                 >
-                  Đặt lại màu này
+                  <RotateCcw className="h-3 w-3" />
+                  <span>Đặt lại màu này</span>
                 </button>
               </div>
             )}
@@ -308,7 +317,7 @@ export function EditorAdjustmentPanels({
             />
           </div>
         ) : (
-          <div className="flex flex-col gap-0.5">
+          <div className="flex flex-col gap-1">
             <LightroomSlider
               label="Nhiệt độ"
               value={lr.temp}
@@ -366,7 +375,7 @@ export function EditorAdjustmentPanels({
   // =========================================================================
   if (tool === 'EFFECTS') {
     return (
-      <div className="flex flex-col gap-0.5">
+      <div className="flex flex-col gap-1">
         <LightroomSlider
           label="Kết cấu"
           value={lr.texture}
@@ -455,7 +464,7 @@ export function EditorAdjustmentPanels({
   // =========================================================================
   if (tool === 'DETAIL') {
     return (
-      <div className="flex flex-col gap-0.5">
+      <div className="flex flex-col gap-1">
         <LightroomSlider
           label="Làm nét"
           value={lr.sharpening}
@@ -534,8 +543,8 @@ export function EditorAdjustmentPanels({
   };
 
   return (
-    <div className="flex flex-col gap-2.5">
-      <div className="no-scrollbar flex gap-1.5 overflow-x-auto">
+    <div className="flex flex-col gap-3">
+      <div className="no-scrollbar flex snap-x snap-mandatory gap-1.5 overflow-x-auto py-0.5">
         {CROP_ASPECT_OPTIONS.map((opt) => {
           const active = currentAspect === opt.value;
           return (
@@ -543,10 +552,10 @@ export function EditorAdjustmentPanels({
               key={opt.value}
               type="button"
               onClick={() => handleSelectAspect(opt.value)}
-              className={`font-mono-tech min-w-[46px] shrink-0 rounded-lg px-2.5 py-1.5 text-xs transition-colors ${
+              className={`font-mono-tech min-w-[50px] shrink-0 snap-start rounded-full px-3 py-1.5 text-xs transition-all active:scale-95 ${
                 active
-                  ? 'bg-white font-semibold text-black'
-                  : 'bg-[#1A1A1A] text-[#A3A3A3] hover:text-white'
+                  ? 'bg-white font-semibold text-black shadow-sm'
+                  : 'bg-white/[0.07] text-[#A3A3A3] hover:text-white'
               }`}
             >
               {opt.label}
@@ -572,7 +581,7 @@ export function EditorAdjustmentPanels({
         <button
           type="button"
           onClick={() => handleRotate90(270)}
-          className="flex h-9 items-center justify-center rounded-lg bg-[#1A1A1A] text-[#D4D4D4] active:bg-[#262626]"
+          className="flex h-10 items-center justify-center rounded-2xl bg-white/[0.07] text-[#E5E5E5] transition-all hover:bg-white/[0.12] active:scale-95"
           aria-label="Xoay trái 90 độ"
           title="Xoay trái 90°"
         >
@@ -582,7 +591,7 @@ export function EditorAdjustmentPanels({
         <button
           type="button"
           onClick={() => handleRotate90(90)}
-          className="flex h-9 items-center justify-center rounded-lg bg-[#1A1A1A] text-[#D4D4D4] active:bg-[#262626]"
+          className="flex h-10 items-center justify-center rounded-2xl bg-white/[0.07] text-[#E5E5E5] transition-all hover:bg-white/[0.12] active:scale-95"
           aria-label="Xoay phải 90 độ"
           title="Xoay phải 90°"
         >
@@ -592,10 +601,10 @@ export function EditorAdjustmentPanels({
         <button
           type="button"
           onClick={() => onCommitLr({ flipH: !lr.flipH })}
-          className={`flex h-9 items-center justify-center rounded-lg transition-colors ${
+          className={`flex h-10 items-center justify-center rounded-2xl transition-all active:scale-95 ${
             lr.flipH
-              ? 'bg-white text-black'
-              : 'bg-[#1A1A1A] text-[#D4D4D4] active:bg-[#262626]'
+              ? 'bg-white text-black shadow-sm'
+              : 'bg-white/[0.07] text-[#E5E5E5] hover:bg-white/[0.12]'
           }`}
           aria-label="Lật ngang"
           title="Lật ngang"
@@ -606,10 +615,10 @@ export function EditorAdjustmentPanels({
         <button
           type="button"
           onClick={() => onCommitLr({ flipV: !lr.flipV })}
-          className={`flex h-9 items-center justify-center rounded-lg transition-colors ${
+          className={`flex h-10 items-center justify-center rounded-2xl transition-all active:scale-95 ${
             lr.flipV
-              ? 'bg-white text-black'
-              : 'bg-[#1A1A1A] text-[#D4D4D4] active:bg-[#262626]'
+              ? 'bg-white text-black shadow-sm'
+              : 'bg-white/[0.07] text-[#E5E5E5] hover:bg-white/[0.12]'
           }`}
           aria-label="Lật dọc"
           title="Lật dọc"
