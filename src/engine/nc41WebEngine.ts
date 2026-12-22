@@ -102,14 +102,18 @@ class Nc41WebEngine implements INc41WebEngine {
   }
 
   async exportJpeg(options: WebExportOptions): Promise<Blob> {
-    let decoded: DecodedRawBuffer | null = await rawDecoderClient.decodeFile(
-      options.file,
-      options.fileName,
-      false
-    );
-    const lut = options.lutAssetPath
-      ? await fetchAndParseCubeLut(options.lutAssetPath)
-      : null;
+    // Free any lingering preview WASM heap before starting full-resolution decode
+    rawDecoderClient.dispose();
+    const lutPromise = options.lutAssetPath
+      ? fetchAndParseCubeLut(options.lutAssetPath)
+      : Promise.resolve(null);
+    let decoded: DecodedRawBuffer | null =
+      await rawDecoderClient.decodeFileOneShot(
+        options.file,
+        options.fileName,
+        false
+      );
+    const lut = await lutPromise;
     const params: FilmParams = {
       ...DEFAULT_FILM_PARAMS,
       ...options.params,

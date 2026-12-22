@@ -64,6 +64,58 @@ class RawDecoderClient {
     });
   }
 
+  /**
+   * Decodes in a dedicated worker and terminates it immediately afterward so
+   * Emscripten's grown LibRaw WASM heap (often 400-700 MB for full RAW) is
+   * freed before WebGL2 allocates export textures on iOS Safari.
+   */
+  decodeFileOneShot(
+    file: Blob,
+    fileName: string,
+    halfSize = false
+  ): Promise<DecodedRawBuffer> {
+    const id = this.nextId++;
+    const worker = new Worker(new URL('./rawWorker.ts', import.meta.url), {
+      type: 'module',
+    });
+
+    return new Promise<DecodedRawBuffer>((resolve, reject) => {
+      let settled = false;
+      const finish = (cb: () => void) => {
+        if (settled) return;
+        settled = true;
+        worker.terminate();
+        cb();
+      };
+
+      worker.onmessage = (event: MessageEvent<RawWorkerResponse>) => {
+        const msg = event.data;
+        if (msg.id !== id) return;
+        if (msg.ok) {
+          finish(() =>
+            resolve({
+              width: msg.width,
+              height: msg.height,
+              halfBuffer: new Uint16Array(msg.halfBuffer),
+              info: msg.info,
+            })
+          );
+        } else {
+          finish(() => reject(new Error(msg.error)));
+        }
+      };
+
+      worker.onerror = (err) => {
+        finish(() =>
+          reject(new Error(err.message || 'RAW decoder worker crashed'))
+        );
+      };
+
+      const request: RawWorkerRequest = { id, file, fileName, halfSize };
+      worker.postMessage(request);
+    });
+  }
+
   dispose(): void {
     this.worker?.terminate();
     this.worker = null;

@@ -644,9 +644,10 @@ async function decodeRawWithWasm(
   const mod = await getWasmModule();
   const ext = getExtension(fileName) || 'raw';
   const vfsPath = `/tmp/nc41_in_${Date.now()}.${ext}`;
-  const bytes = new Uint8Array(await file.arrayBuffer());
-
+  let bytes: Uint8Array | null = new Uint8Array(await file.arrayBuffer());
   mod.FS.writeFile(vfsPath, bytes);
+  // Drop JS copy before LibRaw allocates its full-resolution decode buffers
+  bytes = null;
   const pathPtr = allocCString(mod, vfsPath);
   let handle = 0;
 

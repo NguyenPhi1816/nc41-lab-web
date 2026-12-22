@@ -1,6 +1,6 @@
 import type { ParsedCubeLut } from './cubeLutParser';
 import type { DecodedRawBuffer } from './rawDecoder.types';
-import { encodeRgbaToJpegWasm } from './wasmJpegEncoder';
+import { StreamingJpegEncoder } from './streamingJpegEncoder';
 import {
   bindFilmParamsUniforms,
   computeFrameGeometry,
@@ -19,7 +19,7 @@ export interface OffscreenWebExportOptions {
   onTextureUploaded?: () => void;
 }
 
-const EXPORT_TILE_SIZE = 1024;
+const EXPORT_STRIP_HEIGHT = 64;
 const THUMBNAIL_FAST_PATH_MAX_EDGE = 1024;
 const JPEG_DATA_URL_PREFIX = 'data:image/jpeg;base64,';
 
@@ -150,9 +150,10 @@ function disposeWebGLResources(
  * Renders a decoded RGBA16F buffer through the WebGL2 Film pipeline offscreen
  * and returns a JPEG Blob.
  *
- * - Full-resolution exports use tiled WebGL2 rendering (1024x1024 tiles + readPixels)
- *   followed by a one-shot MozJPEG WebAssembly Worker, bypassing iOS Safari's
- *   16.77 MP canvas cap and keeping full resolution & quality across devices.
+ * - Full-resolution exports stream 64-row WebGL2 strips directly into
+ *   StreamingJpegEncoder (baseline 4:4:4), keeping peak RAM low (< 2 MB encoder
+ *   overhead, no full-frame RGBA8 copy, no WASM heap bloat) and bypassing
+ *   iOS Safari's 16.77 MP canvas limit at full native resolution.
  * - Small thumbnails (<= 1024 px) use a fast single-pass canvas encode.
  */
 export async function exportJpegWithWebGL2(
@@ -219,8 +220,6 @@ export async function exportJpegWithWebGL2(
   const fitY = srcAspect > dstAspect ? 1 : dstAspect / srcAspect;
 
   let lutTex: WebGLTexture | null = null;
-  let glDisposed = false;
-  let fullRgba: Uint8Array | null = null;
 
   try {
     gl.bindTexture(gl.TEXTURE_2D, imageTex);
@@ -291,15 +290,14 @@ export async function exportJpegWithWebGL2(
       return blob;
     }
 
-    // Tiled full-resolution render: keep WebGL drawing buffer tiny (<= 1024x1024)
-    const tileCanvasW = Math.min(EXPORT_TILE_SIZE, outW);
-    const tileCanvasH = Math.min(EXPORT_TILE_SIZE, outH);
-    canvas.width = tileCanvasW;
-    canvas.height = tileCanvasH;
+    // Stream 64-row strips directly into StreamingJpegEncoder (~1.6 MB scratch for 26 MP)
+    const stripCanvasH = Math.min(EXPORT_STRIP_HEIGHT, outH);
+    canvas.width = outW;
+    canvas.height = stripCanvasH;
 
-    if (gl.drawingBufferWidth < tileCanvasW || gl.drawingBufferHeight < tileCanvasH) {
+    if (gl.drawingBufferWidth < outW || gl.drawingBufferHeight < stripCanvasH) {
       throw new Error(
-        `WebGL2 tile buffer too small (${gl.drawingBufferWidth}x${gl.drawingBufferHeight})`
+        `WebGL2 strip buffer too small (${gl.drawingBufferWidth}x${gl.drawingBufferHeight}, need ${outW}x${stripCanvasH})`
       );
     }
 
@@ -307,71 +305,57 @@ export async function exportJpegWithWebGL2(
     gl.uniform2f(uniforms.uScale, 1, 1);
     gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
 
-    fullRgba = new Uint8Array(outW * outH * 4);
-    const tileReadBuf = new Uint8Array(tileCanvasW * tileCanvasH * 4);
-    const tileQuad = new Float32Array(16);
+    const encoder = new StreamingJpegEncoder(outW, outH, quality);
+    const stripReadBuf = new Uint8Array(outW * stripCanvasH * 4);
+    const stripQuad = new Float32Array(16);
 
     const visW = 1 / (fitX * zoom);
     const visH = 1 / (fitY * zoom);
-    const baseU = 0.5 - visW / 2;
+    const u0 = 0.5 - visW / 2;
+    const u1 = u0 + visW;
     const baseV = 0.5 - visH / 2;
 
-    for (let tileY = 0; tileY < outH; tileY += tileCanvasH) {
-      const tileH = Math.min(tileCanvasH, outH - tileY);
-      const v0 = baseV + (tileY / outH) * visH;
-      const v1 = baseV + ((tileY + tileH) / outH) * visH;
+    for (let stripY = 0; stripY < outH; stripY += stripCanvasH) {
+      if (gl.isContextLost()) {
+        throw new Error(
+          `WebGL2 context lost during strip export at y=${stripY}`
+        );
+      }
 
-      for (let tileX = 0; tileX < outW; tileX += tileCanvasW) {
-        if (gl.isContextLost()) {
-          throw new Error(
-            `WebGL2 context lost during tiled export at (${tileX}, ${tileY})`
-          );
-        }
+      const stripH = Math.min(stripCanvasH, outH - stripY);
+      const v0 = baseV + (stripY / outH) * visH;
+      const v1 = baseV + ((stripY + stripH) / outH) * visH;
 
-        const tileW = Math.min(tileCanvasW, outW - tileX);
-        const u0 = baseU + (tileX / outW) * visW;
-        const u1 = baseU + ((tileX + tileW) / outW) * visW;
+      // Flip quad V vertically so GL readPixels (bottom-up) arrives in exact top-down order
+      stripQuad[0] = -1; stripQuad[1] = -1; stripQuad[2] = u0; stripQuad[3] = v0;
+      stripQuad[4] =  1; stripQuad[5] = -1; stripQuad[6] = u1; stripQuad[7] = v0;
+      stripQuad[8] = -1; stripQuad[9] =  1; stripQuad[10] = u0; stripQuad[11] = v1;
+      stripQuad[12] = 1; stripQuad[13] =  1; stripQuad[14] = u1; stripQuad[15] = v1;
 
-        // GL bottom (y=-1) maps to v1; GL top (y=+1) maps to v0
-        tileQuad[0] = -1; tileQuad[1] = -1; tileQuad[2] = u0; tileQuad[3] = v1;
-        tileQuad[4] =  1; tileQuad[5] = -1; tileQuad[6] = u1; tileQuad[7] = v1;
-        tileQuad[8] = -1; tileQuad[9] =  1; tileQuad[10] = u0; tileQuad[11] = v0;
-        tileQuad[12] = 1; tileQuad[13] =  1; tileQuad[14] = u1; tileQuad[15] = v0;
+      gl.bufferData(gl.ARRAY_BUFFER, stripQuad, gl.DYNAMIC_DRAW);
+      gl.viewport(0, 0, outW, stripH);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-        gl.bufferData(gl.ARRAY_BUFFER, tileQuad, gl.DYNAMIC_DRAW);
-        gl.viewport(0, 0, tileW, tileH);
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      const byteLen = outW * stripH * 4;
+      const readSlice = stripReadBuf.subarray(0, byteLen);
+      gl.readPixels(0, 0, outW, stripH, gl.RGBA, gl.UNSIGNED_BYTE, readSlice);
 
-        const byteLen = tileW * tileH * 4;
-        const readSlice = tileReadBuf.subarray(0, byteLen);
-        gl.readPixels(0, 0, tileW, tileH, gl.RGBA, gl.UNSIGNED_BYTE, readSlice);
+      if (gl.isContextLost()) {
+        throw new Error(
+          `WebGL2 context lost after readPixels at y=${stripY}`
+        );
+      }
 
-        if (gl.isContextLost()) {
-          throw new Error(
-            `WebGL2 context lost after readPixels at (${tileX}, ${tileY})`
-          );
-        }
+      encoder.pushRgbaStrip(readSlice, stripH);
 
-        // Flip tile rows vertically from GL bottom-up to image top-down
-        const rowBytes = tileW * 4;
-        for (let localY = 0; localY < tileH; localY++) {
-          const srcRow = tileH - 1 - localY;
-          const srcStart = srcRow * rowBytes;
-          const dstStart = ((tileY + localY) * outW + tileX) * 4;
-          fullRgba.set(
-            readSlice.subarray(srcStart, srcStart + rowBytes),
-            dstStart
-          );
-        }
+      // Yield periodically so iOS Safari keeps UI alive and avoids watchdog kills
+      if ((stripY / stripCanvasH) % 2 === 1) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
       }
     }
-  } finally {
-    if (!glDisposed) {
-      disposeWebGLResources(gl, canvas, { imageTex, lutTex, vao, vbo, program });
-      glDisposed = true;
-    }
-  }
 
-  // GPU textures and WebGL2 context are already released before spinning up MozJPEG WASM
-  return encodeRgbaToJpegWasm(fullRgba, outW, outH, quality);
+    return encoder.finish();
+  } finally {
+    disposeWebGLResources(gl, canvas, { imageTex, lutTex, vao, vbo, program });
+  }
 }
