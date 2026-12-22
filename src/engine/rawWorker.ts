@@ -522,13 +522,25 @@ async function decodeStandardImage(
   const srcWidth = bitmap.width;
   const srcHeight = bitmap.height;
 
-  // Keep preview within 2048px (and full export within 4096px) to stay safely
-  // below iOS Safari's 16MP OffscreenCanvas cap and mobile GPU MAX_TEXTURE_SIZE.
-  const maxEdge = halfSize ? 2048 : 4096;
+  const ios =
+    typeof navigator !== 'undefined' &&
+    (/iPad|iPhone|iPod/.test(navigator.userAgent || '') ||
+      (/Macintosh/.test(navigator.userAgent || '') &&
+        (navigator.maxTouchPoints ?? 0) > 1));
+
+  // Keep preview within 2048px; on full export keep native resolution on
+  // desktop/Android while staying safely under iOS Safari's 16MP OffscreenCanvas cap.
+  const maxEdge = halfSize ? 2048 : ios ? 4096 : 16384;
   const longest = Math.max(srcWidth, srcHeight);
-  const scale = longest > maxEdge ? maxEdge / longest : 1;
-  const width = Math.max(1, Math.round(srcWidth * scale));
-  const height = Math.max(1, Math.round(srcHeight * scale));
+  const edgeScale = longest > maxEdge ? maxEdge / longest : 1;
+  let width = Math.max(1, Math.round(srcWidth * edgeScale));
+  let height = Math.max(1, Math.round(srcHeight * edgeScale));
+
+  if (ios && width * height > 16_000_000) {
+    const areaScale = Math.sqrt(16_000_000 / (width * height));
+    width = Math.max(1, Math.floor(width * areaScale));
+    height = Math.max(1, Math.floor(height * areaScale));
+  }
 
   const canvas = new OffscreenCanvas(width, height);
   const ctx = canvas.getContext('2d');
@@ -540,6 +552,8 @@ async function decodeStandardImage(
   bitmap.close();
 
   const imgData = ctx.getImageData(0, 0, width, height);
+  canvas.width = 0;
+  canvas.height = 0;
   const converted = convertRgba8ToLinearHalf(imgData.data, width, height);
 
   const cameraModel = exifOverride?.cameraModel ?? '';

@@ -75,13 +75,6 @@ const TOOL_DOCK_ITEMS: {
   { id: 'CROP', label: 'Cắt', panelTitle: 'Cắt & Xoay', icon: Crop },
 ];
 
-const EXPORT_QUALITY_OPTIONS: { value: number; label: string; desc: string }[] =
-  [
-    { value: 0.95, label: 'Cao (95%)', desc: 'Chi tiết tối đa' },
-    { value: 0.88, label: 'Chuẩn (88%)', desc: 'Cân bằng' },
-    { value: 0.78, label: 'Nhẹ (78%)', desc: 'Chia sẻ nhanh' },
-  ];
-
 export function EditorPage() {
   const navigate = useNavigate();
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -169,8 +162,6 @@ export function EditorPage() {
   // Clean Sheets & Popover Menu
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [importSheetOpen, setImportSheetOpen] = useState(false);
-  const [exportSheetOpen, setExportSheetOpen] = useState(false);
-  const [exportQuality, setExportQuality] = useState(0.95);
 
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const longPressTimerRef = useRef<number | null>(null);
@@ -787,7 +778,13 @@ export function EditorPage() {
           <button
             type="button"
             disabled={!session.hasImage}
-            onClick={() => setExportSheetOpen(true)}
+            onClick={() => {
+              void exportEditorFullRes(
+                params.recipeEnabled === false
+                  ? 'Lightroom'
+                  : (activeCommunityRecipe?.name ?? activeRecipe?.name ?? null)
+              );
+            }}
             className="flex h-8 items-center gap-1.5 rounded-full bg-white px-3 text-xs font-semibold text-black shadow-sm transition-all active:scale-95 active:opacity-90 disabled:bg-[#1A1A1A] disabled:text-[#555555]"
           >
             <Download className="h-3.5 w-3.5" />
@@ -1121,60 +1118,7 @@ export function EditorPage() {
         </div>
       </BottomSheet>
 
-      {/* 6. Clean Photo Export Sheet */}
-      <BottomSheet
-        open={exportSheetOpen}
-        onClose={() => setExportSheetOpen(false)}
-        title="Xuất ảnh"
-      >
-        <div className="flex flex-col gap-4">
-          <div className="grid grid-cols-3 gap-2">
-            {EXPORT_QUALITY_OPTIONS.map((opt) => {
-              const selected = exportQuality === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setExportQuality(opt.value)}
-                  className={`flex flex-col items-start gap-0.5 rounded-xl border p-2.5 text-left transition-colors ${
-                    selected
-                      ? 'border-white bg-white text-black'
-                      : 'border-[#242424] bg-[#111111] text-white'
-                  }`}
-                >
-                  <span className="text-xs font-semibold">{opt.label}</span>
-                  <span
-                    className={`text-xs ${
-                      selected ? 'text-black/70' : 'text-[#8A8A8A]'
-                    }`}
-                  >
-                    {opt.desc}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              setExportSheetOpen(false);
-              void exportEditorFullRes(
-                params.recipeEnabled === false
-                  ? 'Lightroom'
-                  : (activeCommunityRecipe?.name ?? activeRecipe?.name ?? null),
-                exportQuality
-              );
-            }}
-            className="flex items-center justify-center gap-2 rounded-xl bg-white py-3.5 text-sm font-semibold text-black active:opacity-90"
-          >
-            <Download className="h-4 w-4" />
-            <span>Lưu ảnh JPEG</span>
-          </button>
-        </div>
-      </BottomSheet>
-
-      {/* 7. Import Source Sheet */}
+      {/* 6. Import Source Sheet */}
       <BottomSheet
         open={importSheetOpen}
         onClose={() => setImportSheetOpen(false)}

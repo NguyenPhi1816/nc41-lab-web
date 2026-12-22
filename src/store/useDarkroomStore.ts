@@ -2565,7 +2565,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
       }
     },
 
-    exportEditorFullRes: async (savedRecipeLabel = null, quality = 0.94) => {
+    exportEditorFullRes: async (savedRecipeLabel = null, quality = 1) => {
       const snap = get().activeEditorSession;
       if (!snap.hasImage || !snap.rawFileKey) return;
 
@@ -2974,7 +2974,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
             fileName: photo.displayName,
             lutAssetPath: lut?.assetPath ?? null,
             params: { ...photo.params, showOriginal: false },
-            quality: 0.92,
+            quality: 1,
           });
           const filename = buildExportFilename(
             photo.displayName,
@@ -3018,7 +3018,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
             fileName: photo.displayName,
             lutAssetPath: lut?.assetPath ?? null,
             params: { ...photo.params, showOriginal: false },
-            quality: 0.94,
+            quality: 1,
           });
           const filename = buildExportFilename(
             photo.displayName,

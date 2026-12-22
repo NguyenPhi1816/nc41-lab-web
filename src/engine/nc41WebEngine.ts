@@ -102,7 +102,7 @@ class Nc41WebEngine implements INc41WebEngine {
   }
 
   async exportJpeg(options: WebExportOptions): Promise<Blob> {
-    const decoded = await rawDecoderClient.decodeFile(
+    let decoded: DecodedRawBuffer | null = await rawDecoderClient.decodeFile(
       options.file,
       options.fileName,
       false
@@ -116,9 +116,12 @@ class Nc41WebEngine implements INc41WebEngine {
       inputIsSrgb: Boolean(decoded.info.isSrgbSource),
     };
     return exportJpegWithWebGL2(decoded, lut, params, {
-      quality: options.quality ?? 0.94,
+      quality: options.quality ?? 1,
       cropZoom: options.cropZoom,
       targetAspectRatio: options.targetAspectRatio,
+      onTextureUploaded: () => {
+        decoded = null;
+      },
     });
   }
 

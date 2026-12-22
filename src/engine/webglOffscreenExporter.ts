@@ -1,5 +1,6 @@
 import type { ParsedCubeLut } from './cubeLutParser';
 import type { DecodedRawBuffer } from './rawDecoder.types';
+import { encodeRgbaToJpegWasm } from './wasmJpegEncoder';
 import {
   bindFilmParamsUniforms,
   computeFrameGeometry,
@@ -14,26 +15,18 @@ export interface OffscreenWebExportOptions {
   maxEdge?: number;
   cropZoom?: number;
   targetAspectRatio?: number;
+  /** Called right after the source image is uploaded to GPU so callers can drop JS refs. */
+  onTextureUploaded?: () => void;
 }
 
-const MAX_SAFE_CANVAS_AREA = 16_000_000;
-const IOS_MAX_EXPORT_EDGE = 4096;
-const RETRY_EXPORT_EDGES = [3200, 2560, 2048];
-const MAX_PIXEL_DATA_URL_PREFIX = 'data:image/jpeg;base64,';
-
-function isLikelyIosBrowser(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  const ua = navigator.userAgent || '';
-  if (/iPad|iPhone|iPod/.test(ua)) return true;
-  // iPadOS reports as Macintosh with touch points
-  return /Macintosh/.test(ua) && (navigator.maxTouchPoints ?? 0) > 1;
-}
+const EXPORT_TILE_SIZE = 1024;
+const THUMBNAIL_FAST_PATH_MAX_EDGE = 1024;
+const JPEG_DATA_URL_PREFIX = 'data:image/jpeg;base64,';
 
 function clampDimensions(
   width: number,
   height: number,
-  maxEdge: number,
-  maxArea: number
+  maxEdge: number
 ): { width: number; height: number } {
   let outW = Math.max(1, Math.round(width));
   let outH = Math.max(1, Math.round(height));
@@ -45,21 +38,14 @@ function clampDimensions(
     outH = Math.max(1, Math.round(outH * scale));
   }
 
-  const area = outW * outH;
-  if (maxArea > 0 && area > maxArea) {
-    const scale = Math.sqrt(maxArea / area);
-    outW = Math.max(1, Math.floor(outW * scale));
-    outH = Math.max(1, Math.floor(outH * scale));
-  }
-
   return { width: outW, height: outH };
 }
 
 function dataUrlToBlob(dataUrl: string): Blob | null {
-  if (!dataUrl || !dataUrl.startsWith(MAX_PIXEL_DATA_URL_PREFIX)) {
+  if (!dataUrl || !dataUrl.startsWith(JPEG_DATA_URL_PREFIX)) {
     return null;
   }
-  const base64 = dataUrl.slice(MAX_PIXEL_DATA_URL_PREFIX.length);
+  const base64 = dataUrl.slice(JPEG_DATA_URL_PREFIX.length);
   if (!base64) return null;
 
   try {
@@ -97,7 +83,7 @@ function canvasToBlobSafe(
   });
 }
 
-async function encodeWebGLCanvasToJpeg(
+async function encodeSmallCanvasToJpeg(
   glCanvas: HTMLCanvasElement,
   width: number,
   height: number,
@@ -106,8 +92,6 @@ async function encodeWebGLCanvasToJpeg(
   const direct = await canvasToBlobSafe(glCanvas, quality);
   if (direct) return direct;
 
-  // iOS Safari can return null from WebGL2 canvas.toBlob under memory pressure
-  // or GPU driver quirks; fall back to a 2D copy before trying toDataURL.
   const copyCanvas = document.createElement('canvas');
   copyCanvas.width = width;
   copyCanvas.height = height;
@@ -141,9 +125,35 @@ async function encodeWebGLCanvasToJpeg(
   return null;
 }
 
+function disposeWebGLResources(
+  gl: WebGL2RenderingContext,
+  canvas: HTMLCanvasElement,
+  resources: {
+    imageTex?: WebGLTexture | null;
+    lutTex?: WebGLTexture | null;
+    vao?: WebGLVertexArrayObject | null;
+    vbo?: WebGLBuffer | null;
+    program?: WebGLProgram | null;
+  }
+): void {
+  if (resources.imageTex) gl.deleteTexture(resources.imageTex);
+  if (resources.lutTex) gl.deleteTexture(resources.lutTex);
+  if (resources.vao) gl.deleteVertexArray(resources.vao);
+  if (resources.vbo) gl.deleteBuffer(resources.vbo);
+  if (resources.program) gl.deleteProgram(resources.program);
+  canvas.width = 0;
+  canvas.height = 0;
+  gl.getExtension('WEBGL_lose_context')?.loseContext();
+}
+
 /**
  * Renders a decoded RGBA16F buffer through the WebGL2 Film pipeline offscreen
- * and returns a JPEG Blob (used for both thumbnails and full-resolution exports).
+ * and returns a JPEG Blob.
+ *
+ * - Full-resolution exports use tiled WebGL2 rendering (1024x1024 tiles + readPixels)
+ *   followed by a one-shot MozJPEG WebAssembly Worker, bypassing iOS Safari's
+ *   16.77 MP canvas cap and keeping full resolution & quality across devices.
+ * - Small thumbnails (<= 1024 px) use a fast single-pass canvas encode.
  */
 export async function exportJpegWithWebGL2(
   decoded: DecodedRawBuffer,
@@ -179,51 +189,39 @@ export async function exportJpegWithWebGL2(
   const maxRbSize =
     (gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) as number) || maxTexSize;
   const hwMaxEdge = Math.min(maxTexSize, maxRbSize);
-  const ios = isLikelyIosBrowser();
-
-  let maxEdge = options.maxEdge
+  const requestedMaxEdge = options.maxEdge
     ? Math.min(options.maxEdge, hwMaxEdge)
     : hwMaxEdge;
-  if (ios) {
-    maxEdge = Math.min(maxEdge, IOS_MAX_EXPORT_EDGE);
-  }
 
-  const initial = clampDimensions(
+  const { width: outW, height: outH } = clampDimensions(
     targetW,
     targetH,
-    maxEdge,
-    MAX_SAFE_CANVAS_AREA
+    requestedMaxEdge
   );
-  const attemptSizes: { width: number; height: number }[] = [initial];
-
-  const initialLongest = Math.max(initial.width, initial.height);
-  for (const edge of RETRY_EXPORT_EDGES) {
-    if (edge < initialLongest) {
-      const next = clampDimensions(targetW, targetH, edge, MAX_SAFE_CANVAS_AREA);
-      const prev = attemptSizes[attemptSizes.length - 1];
-      if (next.width !== prev.width || next.height !== prev.height) {
-        attemptSizes.push(next);
-      }
-    }
-  }
+  const isSmallThumbnail = Boolean(
+    options.maxEdge && options.maxEdge <= THUMBNAIL_FAST_PATH_MAX_EDGE
+  );
 
   const { program, uniforms } = createFilmProgram(gl);
   const { vao, vbo } = createQuadVao(gl);
 
   const imageTex = gl.createTexture();
   if (!imageTex) {
-    gl.deleteVertexArray(vao);
-    gl.deleteBuffer(vbo);
-    gl.deleteProgram(program);
-    canvas.width = 0;
-    canvas.height = 0;
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    disposeWebGLResources(gl, canvas, { vao, vbo, program });
     throw new Error('Failed to create export image texture');
   }
 
+  const quality = Math.max(0.1, Math.min(1, options.quality ?? 1));
+  const srcAspect = geom.outputAspect;
+  const dstAspect = outW / Math.max(1, outH);
+  const zoom = Math.max(1, options.cropZoom ?? 1);
+  const fitX = srcAspect > dstAspect ? srcAspect / dstAspect : 1;
+  const fitY = srcAspect > dstAspect ? 1 : dstAspect / srcAspect;
+
   let lutTex: WebGLTexture | null = null;
-  let lastW = initial.width;
-  let lastH = initial.height;
+  let glDisposed = false;
+  let fullRgba: Uint8Array | null = null;
+
   try {
     gl.bindTexture(gl.TEXTURE_2D, imageTex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -243,13 +241,13 @@ export async function exportJpegWithWebGL2(
       decoded.halfBuffer
     );
 
+    const srcWidth = decoded.width;
+    const srcHeight = decoded.height;
+    options.onTextureUploaded?.();
+
     if (lut) {
       lutTex = uploadLut3DTexture(gl, null, lut);
     }
-
-    const srcAspect = geom.outputAspect;
-    const zoom = Math.max(1, options.cropZoom ?? 1);
-    const quality = Math.max(0.1, Math.min(1, options.quality ?? 0.94));
 
     gl.useProgram(program);
     gl.bindVertexArray(vao);
@@ -269,51 +267,111 @@ export async function exportJpegWithWebGL2(
       gl,
       uniforms,
       params,
-      decoded.width,
-      decoded.height,
+      srcWidth,
+      srcHeight,
       lut ? lut.size : 0
     );
 
-    for (const size of attemptSizes) {
-      if (gl.isContextLost()) {
-        throw new Error('WebGL2 context lost during export');
-      }
-
-      lastW = size.width;
-      lastH = size.height;
-      canvas.width = size.width;
-      canvas.height = size.height;
-
-      const bufW = gl.drawingBufferWidth || size.width;
-      const bufH = gl.drawingBufferHeight || size.height;
-      const dstAspect = bufW / Math.max(1, bufH);
-      const fitX = srcAspect > dstAspect ? srcAspect / dstAspect : 1;
-      const fitY = srcAspect > dstAspect ? 1 : dstAspect / srcAspect;
-
+    if (isSmallThumbnail) {
+      canvas.width = outW;
+      canvas.height = outH;
+      const bufW = gl.drawingBufferWidth || outW;
+      const bufH = gl.drawingBufferHeight || outH;
       gl.viewport(0, 0, bufW, bufH);
       gl.uniform2f(uniforms.uScale, fitX * zoom, fitY * zoom);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       gl.finish();
 
-      if (gl.isContextLost()) {
-        throw new Error('WebGL2 context lost after rendering');
+      const blob = await encodeSmallCanvasToJpeg(canvas, bufW, bufH, quality);
+      if (!blob) {
+        throw new Error(
+          `Failed to encode thumbnail JPEG blob (${bufW}x${bufH})`
+        );
       }
-
-      const blob = await encodeWebGLCanvasToJpeg(canvas, bufW, bufH, quality);
-      if (blob) return blob;
+      return blob;
     }
 
-    throw new Error(
-      `Failed to encode JPEG blob (${lastW}x${lastH}, maxTex=${maxTexSize}, maxRb=${maxRbSize}, contextLost=${gl.isContextLost()})`
-    );
+    // Tiled full-resolution render: keep WebGL drawing buffer tiny (<= 1024x1024)
+    const tileCanvasW = Math.min(EXPORT_TILE_SIZE, outW);
+    const tileCanvasH = Math.min(EXPORT_TILE_SIZE, outH);
+    canvas.width = tileCanvasW;
+    canvas.height = tileCanvasH;
+
+    if (gl.drawingBufferWidth < tileCanvasW || gl.drawingBufferHeight < tileCanvasH) {
+      throw new Error(
+        `WebGL2 tile buffer too small (${gl.drawingBufferWidth}x${gl.drawingBufferHeight})`
+      );
+    }
+
+    gl.pixelStorei(gl.PACK_ALIGNMENT, 1);
+    gl.uniform2f(uniforms.uScale, 1, 1);
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+
+    fullRgba = new Uint8Array(outW * outH * 4);
+    const tileReadBuf = new Uint8Array(tileCanvasW * tileCanvasH * 4);
+    const tileQuad = new Float32Array(16);
+
+    const visW = 1 / (fitX * zoom);
+    const visH = 1 / (fitY * zoom);
+    const baseU = 0.5 - visW / 2;
+    const baseV = 0.5 - visH / 2;
+
+    for (let tileY = 0; tileY < outH; tileY += tileCanvasH) {
+      const tileH = Math.min(tileCanvasH, outH - tileY);
+      const v0 = baseV + (tileY / outH) * visH;
+      const v1 = baseV + ((tileY + tileH) / outH) * visH;
+
+      for (let tileX = 0; tileX < outW; tileX += tileCanvasW) {
+        if (gl.isContextLost()) {
+          throw new Error(
+            `WebGL2 context lost during tiled export at (${tileX}, ${tileY})`
+          );
+        }
+
+        const tileW = Math.min(tileCanvasW, outW - tileX);
+        const u0 = baseU + (tileX / outW) * visW;
+        const u1 = baseU + ((tileX + tileW) / outW) * visW;
+
+        // GL bottom (y=-1) maps to v1; GL top (y=+1) maps to v0
+        tileQuad[0] = -1; tileQuad[1] = -1; tileQuad[2] = u0; tileQuad[3] = v1;
+        tileQuad[4] =  1; tileQuad[5] = -1; tileQuad[6] = u1; tileQuad[7] = v1;
+        tileQuad[8] = -1; tileQuad[9] =  1; tileQuad[10] = u0; tileQuad[11] = v0;
+        tileQuad[12] = 1; tileQuad[13] =  1; tileQuad[14] = u1; tileQuad[15] = v0;
+
+        gl.bufferData(gl.ARRAY_BUFFER, tileQuad, gl.DYNAMIC_DRAW);
+        gl.viewport(0, 0, tileW, tileH);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+        const byteLen = tileW * tileH * 4;
+        const readSlice = tileReadBuf.subarray(0, byteLen);
+        gl.readPixels(0, 0, tileW, tileH, gl.RGBA, gl.UNSIGNED_BYTE, readSlice);
+
+        if (gl.isContextLost()) {
+          throw new Error(
+            `WebGL2 context lost after readPixels at (${tileX}, ${tileY})`
+          );
+        }
+
+        // Flip tile rows vertically from GL bottom-up to image top-down
+        const rowBytes = tileW * 4;
+        for (let localY = 0; localY < tileH; localY++) {
+          const srcRow = tileH - 1 - localY;
+          const srcStart = srcRow * rowBytes;
+          const dstStart = ((tileY + localY) * outW + tileX) * 4;
+          fullRgba.set(
+            readSlice.subarray(srcStart, srcStart + rowBytes),
+            dstStart
+          );
+        }
+      }
+    }
   } finally {
-    gl.deleteTexture(imageTex);
-    if (lutTex) gl.deleteTexture(lutTex);
-    gl.deleteVertexArray(vao);
-    gl.deleteBuffer(vbo);
-    gl.deleteProgram(program);
-    canvas.width = 0;
-    canvas.height = 0;
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    if (!glDisposed) {
+      disposeWebGLResources(gl, canvas, { imageTex, lutTex, vao, vbo, program });
+      glDisposed = true;
+    }
   }
+
+  // GPU textures and WebGL2 context are already released before spinning up MozJPEG WASM
+  return encodeRgbaToJpegWasm(fullRgba, outW, outH, quality);
 }
