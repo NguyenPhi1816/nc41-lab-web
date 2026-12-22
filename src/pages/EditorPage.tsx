@@ -939,55 +939,16 @@ export function EditorPage() {
           <button
             type="button"
             onClick={() => setMoreMenuOpen(true)}
-            className="flex h-9 w-9 items-center justify-center rounded-full text-white transition-all active:scale-90 active:bg-white/10"
+            className="relative flex h-9 w-9 items-center justify-center rounded-full text-white transition-all active:scale-90 active:bg-white/10"
             aria-label="Tùy chọn khác"
           >
             <MoreHorizontal className="h-4 w-4" />
-          </button>
-
-          <button
-            type="button"
-            disabled={
-              !session.hasImage ||
-              !session.hasUnsavedThumbChanges ||
-              isSavingProgress
-            }
-            onClick={() => void handleSaveProgress()}
-            className={`ml-0.5 flex h-8 items-center gap-1 rounded-full px-3 text-xs font-semibold transition-all active:scale-95 ${
-              session.hasImage && session.hasUnsavedThumbChanges
-                ? 'bg-[#E5A93C] text-black shadow-sm active:opacity-90'
-                : 'bg-white/[0.08] text-[#7A7A7A]'
-            }`}
-            aria-label="Lưu tiến độ chỉnh sửa"
-          >
-            {isSavingProgress ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : session.hasImage && !session.hasUnsavedThumbChanges ? (
-              <Check className="h-3.5 w-3.5" />
-            ) : (
-              <Save className="h-3.5 w-3.5" />
+            {session.hasImage && session.hasUnsavedThumbChanges && (
+              <span
+                className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[#E5A93C]"
+                aria-hidden="true"
+              />
             )}
-            <span>
-              {session.hasImage && !session.hasUnsavedThumbChanges
-                ? 'Đã lưu'
-                : 'Lưu'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            disabled={!session.hasImage}
-            onClick={() => {
-              void exportEditorFullRes(
-                params.recipeEnabled === false
-                  ? 'Lightroom'
-                  : (activeCommunityRecipe?.name ?? activeRecipe?.name ?? null)
-              );
-            }}
-            className="flex h-8 items-center gap-1.5 rounded-full bg-white px-3 text-xs font-semibold text-black shadow-sm transition-all active:scale-95 active:opacity-90 disabled:bg-[#1A1A1A] disabled:text-[#555555]"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>Xuất</span>
           </button>
         </div>
       </header>
@@ -1293,6 +1254,63 @@ export function EditorPage() {
               {session.exifText} · {session.megapixelsText} · {activeLookLabel}
             </p>
           )}
+
+          <button
+            type="button"
+            disabled={
+              !session.hasImage ||
+              !session.hasUnsavedThumbChanges ||
+              isSavingProgress
+            }
+            onClick={() => {
+              setMoreMenuOpen(false);
+              void handleSaveProgress();
+            }}
+            className="flex items-center justify-between rounded-xl px-3 py-3 text-sm text-white active:bg-[#1E1E1E] disabled:opacity-45"
+          >
+            <div className="flex items-center gap-3">
+              {isSavingProgress ? (
+                <Loader2 className="h-4 w-4 animate-spin text-[#E5A93C]" />
+              ) : session.hasImage && !session.hasUnsavedThumbChanges ? (
+                <Check className="h-4 w-4 text-[#A3A3A3]" />
+              ) : (
+                <Save className="h-4 w-4 text-[#E5A93C]" />
+              )}
+              <span
+                className={
+                  session.hasImage && session.hasUnsavedThumbChanges
+                    ? 'font-medium text-[#E5A93C]'
+                    : 'text-white'
+                }
+              >
+                {session.hasImage && !session.hasUnsavedThumbChanges
+                  ? 'Đã lưu tiến độ'
+                  : 'Lưu tiến độ'}
+              </span>
+            </div>
+            {session.hasImage && session.hasUnsavedThumbChanges && (
+              <span className="h-2 w-2 rounded-full bg-[#E5A93C]" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            disabled={!session.hasImage}
+            onClick={() => {
+              setMoreMenuOpen(false);
+              void exportEditorFullRes(
+                params.recipeEnabled === false
+                  ? 'Lightroom'
+                  : (activeCommunityRecipe?.name ?? activeRecipe?.name ?? null)
+              );
+            }}
+            className="flex items-center gap-3 rounded-xl px-3 py-3 text-sm text-white active:bg-[#1E1E1E] disabled:opacity-40"
+          >
+            <Download className="h-4 w-4 text-[#E5E5E5]" />
+            <span>Xuất ảnh</span>
+          </button>
+
+          <div className="my-1 h-px bg-white/[0.06]" />
 
           <button
             type="button"

@@ -85,6 +85,12 @@ export interface UploadProgressState {
   percent: number;
 }
 
+export interface ExportProgressState {
+  active: boolean;
+  stage: string;
+  percent: number;
+}
+
 export type DriveImportItemStep =
   | 'queued'
   | 'copying'
@@ -228,6 +234,7 @@ interface DarkroomStoreState {
   isSyncingCloud: boolean;
   isLoadingMorePhotos: boolean;
   uploadProgress: UploadProgressState | null;
+  exportProgress: ExportProgressState | null;
   driveImport: DriveImportSessionState | null;
   pendingDriveConfirm: DriveConfirmRequest | null;
   officialLuts: LutEntry[];
@@ -1458,6 +1465,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
     isSyncingCloud: false,
     isLoadingMorePhotos: false,
     uploadProgress: null,
+    exportProgress: null,
     driveImport: null,
     pendingDriveConfirm: null,
     officialLuts: getOfficialLutEntries(),
@@ -2567,7 +2575,9 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
 
     exportEditorFullRes: async (savedRecipeLabel = null, quality = 1) => {
       const snap = get().activeEditorSession;
-      if (!snap.hasImage || !snap.rawFileKey) return;
+      if (!snap.hasImage || !snap.rawFileKey || get().exportProgress?.active) {
+        return;
+      }
 
       const existing = snap.recentId
         ? get().recentEdits.find((e) => e.id === snap.recentId)
@@ -2575,14 +2585,24 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
 
       let fileBlob = await webDarkroomStorage.loadBinaryFile(snap.rawFileKey);
       if (!fileBlob && existing) {
-        set({ busyMessage: 'Đang tải ảnh gốc từ Google Drive...' });
+        set({
+          exportProgress: {
+            active: true,
+            stage: 'Đang tải ảnh gốc từ Google Drive...',
+            percent: 5,
+          },
+        });
         try {
           fileBlob = await ensureLocalRawBlob(existing);
-        } finally {
-          set({ busyMessage: null });
+        } catch (err) {
+          set({ exportProgress: null });
+          const msg = err instanceof Error ? err.message : String(err);
+          showToast(`Tải ảnh gốc thất bại: ${msg}`);
+          return;
         }
       }
       if (!fileBlob) {
+        set({ exportProgress: null });
         showToast('RAW file missing from browser storage');
         return;
       }
@@ -2592,7 +2612,23 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         (snap.params.recipeEnabled === false
           ? 'Lightroom'
           : FILM_STOCK_META[snap.filmStock].displayName);
-      set({ busyMessage: 'Đang xuất ảnh JPEG chất lượng gốc...' });
+      let lastPercent = -1;
+      const updateExportProgress = (stage: string, percent: number) => {
+        const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+        if (clamped === lastPercent && get().exportProgress?.stage === stage) {
+          return;
+        }
+        lastPercent = clamped;
+        set({
+          exportProgress: {
+            active: true,
+            stage,
+            percent: clamped,
+          },
+        });
+      };
+
+      updateExportProgress('Đang giải mã ảnh gốc...', 12);
       try {
         const cleanParams: FilmParams = {
           ...snap.params,
@@ -2604,6 +2640,19 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
           lutAssetPath: snap.lutAssetPath,
           params: cleanParams,
           quality,
+          onProgress: (stage, ratio) => {
+            if (stage === 'decode') {
+              updateExportProgress(
+                'Đang giải mã ảnh gốc...',
+                12 + ratio * 13
+              );
+            } else {
+              updateExportProgress(
+                'Đang xuất ảnh JPEG...',
+                25 + ratio * 75
+              );
+            }
+          },
         });
         const filename = buildExportFilename(snap.displayName, label);
         downloadBlob(jpegBlob, filename);
@@ -2612,7 +2661,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         const msg = err instanceof Error ? err.message : String(err);
         showToast(`Xuất ảnh thất bại: ${msg}`);
       } finally {
-        set({ busyMessage: null });
+        set({ exportProgress: null });
       }
     },
 
@@ -2956,16 +3005,37 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
     deleteRecentEdits: executeDeletePhotos,
 
     shareRecentPhotos: async (targets) => {
-      if (targets.length === 0 || get().busyMessage) return;
-      set({
-        busyMessage:
-          targets.length === 1
-            ? 'Preparing photo...'
-            : `Developing ${targets.length} photos...`,
-      });
+      if (
+        targets.length === 0 ||
+        get().busyMessage ||
+        get().exportProgress?.active
+      ) {
+        return;
+      }
+      const total = targets.length;
+      let lastPercent = -1;
+      const updateProgress = (stage: string, percent: number) => {
+        const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+        if (clamped === lastPercent && get().exportProgress?.stage === stage) {
+          return;
+        }
+        lastPercent = clamped;
+        set({
+          exportProgress: { active: true, stage, percent: clamped },
+        });
+      };
+      updateProgress(
+        total === 1 ? 'Đang chuẩn bị ảnh...' : `Đang xử lý 1/${total} ảnh...`,
+        5
+      );
       try {
         const files: File[] = [];
-        for (const photo of targets) {
+        for (let i = 0; i < total; i++) {
+          const photo = targets[i];
+          const prefix = total === 1 ? '' : `(${i + 1}/${total}) `;
+          const base = (i / total) * 100;
+          const span = 100 / total;
+          updateProgress(`${prefix}Đang chuẩn bị ảnh...`, base + span * 0.08);
           const fileBlob = await ensureLocalRawBlob(photo);
           if (!fileBlob) continue;
           const lut = resolveLutEntryForStock(photo.filmStock);
@@ -2975,6 +3045,15 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
             lutAssetPath: lut?.assetPath ?? null,
             params: { ...photo.params, showOriginal: false },
             quality: 1,
+            onProgress: (stage, ratio) => {
+              const localPct =
+                stage === 'decode' ? 0.1 + ratio * 0.15 : 0.25 + ratio * 0.75;
+              const label =
+                stage === 'decode'
+                  ? `${prefix}Đang giải mã ảnh gốc...`
+                  : `${prefix}Đang xuất ảnh JPEG...`;
+              updateProgress(label, base + span * localPct);
+            },
           });
           const filename = buildExportFilename(
             photo.displayName,
@@ -2995,21 +3074,44 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         const msg = err instanceof Error ? err.message : String(err);
         showToast(`Share failed: ${msg}`);
       } finally {
-        set({ busyMessage: null });
+        set({ exportProgress: null });
       }
     },
 
     exportRecentPhotosBatch: async (targets) => {
-      if (targets.length === 0 || get().busyMessage) return;
-      set({
-        busyMessage:
-          targets.length === 1
-            ? 'Developing Full-Res JPEG...'
-            : `Exporting ${targets.length} photos...`,
-      });
+      if (
+        targets.length === 0 ||
+        get().busyMessage ||
+        get().exportProgress?.active
+      ) {
+        return;
+      }
+      const total = targets.length;
+      let lastPercent = -1;
+      const updateProgress = (stage: string, percent: number) => {
+        const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+        if (clamped === lastPercent && get().exportProgress?.stage === stage) {
+          return;
+        }
+        lastPercent = clamped;
+        set({
+          exportProgress: { active: true, stage, percent: clamped },
+        });
+      };
+      updateProgress(
+        total === 1
+          ? 'Đang giải mã ảnh gốc...'
+          : `Đang xuất 1/${total} ảnh...`,
+        5
+      );
       try {
         let exported = 0;
-        for (const photo of targets) {
+        for (let i = 0; i < total; i++) {
+          const photo = targets[i];
+          const prefix = total === 1 ? '' : `(${i + 1}/${total}) `;
+          const base = (i / total) * 100;
+          const span = 100 / total;
+          updateProgress(`${prefix}Đang tải ảnh gốc...`, base + span * 0.08);
           const fileBlob = await ensureLocalRawBlob(photo);
           if (!fileBlob) continue;
           const lut = resolveLutEntryForStock(photo.filmStock);
@@ -3019,6 +3121,15 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
             lutAssetPath: lut?.assetPath ?? null,
             params: { ...photo.params, showOriginal: false },
             quality: 1,
+            onProgress: (stage, ratio) => {
+              const localPct =
+                stage === 'decode' ? 0.1 + ratio * 0.15 : 0.25 + ratio * 0.75;
+              const label =
+                stage === 'decode'
+                  ? `${prefix}Đang giải mã ảnh gốc...`
+                  : `${prefix}Đang xuất ảnh JPEG...`;
+              updateProgress(label, base + span * localPct);
+            },
           });
           const filename = buildExportFilename(
             photo.displayName,
@@ -3032,7 +3143,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         const msg = err instanceof Error ? err.message : String(err);
         showToast(`Export failed: ${msg}`);
       } finally {
-        set({ busyMessage: null });
+        set({ exportProgress: null });
       }
     },
 

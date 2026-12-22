@@ -102,6 +102,7 @@ class Nc41WebEngine implements INc41WebEngine {
   }
 
   async exportJpeg(options: WebExportOptions): Promise<Blob> {
+    options.onProgress?.('decode', 0);
     // Free any lingering preview WASM heap before starting full-resolution decode
     rawDecoderClient.dispose();
     const lutPromise = options.lutAssetPath
@@ -114,6 +115,7 @@ class Nc41WebEngine implements INc41WebEngine {
         false
       );
     const lut = await lutPromise;
+    options.onProgress?.('decode', 1);
     const params: FilmParams = {
       ...DEFAULT_FILM_PARAMS,
       ...options.params,
@@ -125,6 +127,10 @@ class Nc41WebEngine implements INc41WebEngine {
       targetAspectRatio: options.targetAspectRatio,
       onTextureUploaded: () => {
         decoded = null;
+        options.onProgress?.('encode', 0);
+      },
+      onProgress: (ratio) => {
+        options.onProgress?.('encode', ratio);
       },
     });
   }

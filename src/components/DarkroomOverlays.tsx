@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   Cloud,
   CloudUpload,
+  Download,
   Loader2,
   WifiOff,
   X,
@@ -22,6 +23,7 @@ export function DarkroomOverlays() {
   const toastVersion = useDarkroomStore((s) => s.toastVersion);
   const clearToast = useDarkroomStore((s) => s.clearToast);
   const uploadProgress = useDarkroomStore((s) => s.uploadProgress);
+  const exportProgress = useDarkroomStore((s) => s.exportProgress);
   const pendingDriveConfirm = useDarkroomStore((s) => s.pendingDriveConfirm);
   const confirmPendingDriveAction = useDarkroomStore(
     (s) => s.confirmPendingDriveAction
@@ -67,6 +69,43 @@ export function DarkroomOverlays() {
             <span className="font-mono-tech text-xs tracking-wide text-white">
               {busyMessage}
             </span>
+          </div>
+        </div>
+      )}
+
+      {exportProgress?.active && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 px-6 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Đang xuất ảnh"
+        >
+          <div className="w-full max-w-[320px] rounded-2xl border border-[#262626] bg-[#141414] px-5 py-4 shadow-2xl">
+            <div className="mb-2.5 flex items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-2">
+                <Download className="h-4 w-4 shrink-0 text-[#E5A93C]" />
+                <span className="font-mono-tech truncate text-xs text-white">
+                  {exportProgress.stage}
+                </span>
+              </div>
+              <span className="font-mono-tech shrink-0 text-xs font-medium text-[#E5A93C]">
+                {Math.round(exportProgress.percent)}%
+              </span>
+            </div>
+            <div
+              className="h-1.5 w-full overflow-hidden rounded-full bg-[#262626]"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(exportProgress.percent)}
+            >
+              <div
+                className="h-full rounded-full bg-[#E5A93C] transition-[width] duration-150 ease-out"
+                style={{
+                  width: `${Math.max(2, Math.min(100, exportProgress.percent))}%`,
+                }}
+              />
+            </div>
           </div>
         </div>
       )}

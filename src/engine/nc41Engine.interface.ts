@@ -15,6 +15,7 @@ export interface WebExportOptions {
   quality?: number;
   cropZoom?: number;
   targetAspectRatio?: number;
+  onProgress?: (stage: 'decode' | 'encode', ratio: number) => void;
 }
 
 export interface WebThumbnailOptions {

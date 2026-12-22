@@ -17,6 +17,8 @@ export interface OffscreenWebExportOptions {
   targetAspectRatio?: number;
   /** Called right after the source image is uploaded to GPU so callers can drop JS refs. */
   onTextureUploaded?: () => void;
+  /** Called with normalized progress [0..1] while streaming JPEG strips. */
+  onProgress?: (ratio: number) => void;
 }
 
 const EXPORT_STRIP_HEIGHT = 64;
@@ -347,6 +349,7 @@ export async function exportJpegWithWebGL2(
       }
 
       encoder.pushRgbaStrip(readSlice, stripH);
+      options.onProgress?.((stripY + stripH) / outH);
 
       // Yield periodically so iOS Safari keeps UI alive and avoids watchdog kills
       if ((stripY / stripCanvasH) % 2 === 1) {
@@ -354,6 +357,7 @@ export async function exportJpegWithWebGL2(
       }
     }
 
+    options.onProgress?.(1);
     return encoder.finish();
   } finally {
     disposeWebGLResources(gl, canvas, { imageTex, lutTex, vao, vbo, program });
