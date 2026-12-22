@@ -7,13 +7,13 @@ import {
   Plus,
   SlidersHorizontal,
   User,
-} from 'lucide-react';
-import { useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+} from "lucide-react";
+import { useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 
-import { BottomSheet } from '@/components/BottomSheet';
-import { useAuthStore } from '@/store/useAuthStore';
-import { useDarkroomStore } from '@/store/useDarkroomStore';
+import { BottomSheet } from "@/components/BottomSheet";
+import { useAuthStore } from "@/store/useAuthStore";
+import { useDarkroomStore } from "@/store/useDarkroomStore";
 
 export function DarkroomBottomNav() {
   const navigate = useNavigate();
@@ -24,7 +24,7 @@ export function DarkroomBottomNav() {
   const setActiveHomeTab = useDarkroomStore((s) => s.setActiveHomeTab);
   const openFileInEditor = useDarkroomStore((s) => s.openFileInEditor);
   const startGoogleDriveImport = useDarkroomStore(
-    (s) => s.startGoogleDriveImport
+    (s) => s.startGoogleDriveImport,
   );
   const setEditingRecipeId = useDarkroomStore((s) => s.setEditingRecipeId);
 
@@ -33,21 +33,19 @@ export function DarkroomBottomNav() {
 
   const [actionSheetOpen, setActionSheetOpen] = useState(false);
 
-  const isHome = location.pathname === '/';
-  const isCommunityPage = location.pathname === '/community';
-  const isUserPage = location.pathname === '/user';
-  const isDarkroomActive = isHome && activeHomeTab === 'DARKROOM';
-  const isRecipesActive = isHome && activeHomeTab === 'RECIPES';
+  const isHome = location.pathname === "/";
+  const isCommunityPage = location.pathname === "/community";
+  const isUserPage = location.pathname === "/user";
+  const isDarkroomActive = isHome && activeHomeTab === "DARKROOM";
+  const isRecipesActive = isHome && activeHomeTab === "RECIPES";
 
-  const handleFileSelected = async (
-    e: React.ChangeEvent<HTMLInputElement>
-  ) => {
+  const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    e.target.value = '';
+    e.target.value = "";
     if (!file) return;
     const ok = await openFileInEditor(file, null);
     if (ok) {
-      navigate('/editor');
+      navigate("/editor");
     }
   };
 
@@ -63,24 +61,24 @@ export function DarkroomBottomNav() {
 
       <nav
         aria-label="Primary navigation"
-        className="flex shrink-0 items-center justify-around border-t border-[#262626] bg-black px-2 pb-3 pt-2.5"
+        className="flex shrink-0 items-center justify-around border-t border-[#262626] bg-black px-2 pb-5 pt-2.5"
       >
         <button
           type="button"
           onClick={() => {
-            setActiveHomeTab('DARKROOM');
-            if (!isHome) navigate('/');
+            setActiveHomeTab("DARKROOM");
+            if (!isHome) navigate("/");
           }}
           className="flex flex-1 flex-col items-center justify-center gap-1 py-0.5"
         >
           <LayoutGrid
             className={`h-5 w-5 ${
-              isDarkroomActive ? 'text-white' : 'text-[#7A7A7A]'
+              isDarkroomActive ? "text-white" : "text-[#7A7A7A]"
             }`}
           />
           <span
             className={`text-[11px] font-medium ${
-              isDarkroomActive ? 'text-white' : 'text-[#7A7A7A]'
+              isDarkroomActive ? "text-white" : "text-[#7A7A7A]"
             }`}
           >
             Darkroom
@@ -90,19 +88,19 @@ export function DarkroomBottomNav() {
         <button
           type="button"
           onClick={() => {
-            setActiveHomeTab('RECIPES');
-            if (!isHome) navigate('/');
+            setActiveHomeTab("RECIPES");
+            if (!isHome) navigate("/");
           }}
           className="flex flex-1 flex-col items-center justify-center gap-1 py-0.5"
         >
           <Bookmark
             className={`h-5 w-5 ${
-              isRecipesActive ? 'text-white' : 'text-[#7A7A7A]'
+              isRecipesActive ? "text-white" : "text-[#7A7A7A]"
             }`}
           />
           <span
             className={`text-[11px] font-medium ${
-              isRecipesActive ? 'text-white' : 'text-[#7A7A7A]'
+              isRecipesActive ? "text-white" : "text-[#7A7A7A]"
             }`}
           >
             Recipes
@@ -121,18 +119,18 @@ export function DarkroomBottomNav() {
         <button
           type="button"
           onClick={() => {
-            if (!isCommunityPage) navigate('/community');
+            if (!isCommunityPage) navigate("/community");
           }}
           className="flex flex-1 flex-col items-center justify-center gap-1 py-0.5"
         >
           <Compass
             className={`h-5 w-5 ${
-              isCommunityPage ? 'text-white' : 'text-[#7A7A7A]'
+              isCommunityPage ? "text-white" : "text-[#7A7A7A]"
             }`}
           />
           <span
             className={`text-[11px] font-medium ${
-              isCommunityPage ? 'text-white' : 'text-[#7A7A7A]'
+              isCommunityPage ? "text-white" : "text-[#7A7A7A]"
             }`}
           >
             Community
@@ -142,14 +140,14 @@ export function DarkroomBottomNav() {
         <button
           type="button"
           onClick={() => {
-            if (!isUserPage) navigate('/user');
+            if (!isUserPage) navigate("/user");
           }}
           className="flex flex-1 flex-col items-center justify-center gap-1 py-0.5"
         >
           <div className="relative">
             <User
               className={`h-5 w-5 ${
-                isUserPage ? 'text-white' : 'text-[#7A7A7A]'
+                isUserPage ? "text-white" : "text-[#7A7A7A]"
               }`}
             />
             {isAuthenticated && !hasDriveToken && (
@@ -161,7 +159,7 @@ export function DarkroomBottomNav() {
           </div>
           <span
             className={`text-[11px] font-medium ${
-              isUserPage ? 'text-white' : 'text-[#7A7A7A]'
+              isUserPage ? "text-white" : "text-[#7A7A7A]"
             }`}
           >
             User
@@ -218,7 +216,7 @@ export function DarkroomBottomNav() {
             onClick={() => {
               setActionSheetOpen(false);
               setEditingRecipeId(null);
-              navigate('/recipe-editor');
+              navigate("/recipe-editor");
             }}
             className="flex items-center justify-between rounded-2xl border border-[#262626] bg-[#121212] px-4 py-4 text-white active:opacity-85"
           >
