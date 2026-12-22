@@ -61,7 +61,7 @@ export function DarkroomBottomNav() {
 
       <nav
         aria-label="Primary navigation"
-        className="flex shrink-0 items-center justify-around border-t border-[#262626] bg-black px-2 pb-5 pt-2.5"
+        className="flex shrink-0 items-center justify-around border-t border-[#262626] bg-black px-2 pb-6 pt-3"
       >
         <button
           type="button"

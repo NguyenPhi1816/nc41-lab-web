@@ -165,17 +165,70 @@ export function EditorPage() {
 
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const longPressTimerRef = useRef<number | null>(null);
+  const wheelCommitTimerRef = useRef<number | null>(null);
   const gestureRef = useRef({
     startZoom: 1,
     startPanX: 0,
     startPanY: 0,
     startDist: 0,
+    startMidX: 0,
+    startMidY: 0,
+    liveZoom: 1,
+    livePanX: 0,
+    livePanY: 0,
     lastX: 0,
     lastY: 0,
     lastTapAt: 0,
+    lastTapX: 0,
+    lastTapY: 0,
     moved: false,
     holdingCompare: false,
+    viewportChanged: false,
+    pinching: false,
   });
+
+  const clientToCanvasOffset = useCallback(
+    (clientX: number, clientY: number) => {
+      const container = containerRef.current;
+      const canvas = canvasRef.current;
+      const fallbackScale = Math.min(window.devicePixelRatio || 1, 2);
+      if (!container) {
+        return { x: 0, y: 0, scaleX: fallbackScale, scaleY: fallbackScale };
+      }
+      const rect = container.getBoundingClientRect();
+      const scaleX =
+        rect.width > 0 && canvas && canvas.width > 0
+          ? canvas.width / rect.width
+          : fallbackScale;
+      const scaleY =
+        rect.height > 0 && canvas && canvas.height > 0
+          ? canvas.height / rect.height
+          : fallbackScale;
+      return {
+        x: (clientX - rect.left - rect.width / 2) * scaleX,
+        y: (clientY - rect.top - rect.height / 2) * scaleY,
+        scaleX,
+        scaleY,
+      };
+    },
+    []
+  );
+
+  const clearWheelCommitTimer = useCallback(() => {
+    if (wheelCommitTimerRef.current !== null) {
+      window.clearTimeout(wheelCommitTimerRef.current);
+      wheelCommitTimerRef.current = null;
+    }
+  }, []);
+
+  const resetViewport = useCallback(() => {
+    clearWheelCommitTimer();
+    gestureRef.current.liveZoom = 1;
+    gestureRef.current.livePanX = 0;
+    gestureRef.current.livePanY = 0;
+    gestureRef.current.viewportChanged = false;
+    setEditorViewport(1, 0, 0);
+  }, [clearWheelCommitTimer, setEditorViewport]);
 
   useEffect(() => {
     const isCropMode = activeTool === 'CROP' && session.hasImage;
@@ -562,27 +615,61 @@ export function EditorPage() {
     (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
+    const g = gestureRef.current;
+    const isCropMode = activeTool === 'CROP';
+
+    if (wheelCommitTimerRef.current !== null) {
+      clearWheelCommitTimer();
+      setEditorViewport(g.liveZoom, g.livePanX, g.livePanY);
+    }
+
+    const currentViewport = useDarkroomStore.getState().activeEditorSession;
+
     if (pointersRef.current.size === 1) {
       const now = Date.now();
-      if (now - gestureRef.current.lastTapAt < 280) {
+      const tapDist = Math.hypot(e.clientX - g.lastTapX, e.clientY - g.lastTapY);
+      if (!isCropMode && now - g.lastTapAt < 280 && tapDist < 36) {
         clearLongPressTimer();
-        const nextZoom = session.zoomScale > 1.05 ? 1 : 2.5;
-        setEditorViewport(nextZoom, 0, 0);
-        gestureRef.current.lastTapAt = 0;
+        if (currentViewport.zoomScale > 1.05) {
+          resetViewport();
+        } else {
+          const targetZoom = 2.5;
+          const focal = clientToCanvasOffset(e.clientX, e.clientY);
+          const ratio = targetZoom / Math.max(currentViewport.zoomScale, 1);
+          const targetPanX = focal.x - (focal.x - currentViewport.panX) * ratio;
+          const targetPanY = focal.y - (focal.y - currentViewport.panY) * ratio;
+          setEditorViewport(targetZoom, targetPanX, targetPanY);
+          const latest = useDarkroomStore.getState().activeEditorSession;
+          g.liveZoom = latest.zoomScale;
+          g.livePanX = latest.panX;
+          g.livePanY = latest.panY;
+        }
+        g.lastTapAt = 0;
+        g.viewportChanged = false;
+        g.pinching = false;
         return;
       }
-      gestureRef.current.lastTapAt = now;
-      gestureRef.current.lastX = e.clientX;
-      gestureRef.current.lastY = e.clientY;
-      gestureRef.current.startPanX = session.panX;
-      gestureRef.current.startPanY = session.panY;
-      gestureRef.current.moved = false;
-      gestureRef.current.holdingCompare = false;
+
+      g.lastTapAt = now;
+      g.lastTapX = e.clientX;
+      g.lastTapY = e.clientY;
+      g.lastX = e.clientX;
+      g.lastY = e.clientY;
+      g.startZoom = currentViewport.zoomScale;
+      g.startPanX = currentViewport.panX;
+      g.startPanY = currentViewport.panY;
+      g.liveZoom = currentViewport.zoomScale;
+      g.livePanX = currentViewport.panX;
+      g.livePanY = currentViewport.panY;
+      g.moved = false;
+      g.holdingCompare = false;
+      g.viewportChanged = false;
+      g.pinching = false;
 
       clearLongPressTimer();
       longPressTimerRef.current = window.setTimeout(() => {
-        if (!gestureRef.current.moved && pointersRef.current.size === 1) {
-          gestureRef.current.holdingCompare = true;
+        if (!g.moved && pointersRef.current.size === 1) {
+          g.holdingCompare = true;
           setIsHoldingCompare(true);
           previewEditorParams({
             ...useDarkroomStore.getState().activeEditorSession.params,
@@ -590,12 +677,23 @@ export function EditorPage() {
           });
         }
       }, 260);
-    } else if (pointersRef.current.size === 2) {
+    } else if (pointersRef.current.size === 2 && !isCropMode) {
       endHoldCompare();
+      g.lastTapAt = 0;
       const pts = Array.from(pointersRef.current.values());
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
-      gestureRef.current.startDist = Math.max(dist, 1);
-      gestureRef.current.startZoom = session.zoomScale;
+      const mid = clientToCanvasOffset(
+        (pts[0].x + pts[1].x) / 2,
+        (pts[0].y + pts[1].y) / 2
+      );
+      g.startDist = Math.max(dist, 1);
+      g.startMidX = mid.x;
+      g.startMidY = mid.y;
+      g.startZoom = g.liveZoom;
+      g.startPanX = g.livePanX;
+      g.startPanY = g.livePanY;
+      g.moved = true;
+      g.pinching = true;
     }
   };
 
@@ -603,30 +701,46 @@ export function EditorPage() {
     if (!session.hasImage || !pointersRef.current.has(e.pointerId)) return;
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
-    if (pointersRef.current.size === 2) {
+    const g = gestureRef.current;
+    if (activeTool === 'CROP') return;
+
+    if (pointersRef.current.size === 2 && g.pinching) {
       const pts = Array.from(pointersRef.current.values());
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
-      const nextZoom =
-        gestureRef.current.startZoom * (dist / gestureRef.current.startDist);
-      previewEditorViewport(nextZoom, session.panX, session.panY);
-    } else if (pointersRef.current.size === 1) {
-      const moveDist = Math.hypot(
-        e.clientX - gestureRef.current.lastX,
-        e.clientY - gestureRef.current.lastY
+      const mid = clientToCanvasOffset(
+        (pts[0].x + pts[1].x) / 2,
+        (pts[0].y + pts[1].y) / 2
       );
+      const rawZoom = g.startZoom * (dist / g.startDist);
+      const nextZoom = Math.max(1, Math.min(rawZoom, 8));
+      const scaleRatio = nextZoom / Math.max(g.startZoom, 0.001);
+      const nextPanX = mid.x - (g.startMidX - g.startPanX) * scaleRatio;
+      const nextPanY = mid.y - (g.startMidY - g.startPanY) * scaleRatio;
+      const clamped = previewEditorViewport(nextZoom, nextPanX, nextPanY);
+      g.liveZoom = clamped.zoom;
+      g.livePanX = clamped.panX;
+      g.livePanY = clamped.panY;
+      g.viewportChanged = true;
+    } else if (pointersRef.current.size === 1 && !g.pinching) {
+      const moveDist = Math.hypot(e.clientX - g.lastX, e.clientY - g.lastY);
       if (moveDist > 8) {
-        gestureRef.current.moved = true;
+        g.moved = true;
+        g.lastTapAt = 0;
         clearLongPressTimer();
       }
-      if (session.zoomScale > 1.02 && !gestureRef.current.holdingCompare) {
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const dx = (e.clientX - gestureRef.current.lastX) * dpr;
-        const dy = (e.clientY - gestureRef.current.lastY) * dpr;
-        previewEditorViewport(
-          session.zoomScale,
-          gestureRef.current.startPanX + dx,
-          gestureRef.current.startPanY + dy
+      if (g.liveZoom > 1.02 && !g.holdingCompare) {
+        const { scaleX, scaleY } = clientToCanvasOffset(e.clientX, e.clientY);
+        const dx = (e.clientX - g.lastX) * scaleX;
+        const dy = (e.clientY - g.lastY) * scaleY;
+        const clamped = previewEditorViewport(
+          g.liveZoom,
+          g.startPanX + dx,
+          g.startPanY + dy
         );
+        g.liveZoom = clamped.zoom;
+        g.livePanX = clamped.panX;
+        g.livePanY = clamped.panY;
+        g.viewportChanged = true;
       }
     }
   };
@@ -634,16 +748,101 @@ export function EditorPage() {
   const onPointerUpOrCancel = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!pointersRef.current.has(e.pointerId)) return;
     pointersRef.current.delete(e.pointerId);
-    endHoldCompare();
-    if (session.hasImage) {
-      const clamped = previewEditorViewport(
-        session.zoomScale,
-        session.panX,
-        session.panY
-      );
-      setEditorViewport(clamped.zoom, clamped.panX, clamped.panY);
+
+    const g = gestureRef.current;
+
+    if (pointersRef.current.size === 1 && g.pinching) {
+      const remaining = Array.from(pointersRef.current.values())[0];
+      g.pinching = false;
+      g.lastX = remaining.x;
+      g.lastY = remaining.y;
+      g.startZoom = g.liveZoom;
+      g.startPanX = g.livePanX;
+      g.startPanY = g.livePanY;
+      g.moved = true;
+      return;
+    }
+
+    if (pointersRef.current.size === 0) {
+      endHoldCompare();
+      g.pinching = false;
+      if (session.hasImage && g.viewportChanged) {
+        g.viewportChanged = false;
+        setEditorViewport(g.liveZoom, g.livePanX, g.livePanY);
+      }
     }
   };
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const onWheel = (e: WheelEvent) => {
+      if (!session.hasImage || activeTool === 'CROP') return;
+      e.preventDefault();
+
+      const g = gestureRef.current;
+      const storeSession = useDarkroomStore.getState().activeEditorSession;
+      const usingLive = wheelCommitTimerRef.current !== null;
+      const curZoom = usingLive ? g.liveZoom : storeSession.zoomScale;
+      const curPanX = usingLive ? g.livePanX : storeSession.panX;
+      const curPanY = usingLive ? g.livePanY : storeSession.panY;
+
+      const modeMult =
+        e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? container.clientHeight : 1;
+      const dx = e.deltaX * modeMult;
+      const dy = e.deltaY * modeMult;
+      const focal = clientToCanvasOffset(e.clientX, e.clientY);
+
+      let nextZoom = curZoom;
+      let nextPanX = curPanX;
+      let nextPanY = curPanY;
+
+      const isPanGesture =
+        !e.ctrlKey &&
+        !e.metaKey &&
+        curZoom > 1.02 &&
+        (Math.abs(dx) > 0 || e.shiftKey);
+
+      if (isPanGesture) {
+        const panDx = e.shiftKey && dx === 0 ? dy : dx;
+        const panDy = e.shiftKey && dx === 0 ? 0 : dy;
+        nextPanX = curPanX - panDx * focal.scaleX;
+        nextPanY = curPanY - panDy * focal.scaleY;
+      } else {
+        const sensitivity = e.ctrlKey || e.metaKey ? 0.01 : 0.0025;
+        const factor = Math.exp(-dy * sensitivity);
+        nextZoom = Math.max(1, Math.min(curZoom * factor, 8));
+        const ratio = nextZoom / Math.max(curZoom, 1);
+        nextPanX = focal.x - (focal.x - curPanX) * ratio;
+        nextPanY = focal.y - (focal.y - curPanY) * ratio;
+      }
+
+      const clamped = previewEditorViewport(nextZoom, nextPanX, nextPanY);
+      g.liveZoom = clamped.zoom;
+      g.livePanX = clamped.panX;
+      g.livePanY = clamped.panY;
+
+      clearWheelCommitTimer();
+      wheelCommitTimerRef.current = window.setTimeout(() => {
+        wheelCommitTimerRef.current = null;
+        setEditorViewport(g.liveZoom, g.livePanX, g.livePanY);
+      }, 80);
+    };
+
+    container.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      container.removeEventListener('wheel', onWheel);
+      clearWheelCommitTimer();
+    };
+  }, [
+    session.hasImage,
+    activeTool,
+    clientToCanvasOffset,
+    previewEditorViewport,
+    setEditorViewport,
+    clearWheelCommitTimer,
+  ]);
 
   const activeRecipe = session.activeRecipeId
     ? recipes.find((r) => r.id === session.activeRecipeId) ?? null
@@ -800,7 +999,11 @@ export function EditorPage() {
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUpOrCancel}
         onPointerCancel={onPointerUpOrCancel}
-        className="relative min-h-0 flex-1 touch-none overflow-hidden bg-black"
+        className={`relative min-h-0 flex-1 touch-none overflow-hidden bg-black ${
+          session.hasImage && activeTool !== 'CROP' && session.zoomScale > 1.02
+            ? 'cursor-grab active:cursor-grabbing'
+            : ''
+        }`}
       >
         <canvas ref={canvasRef} className="block h-full w-full" />
 
@@ -861,7 +1064,7 @@ export function EditorPage() {
               <button
                 type="button"
                 onPointerDown={(e) => e.stopPropagation()}
-                onClick={() => setEditorViewport(1, 0, 0)}
+                onClick={resetViewport}
                 className="font-mono-tech rounded-full bg-black/75 px-2.5 py-1 text-xs text-white backdrop-blur-sm"
               >
                 {session.zoomScale.toFixed(1)}x
