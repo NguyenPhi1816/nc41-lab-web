@@ -246,18 +246,16 @@ export function DarkroomOverlays() {
         </div>
       </BottomSheet>
 
-      {/* Mandatory Google Drive Delete / Replace Thumbnail Confirmation Modal */}
+      {/* Mandatory Google Drive Delete Confirmation Modal */}
       <BottomSheet
         open={Boolean(pendingDriveConfirm)}
         onClose={() => void cancelPendingDriveAction()}
         title={
-          pendingDriveConfirm?.type === 'REPLACE_THUMBNAIL'
-            ? 'Xác nhận thay thế thumbnail trên Google Drive'
-            : pendingDriveConfirm?.type === 'CLEAR_ALL_PHOTOS'
-              ? 'Xóa toàn bộ thư viện Google Drive'
-              : hasCloudTargets
-                ? 'Xác nhận xóa file trên Google Drive'
-                : 'Xóa ảnh'
+          pendingDriveConfirm?.type === 'CLEAR_ALL_PHOTOS'
+            ? 'Xóa toàn bộ thư viện Google Drive'
+            : hasCloudTargets
+              ? 'Xác nhận xóa file trên Google Drive'
+              : 'Xóa ảnh'
         }
       >
         {pendingDriveConfirm && (
@@ -318,18 +316,6 @@ export function DarkroomOverlays() {
                     )}
                   </>
                 )}
-
-                {pendingDriveConfirm.type === 'REPLACE_THUMBNAIL' && (
-                  <p>
-                    Ảnh{' '}
-                    <span className="font-mono-tech font-semibold text-white">
-                      "{pendingDriveConfirm.displayName}"
-                    </span>{' '}
-                    đã có thumbnail cũ trên Google Drive. Xác nhận xóa thumbnail
-                    cũ trên Google Drive và thay bằng ảnh xem trước mới sau khi
-                    chỉnh màu?
-                  </p>
-                )}
               </div>
             </div>
 
@@ -339,18 +325,14 @@ export function DarkroomOverlays() {
                 onClick={() => void cancelPendingDriveAction()}
                 className="flex-1 rounded-xl border border-[#262626] bg-[#1A1A1A] py-3 text-xs font-semibold text-white"
               >
-                {pendingDriveConfirm.type === 'REPLACE_THUMBNAIL'
-                  ? 'Hủy (Giữ ảnh cũ)'
-                  : 'Hủy'}
+                Hủy
               </button>
               <button
                 type="button"
                 onClick={() => void confirmPendingDriveAction()}
                 className="flex-1 rounded-xl bg-[#D93F3F] py-3 text-xs font-semibold text-white"
               >
-                {pendingDriveConfirm.type === 'REPLACE_THUMBNAIL'
-                  ? 'Xác nhận thay thế'
-                  : 'Xác nhận xóa'}
+                Xác nhận xóa
               </button>
             </div>
           </div>

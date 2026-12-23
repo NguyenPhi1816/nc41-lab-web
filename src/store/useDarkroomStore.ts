@@ -142,17 +142,6 @@ export type DriveConfirmRequest =
       count: number;
       sampleNames: string[];
       onConfirmed?: () => void;
-    }
-  | {
-      type: 'REPLACE_THUMBNAIL';
-      photoId: string;
-      displayName: string;
-      oldThumbnailDriveFileId: string;
-      newThumbBlob: Blob;
-      filmStock: FilmStockId;
-      params: FilmParams;
-      activeRecipeId: string | null;
-      onDone?: () => void;
     };
 
 const DEFAULT_EDITOR_SESSION: ActiveEditorSession = {
@@ -1817,114 +1806,10 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         });
         return;
       }
-
-      if (pending.type === 'REPLACE_THUMBNAIL') {
-        if (!isCloudSignedIn()) {
-          pending.onDone?.();
-          return;
-        }
-        if (!isDriveAccessAvailable()) {
-          useAuthStore
-            .getState()
-            .triggerDriveReauth(
-              'Cần kết nối lại Google Drive để thay thế thumbnail cũ.'
-            );
-          pending.onDone?.();
-          return;
-        }
-
-        const { executed } = await runWithServerReady(async () => {
-          set({
-            uploadProgress: {
-              active: true,
-              stage: `Đang cập nhật thumbnail cho ${pending.displayName}...`,
-              percent: 25,
-            },
-          });
-
-          try {
-            const thumbMime = pending.newThumbBlob.type || 'image/jpeg';
-            const session = await nc41ApiClient.createUploadSession({
-              purpose: 'thumbnail',
-              fileName: `thumb_${pending.photoId}_${Date.now()}.jpg`,
-              mimeType: thumbMime,
-              fileSizeBytes: pending.newThumbBlob.size,
-            });
-            const uploaded = await nc41ApiClient.uploadBlobToDriveSession(
-              session.uploadUrl,
-              pending.newThumbBlob,
-              session.mimeType || thumbMime,
-              (pct) => {
-                set({
-                  uploadProgress: {
-                    active: true,
-                    stage: `Đang tải thumbnail mới lên Drive (${pct}%)`,
-                    percent: 25 + Math.round(pct * 0.6),
-                  },
-                });
-              }
-            );
-
-            const updated = await nc41ApiClient.updatePhoto(pending.photoId, {
-              filmStock: pending.filmStock,
-              params: filmParamsToApiParams(pending.params),
-              activeRecipeId: pending.activeRecipeId,
-              thumbnailDriveFileId: uploaded.id,
-              thumbnailMimeType: thumbMime,
-              thumbnailSizeBytes: pending.newThumbBlob.size,
-              confirmReplaceThumbnail: true,
-            });
-
-            const existingLocal = get().recentEdits.find(
-              (e) => e.id === pending.photoId
-            );
-            const mapped = mapApiPhotoToRecentEdit(updated, existingLocal);
-            const nextList = [
-              mapped,
-              ...get().recentEdits.filter((e) => e.id !== mapped.id),
-            ].sort((a, b) => b.updatedAt - a.updatedAt);
-
-            set({ recentEdits: nextList });
-            await webDarkroomStorage.saveRecentEdits(nextList);
-            void useAuthStore.getState().refreshDriveQuota();
-            showToast('Đã thay thế thumbnail trên Google Drive');
-          } catch (err) {
-            if (!(err instanceof ApiError && err.isDriveAuthError)) {
-              const msg = err instanceof Error ? err.message : String(err);
-              showToast(`Cập nhật thumbnail thất bại: ${msg}`);
-            }
-          } finally {
-            set({ uploadProgress: null });
-            pending.onDone?.();
-          }
-        });
-        if (!executed) {
-          pending.onDone?.();
-        }
-      }
     },
 
     cancelPendingDriveAction: async () => {
-      const pending = get().pendingDriveConfirm;
       set({ pendingDriveConfirm: null });
-      if (!pending) return;
-
-      // If user declines replacing Drive thumbnail, still persist non-destructive film params metadata
-      if (pending.type === 'REPLACE_THUMBNAIL') {
-        if (isCloudSignedIn()) {
-          try {
-            await nc41ApiClient.updatePhoto(pending.photoId, {
-              filmStock: pending.filmStock,
-              params: filmParamsToApiParams(pending.params),
-              activeRecipeId: pending.activeRecipeId,
-            });
-            showToast('Đã lưu thông số chỉnh màu (giữ thumbnail cũ trên Drive)');
-          } catch {
-            // ignore non-critical background save error
-          }
-        }
-        pending.onDone?.();
-      }
     },
 
     openFileInEditor: async (file, recipeToApply = null) => {
@@ -2423,72 +2308,111 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         },
       }));
 
-      // Sync edited photo params / thumbnail replacement to backend
+      // Sync edited photo params & overwrite thumbnail on Drive by default without confirmation
       if (isCloudSignedIn() && existing?.syncedToCloud) {
-        if (newThumbBlob && existing.thumbnailDriveFileId) {
-          set({
-            pendingDriveConfirm: {
-              type: 'REPLACE_THUMBNAIL',
-              photoId: existing.id,
-              displayName: snap.displayName,
-              oldThumbnailDriveFileId: existing.thumbnailDriveFileId,
-              newThumbBlob,
-              filmStock: snap.filmStock,
-              params: cleanParams,
-              activeRecipeId: snap.activeRecipeId,
-            },
-          });
-        } else if (
-          newThumbBlob &&
-          !existing.thumbnailDriveFileId &&
-          isDriveAccessAvailable()
-        ) {
-          try {
-            const thumbMime = newThumbBlob.type || 'image/jpeg';
-            const session = await nc41ApiClient.createUploadSession({
-              purpose: 'thumbnail',
-              fileName: `thumb_${existing.id}.jpg`,
-              mimeType: thumbMime,
-              fileSizeBytes: newThumbBlob.size,
+        if (newThumbBlob && isDriveAccessAvailable()) {
+          const isReplacing = Boolean(existing.thumbnailDriveFileId);
+          let syncedToast: string | null = null;
+          await runWithServerReady(async () => {
+            set({
+              uploadProgress: {
+                active: true,
+                stage: isReplacing
+                  ? `Đang cập nhật thumbnail cho ${snap.displayName}...`
+                  : `Đang tải thumbnail cho ${snap.displayName}...`,
+                percent: 25,
+              },
             });
-            const uploaded = await nc41ApiClient.uploadBlobToDriveSession(
-              session.uploadUrl,
-              newThumbBlob,
-              session.mimeType || thumbMime
-            );
-            const updated = await nc41ApiClient.updatePhoto(existing.id, {
-              filmStock: snap.filmStock,
-              params: filmParamsToApiParams(cleanParams),
-              activeRecipeId: snap.activeRecipeId,
-              thumbnailDriveFileId: uploaded.id,
-              thumbnailMimeType: thumbMime,
-              thumbnailSizeBytes: newThumbBlob.size,
-            });
-            const mapped = mapApiPhotoToRecentEdit(updated, existing);
-            const nextList = [
-              mapped,
-              ...get().recentEdits.filter((e) => e.id !== mapped.id),
-            ].sort((a, b) => b.updatedAt - a.updatedAt);
-            set({ recentEdits: nextList });
-            await webDarkroomStorage.saveRecentEdits(nextList);
-          } catch {
-            void nc41ApiClient
-              .updatePhoto(existing.id, {
+
+            try {
+              const thumbMime = newThumbBlob.type || 'image/jpeg';
+              const session = await nc41ApiClient.createUploadSession({
+                purpose: 'thumbnail',
+                fileName: `thumb_${existing.id}_${Date.now()}.jpg`,
+                mimeType: thumbMime,
+                fileSizeBytes: newThumbBlob.size,
+              });
+              const uploaded = await nc41ApiClient.uploadBlobToDriveSession(
+                session.uploadUrl,
+                newThumbBlob,
+                session.mimeType || thumbMime,
+                (pct) => {
+                  set({
+                    uploadProgress: {
+                      active: true,
+                      stage: isReplacing
+                        ? `Đang tải thumbnail mới lên Drive (${pct}%)`
+                        : `Đang tải thumbnail lên Drive (${pct}%)`,
+                      percent: 25 + Math.round(pct * 0.6),
+                    },
+                  });
+                }
+              );
+
+              const updated = await nc41ApiClient.updatePhoto(existing.id, {
                 filmStock: snap.filmStock,
                 params: filmParamsToApiParams(cleanParams),
                 activeRecipeId: snap.activeRecipeId,
-              })
-              .catch(() => {});
+                thumbnailDriveFileId: uploaded.id,
+                thumbnailMimeType: thumbMime,
+                thumbnailSizeBytes: newThumbBlob.size,
+                ...(isReplacing ? { confirmReplaceThumbnail: true } : {}),
+              });
+
+              const existingLocal =
+                get().recentEdits.find((e) => e.id === existing.id) ?? existing;
+              const mapped = mapApiPhotoToRecentEdit(updated, existingLocal);
+              const nextList = [
+                mapped,
+                ...get().recentEdits.filter((e) => e.id !== mapped.id),
+              ].sort((a, b) => b.updatedAt - a.updatedAt);
+
+              set({ recentEdits: nextList });
+              await webDarkroomStorage.saveRecentEdits(nextList);
+              void useAuthStore.getState().refreshDriveQuota();
+              syncedToast = isReplacing
+                ? 'Đã lưu tiến độ và cập nhật thumbnail trên Google Drive'
+                : 'Đã lưu tiến độ chỉnh sửa';
+            } catch (err) {
+              void nc41ApiClient
+                .updatePhoto(existing.id, {
+                  filmStock: snap.filmStock,
+                  params: filmParamsToApiParams(cleanParams),
+                  activeRecipeId: snap.activeRecipeId,
+                })
+                .catch(() => {});
+              if (!(err instanceof ApiError && err.isDriveAuthError)) {
+                const msg = err instanceof Error ? err.message : String(err);
+                syncedToast = `Đã lưu tiến độ (cập nhật thumbnail Drive thất bại: ${msg})`;
+              }
+            } finally {
+              set({ uploadProgress: null });
+            }
+          });
+
+          if (syncedToast) {
+            showToast(syncedToast);
+          } else {
+            showToast('Đã lưu tiến độ chỉnh sửa');
           }
-        } else {
-          void nc41ApiClient
-            .updatePhoto(existing.id, {
-              filmStock: snap.filmStock,
-              params: filmParamsToApiParams(cleanParams),
-              activeRecipeId: snap.activeRecipeId,
-            })
-            .catch(() => {});
+          return true;
         }
+
+        if (newThumbBlob && existing.thumbnailDriveFileId) {
+          useAuthStore
+            .getState()
+            .triggerDriveReauth(
+              'Cần kết nối lại Google Drive để ghi đè thumbnail cũ.'
+            );
+        }
+
+        void nc41ApiClient
+          .updatePhoto(existing.id, {
+            filmStock: snap.filmStock,
+            params: filmParamsToApiParams(cleanParams),
+            activeRecipeId: snap.activeRecipeId,
+          })
+          .catch(() => {});
       }
 
       showToast('Đã lưu tiến độ chỉnh sửa');
