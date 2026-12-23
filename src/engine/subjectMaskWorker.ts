@@ -82,10 +82,38 @@ function createProgressCallback() {
         sum += value;
       }
       const avg = Math.round(sum / Math.max(fileProgress.size, 1));
+      const clamped = Math.max(0, Math.min(100, avg));
       postProgress({
         stage: 'loading_model',
-        progress: Math.max(0, Math.min(100, avg)),
-        message: `Đang tải công cụ lần đầu (${avg}%)…`,
+        progress: clamped >= 100 ? null : clamped,
+        message:
+          clamped >= 100
+            ? 'Đang khởi tạo công cụ (lần đầu mất vài giây)…'
+            : `Đang tải công cụ lần đầu (${clamped}%)…`,
+      });
+    } else if (info.status === 'done') {
+      if (info.file) {
+        fileProgress.set(info.file, 100);
+      }
+      let allDone = fileProgress.size > 0;
+      for (const value of fileProgress.values()) {
+        if (value < 100) {
+          allDone = false;
+          break;
+        }
+      }
+      if (allDone) {
+        postProgress({
+          stage: 'loading_model',
+          progress: null,
+          message: 'Đang khởi tạo công cụ (lần đầu mất vài giây)…',
+        });
+      }
+    } else if (info.status === 'ready') {
+      postProgress({
+        stage: 'loading_model',
+        progress: null,
+        message: 'Đang xem qua bức ảnh…',
       });
     } else if (info.status === 'initiate') {
       postProgress({
