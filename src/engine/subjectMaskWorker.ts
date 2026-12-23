@@ -21,8 +21,38 @@ import type {
 const MODEL_ID = 'Xenova/slimsam-77-uniform';
 
 env.allowLocalModels = false;
-if (!self.crossOriginIsolated && env.backends.onnx.wasm) {
-  env.backends.onnx.wasm.numThreads = 1;
+if (env.backends.onnx.wasm) {
+  if (!self.crossOriginIsolated) {
+    env.backends.onnx.wasm.numThreads = 1;
+  }
+  // Avoid spawning a nested worker proxy from inside our Web Worker
+  env.backends.onnx.wasm.proxy = false;
+}
+
+function isIosSafari(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /iP(hone|ad|od)/i.test(ua);
+}
+
+function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  message: string
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
 }
 
 interface LoadedSamBundle {
@@ -129,71 +159,66 @@ async function loadBundle(): Promise<LoadedSamBundle> {
   if (bundlePromise) return bundlePromise;
 
   bundlePromise = (async () => {
-    const progressCallback = createProgressCallback();
     const processor = await AutoProcessor.from_pretrained(MODEL_ID, {
-      progress_callback: progressCallback,
+      progress_callback: createProgressCallback(),
     });
 
     const imageProcessor = processor.image_processor as SamImageProcessor;
 
-    let device: SubjectDeviceBackend = hasWebGpuSupport() ? 'webgpu' : 'wasm';
+    // On iOS Safari, WebGPU is often unavailable or unstable inside Web Workers
+    // for SlimSAM, so start directly on single-threaded WASM with basic graph opts.
+    const preferWasm = isIosSafari() || !hasWebGpuSupport();
+    let device: SubjectDeviceBackend = preferWasm ? 'wasm' : 'webgpu';
     let model: SamModel;
 
+    const loadWasm = async (dtype?: 'q8' | 'fp16' | 'fp32') => {
+      postProgress({
+        stage: 'loading_model',
+        progress: null,
+        message: 'Đang khởi tạo công cụ (lần đầu mất vài giây)…',
+      });
+      return withTimeout(
+        SamModel.from_pretrained(MODEL_ID, {
+          device: 'wasm',
+          ...(dtype ? { dtype } : {}),
+          session_options: {
+            graphOptimizationLevel: 'basic',
+            executionMode: 'sequential',
+          },
+          progress_callback: createProgressCallback(),
+        }) as Promise<SamModel>,
+        25_000,
+        `Quá thời gian khởi tạo WASM (${dtype ?? 'default'})`
+      );
+    };
+
     try {
-      model = (await SamModel.from_pretrained(MODEL_ID, {
-        device,
-        ...(device === 'wasm' ? { dtype: 'q8' } : {}),
-        progress_callback: progressCallback,
-      })) as SamModel;
-    } catch (firstErr) {
       if (device === 'webgpu') {
-        device = 'wasm';
-        postProgress({
-          stage: 'loading_model',
-          progress: null,
-          message: 'Đang tối ưu cho thiết bị của bạn…',
-        });
-        try {
-          model = (await SamModel.from_pretrained(MODEL_ID, {
-            device: 'wasm',
-            dtype: 'q8',
-            progress_callback: progressCallback,
-          })) as SamModel;
-        } catch (q8Err) {
-          try {
-            model = (await SamModel.from_pretrained(MODEL_ID, {
-              device: 'wasm',
-              progress_callback: progressCallback,
-            })) as SamModel;
-          } catch (wasmErr) {
-            const detail =
-              wasmErr instanceof Error
-                ? wasmErr.message
-                : q8Err instanceof Error
-                  ? q8Err.message
-                  : String(firstErr);
-            throw new Error(
-              `Không thể khởi tạo trên thiết bị này (${detail})`
-            );
-          }
-        }
+        model = await withTimeout(
+          SamModel.from_pretrained(MODEL_ID, {
+            device: 'webgpu',
+            progress_callback: createProgressCallback(),
+          }) as Promise<SamModel>,
+          25_000,
+          'Quá thời gian khởi tạo WebGPU'
+        );
       } else {
-        try {
-          model = (await SamModel.from_pretrained(MODEL_ID, {
-            device: 'wasm',
-            progress_callback: progressCallback,
-          })) as SamModel;
-        } catch (fallbackErr) {
-          const detail =
-            fallbackErr instanceof Error
-              ? fallbackErr.message
-              : firstErr instanceof Error
-                ? firstErr.message
-                : String(firstErr);
-          throw new Error(
-            `Không thể khởi tạo trên thiết bị này (${detail})`
-          );
-        }
+        // On iOS/WASM try fp32 first with basic graph opts (avoids quantized
+        // ConvInteger deadlocks in Safari WebKit while staying only ~38 MB total).
+        model = await loadWasm(isIosSafari() ? 'fp32' : 'q8');
+      }
+    } catch (firstErr) {
+      device = 'wasm';
+      try {
+        model = await loadWasm(isIosSafari() ? 'q8' : 'fp32');
+      } catch (secondErr) {
+        const detail =
+          secondErr instanceof Error
+            ? secondErr.message
+            : firstErr instanceof Error
+              ? firstErr.message
+              : String(firstErr);
+        throw new Error(`Không thể khởi tạo trên thiết bị này (${detail})`);
       }
     }
 
