@@ -71,11 +71,33 @@ class SubjectMaskClient {
 
   private send(
     request: SubjectWorkerRequest,
-    transfer?: Transferable[]
+    transfer?: Transferable[],
+    timeoutMs = 35_000
   ): Promise<SubjectWorkerResponse> {
     const worker = this.getWorker();
     return new Promise<SubjectWorkerResponse>((resolve, reject) => {
-      this.pending.set(request.id, { resolve, reject });
+      const timer = window.setTimeout(() => {
+        if (!this.pending.has(request.id)) return;
+        this.pending.delete(request.id);
+        this.worker?.terminate();
+        this.worker = null;
+        reject(
+          new Error(
+            'Thiết bị xử lý quá lâu hoặc không đủ bộ nhớ để chạy công cụ này.'
+          )
+        );
+      }, timeoutMs);
+
+      this.pending.set(request.id, {
+        resolve: (msg) => {
+          window.clearTimeout(timer);
+          resolve(msg);
+        },
+        reject: (err) => {
+          window.clearTimeout(timer);
+          reject(err);
+        },
+      });
       if (transfer && transfer.length > 0) {
         worker.postMessage(request, transfer);
       } else {
@@ -98,7 +120,8 @@ class SubjectMaskClient {
         height: imageData.height,
         rgba: buffer,
       },
-      [buffer]
+      [buffer],
+      45_000
     );
     if (response.type !== 'encode_ok') {
       throw new Error('Phản hồi không hợp lệ khi phân tích ảnh');

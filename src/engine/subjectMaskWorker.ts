@@ -159,6 +159,11 @@ async function loadBundle(): Promise<LoadedSamBundle> {
   if (bundlePromise) return bundlePromise;
 
   bundlePromise = (async () => {
+    postProgress({
+      stage: 'loading_model',
+      progress: null,
+      message: 'Đang chuẩn bị cấu hình ảnh…',
+    });
     const processor = await AutoProcessor.from_pretrained(MODEL_ID, {
       progress_callback: createProgressCallback(),
     });

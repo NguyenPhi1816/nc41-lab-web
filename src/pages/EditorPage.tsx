@@ -681,7 +681,10 @@ export function EditorPage() {
         setEditorViewport(1, 0, 0);
       }
       const rect = nc41WebEngine.getEditorDisplayImageRect();
-      const imageData = nc41WebEngine.captureEditorDisplayImageData(1024);
+      const isMobileIos = /iP(hone|ad|od)/i.test(navigator.userAgent || '');
+      const imageData = nc41WebEngine.captureEditorDisplayImageData(
+        isMobileIos ? 640 : 1024
+      );
       if (!rect || !imageData) {
         setSubjectStatus('error');
         setSubjectStatusMsg('Không thể chụp khung hình ảnh để phân tích.');
