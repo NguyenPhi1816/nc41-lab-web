@@ -114,9 +114,10 @@ async function loadBundle(): Promise<LoadedSamBundle> {
     try {
       model = (await SamModel.from_pretrained(MODEL_ID, {
         device,
+        ...(device === 'wasm' ? { dtype: 'q8' } : {}),
         progress_callback: progressCallback,
       })) as SamModel;
-    } catch {
+    } catch (firstErr) {
       if (device === 'webgpu') {
         device = 'wasm';
         postProgress({
@@ -124,12 +125,47 @@ async function loadBundle(): Promise<LoadedSamBundle> {
           progress: null,
           message: 'Đang tối ưu cho thiết bị của bạn…',
         });
-        model = (await SamModel.from_pretrained(MODEL_ID, {
-          device: 'wasm',
-          progress_callback: progressCallback,
-        })) as SamModel;
+        try {
+          model = (await SamModel.from_pretrained(MODEL_ID, {
+            device: 'wasm',
+            dtype: 'q8',
+            progress_callback: progressCallback,
+          })) as SamModel;
+        } catch (q8Err) {
+          try {
+            model = (await SamModel.from_pretrained(MODEL_ID, {
+              device: 'wasm',
+              progress_callback: progressCallback,
+            })) as SamModel;
+          } catch (wasmErr) {
+            const detail =
+              wasmErr instanceof Error
+                ? wasmErr.message
+                : q8Err instanceof Error
+                  ? q8Err.message
+                  : String(firstErr);
+            throw new Error(
+              `Không thể khởi tạo trên thiết bị này (${detail})`
+            );
+          }
+        }
       } else {
-        throw new Error('Không thể khởi tạo công cụ chọn chủ thể trên trình duyệt này');
+        try {
+          model = (await SamModel.from_pretrained(MODEL_ID, {
+            device: 'wasm',
+            progress_callback: progressCallback,
+          })) as SamModel;
+        } catch (fallbackErr) {
+          const detail =
+            fallbackErr instanceof Error
+              ? fallbackErr.message
+              : firstErr instanceof Error
+                ? firstErr.message
+                : String(firstErr);
+          throw new Error(
+            `Không thể khởi tạo trên thiết bị này (${detail})`
+          );
+        }
       }
     }
 
