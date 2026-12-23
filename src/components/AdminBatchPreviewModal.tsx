@@ -17,6 +17,11 @@ import { adminApiClient } from '@/services/adminApiClient';
 import { ApiError } from '@/services/nc41ApiClient';
 import type { AdminCommunityRecipe } from '@/types/api';
 import { FILM_STOCK_META } from '@/types/film';
+import {
+  isRawFileName,
+  RAW_FILE_ACCEPT,
+  RAW_UNSUPPORTED_MESSAGE,
+} from '@/utils/rawFiles';
 
 interface AdminBatchPreviewModalProps {
   open: boolean;
@@ -86,6 +91,14 @@ export function AdminBatchPreviewModal({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+
+    if (!isRawFileName(file.name)) {
+      setDecodedBuffer(null);
+      setSelectedFileName(null);
+      setStatusText(null);
+      setErrorText(RAW_UNSUPPORTED_MESSAGE);
+      return;
+    }
 
     setDecodingFile(true);
     setErrorText(null);
@@ -328,7 +341,7 @@ export function AdminBatchPreviewModal({
         <input
           ref={fileInputRef}
           type="file"
-          accept=".raf,.dng,.cr2,.cr3,.nef,.arw,.orf,.rw2,image/*"
+          accept={RAW_FILE_ACCEPT}
           className="hidden"
           onChange={handleFileChange}
         />
@@ -344,8 +357,8 @@ export function AdminBatchPreviewModal({
                 Tạo ảnh Preview hàng loạt
               </h2>
               <p className="text-xs text-[#8A8A8A]">
-                Chọn 1 ảnh gốc (.RAF hoặc JPG/PNG) để áp lần lượt từng recipe và
-                lưu vào folder public trên backend
+                Chọn 1 ảnh gốc RAW (.RAF, .DNG, .CR2, .CR3, .NEF, .ARW...) để áp
+                lần lượt từng công thức và lưu vào thư mục public trên máy chủ
               </p>
             </div>
           </div>

@@ -51,6 +51,7 @@ import {
   type HistogramData,
   type LightroomAdjustments,
 } from '@/types/film';
+import { RAW_FILE_ACCEPT } from '@/utils/rawFiles';
 
 interface EditorHistorySnapshot {
   filmStock: FilmStockId;
@@ -879,7 +880,7 @@ export function EditorPage() {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".raf,.dng,.cr2,.cr3,.nef,.arw,.orf,.rw2,image/*"
+        accept={RAW_FILE_ACCEPT}
         className="hidden"
         onChange={handleFileChange}
       />
@@ -980,10 +981,10 @@ export function EditorPage() {
                   <ImagePlus className="h-6 w-6" />
                 </div>
                 <p className="text-sm font-semibold text-white">
-                  Mở ảnh từ máy
+                  Mở ảnh RAW từ máy
                 </p>
                 <p className="font-mono-tech text-xs text-[#8A8A8A]">
-                  RAF · DNG · JPG · PNG
+                  RAF · DNG · CR2 · NEF · ARW
                 </p>
               </button>
 
@@ -1359,7 +1360,7 @@ export function EditorPage() {
               <span className="text-sm font-semibold">Từ thiết bị</span>
             </div>
             <span className="font-mono-tech text-xs text-black/75">
-              RAF · DNG · JPG
+              RAF · DNG · CR2 · NEF · ARW
             </span>
           </button>
 

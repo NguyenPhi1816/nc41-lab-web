@@ -1,10 +1,7 @@
 import { CloudOff, Image as ImageIcon, Loader2, RotateCw } from 'lucide-react';
 import { useRef, useState } from 'react';
 
-import {
-  isWebRenderableImageFile,
-  useDriveImageUrl,
-} from '@/hooks/useDriveImageUrl';
+import { useDriveImageUrl } from '@/hooks/useDriveImageUrl';
 import { useAuthStore } from '@/store/useAuthStore';
 import { runWithServerReady } from '@/store/useBackendStore';
 
@@ -12,10 +9,6 @@ interface StoredThumbImageProps {
   storageKey: string;
   driveFileId?: string | null;
   contentPath?: string | null;
-  originalDriveFileId?: string | null;
-  originalContentPath?: string | null;
-  originalFileName?: string | null;
-  originalMimeType?: string | null;
   alt: string;
   className?: string;
   compact?: boolean;
@@ -25,10 +18,6 @@ export function StoredThumbImage({
   storageKey,
   driveFileId,
   contentPath,
-  originalDriveFileId,
-  originalContentPath,
-  originalFileName,
-  originalMimeType,
   alt,
   className = 'h-full w-full object-cover',
   compact = true,
@@ -36,36 +25,17 @@ export function StoredThumbImage({
   const reconnectGoogleDrive = useAuthStore((s) => s.reconnectGoogleDrive);
   const isReconnectingDrive = useAuthStore((s) => s.isReconnectingDrive);
 
-  // Always prefer JPEG/WebP thumbnail over original.
-  // Only fall back to original if it is a web-renderable image (NEVER camera RAW like .RAF/.DNG/.ARW).
-  const hasThumbnailSource = Boolean(
-    (driveFileId && driveFileId.trim().length > 0) ||
-      (contentPath && contentPath.trim().length > 0)
-  );
-  const canFallbackToOriginal =
-    !hasThumbnailSource &&
-    isWebRenderableImageFile(originalFileName, originalMimeType);
-
-  const effectiveDriveFileId = hasThumbnailSource
-    ? driveFileId
-    : canFallbackToOriginal
-      ? originalDriveFileId
-      : null;
-  const effectiveContentPath = hasThumbnailSource
-    ? contentPath
-    : canFallbackToOriginal
-      ? originalContentPath
-      : null;
-
+  // Always render JPEG/WebP thumbnail only; originals are strictly RAW files
+  // which browsers cannot decode directly inside <img>.
   const { url, status, retry, invalidateAndRetry } = useDriveImageUrl(
-    effectiveDriveFileId,
-    effectiveContentPath,
+    driveFileId,
+    contentPath,
     { storageKey }
   );
 
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const autoRecoveredKeyRef = useRef<string | null>(null);
-  const sourceIdentity = `${storageKey}|${effectiveDriveFileId ?? ''}|${effectiveContentPath ?? ''}`;
+  const sourceIdentity = `${storageKey}|${driveFileId ?? ''}|${contentPath ?? ''}`;
   const imgDecodeFailed = Boolean(url && failedUrl === url);
 
   const handleImgError = () => {

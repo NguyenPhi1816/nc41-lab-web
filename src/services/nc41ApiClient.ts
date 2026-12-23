@@ -1269,9 +1269,6 @@ export function inferPhotoMimeType(fileName: string, fallbackType?: string): str
   if (lower.endsWith('.arw')) return 'image/x-sony-arw';
   if (lower.endsWith('.orf')) return 'image/x-olympus-orf';
   if (lower.endsWith('.rw2')) return 'image/x-panasonic-rw2';
-  if (lower.endsWith('.png')) return 'image/png';
-  if (lower.endsWith('.webp')) return 'image/webp';
-  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
   return 'application/octet-stream';
 }
 

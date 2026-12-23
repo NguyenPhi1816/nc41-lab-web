@@ -20,6 +20,7 @@ import { useAuthStore } from '@/store/useAuthStore';
 import { useDarkroomStore } from '@/store/useDarkroomStore';
 import { FILM_STOCK_META } from '@/types/film';
 import { groupPhotosByDateLabel } from '@/utils/formatters';
+import { RAW_FILE_ACCEPT } from '@/utils/rawFiles';
 
 export function LibraryPage() {
   const navigate = useNavigate();
@@ -83,7 +84,7 @@ export function LibraryPage() {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".raf,.dng,.cr2,.cr3,.nef,.arw,.orf,.rw2,image/*"
+        accept={RAW_FILE_ACCEPT}
         className="hidden"
         onChange={handleFileSelected}
       />
@@ -225,12 +226,6 @@ export function LibraryPage() {
                         storageKey={item.thumbnailKey}
                         driveFileId={item.thumbnailDriveFileId}
                         contentPath={item.thumbnailContentPath}
-                        originalDriveFileId={item.originalDriveFileId}
-                        originalContentPath={item.originalContentPath}
-                        originalFileName={
-                          item.originalFileName || item.displayName
-                        }
-                        originalMimeType={item.originalMimeType}
                         alt={item.displayName}
                         compact
                       />

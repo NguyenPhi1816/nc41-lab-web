@@ -40,6 +40,7 @@ import {
   generateUuid,
   getOfficialLutEntries,
 } from '@/utils/formatters';
+import { isRawFileName, RAW_UNSUPPORTED_MESSAGE } from '@/utils/rawFiles';
 import {
   buildExportFilename,
   downloadBlob,
@@ -405,7 +406,7 @@ function formatDriveImportError(err: unknown): {
         isAuthExpired: false,
         message:
           extractBackendMessage(err) ||
-          'File không được hỗ trợ (không phải ảnh/RAW, là SVG, thư mục, Google Docs hoặc đang ở thùng rác).',
+          'Tệp không được hỗ trợ. Chỉ chấp nhận tệp ảnh RAW (.RAF, .DNG, .CR2, .CR3, .NEF, .ARW, .ORF, .RW2...).',
       };
     }
     if (err.status === 401 || err.isDriveAuthError) {
@@ -508,6 +509,10 @@ async function runDriveImportQueue(
             'Phiên Google Drive đã hết hạn. Vui lòng kết nối lại Google.',
             { isDriveAuthError: true }
           );
+        }
+
+        if (!isRawFileName(item.fileName)) {
+          throw new ApiError(400, RAW_UNSUPPORTED_MESSAGE);
         }
 
         // Step 1: Copy original into NC41 Lab/originals (skip if already copied on retry)
@@ -1813,6 +1818,10 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
     },
 
     openFileInEditor: async (file, recipeToApply = null) => {
+      if (!isRawFileName(file.name)) {
+        showToast(RAW_UNSUPPORTED_MESSAGE);
+        return false;
+      }
       const recentId = generateUuid();
       const rawFileKey = `raw_${recentId}_${file.name}`;
       await webDarkroomStorage.saveBinaryFile(rawFileKey, file);
@@ -1849,7 +1858,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
           const authErr = useAuthStore.getState().authError;
           showToast(
             authErr ||
-              'Vui lòng đăng nhập Google để import ảnh từ Google Drive.'
+              'Vui lòng đăng nhập Google để nhập ảnh RAW từ Google Drive.'
           );
           return false;
         }
@@ -1902,7 +1911,19 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
           return false;
         }
 
-        const initialItems: DriveImportItem[] = pickedFiles.map((file) => ({
+        const rawPickedFiles = pickedFiles.filter((file) =>
+          isRawFileName(file.name)
+        );
+        const skippedCount = pickedFiles.length - rawPickedFiles.length;
+        if (rawPickedFiles.length === 0) {
+          showToast(RAW_UNSUPPORTED_MESSAGE);
+          return false;
+        }
+        if (skippedCount > 0) {
+          showToast(`Đã bỏ qua ${skippedCount} tệp không phải ảnh RAW`);
+        }
+
+        const initialItems: DriveImportItem[] = rawPickedFiles.map((file) => ({
           id: `${file.id}_${generateUuid()}`,
           sourceFileId: file.id,
           fileName: file.name,

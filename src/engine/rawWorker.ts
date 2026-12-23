@@ -4,6 +4,11 @@ import { convertRgba8ToLinearHalf } from './halfFloat';
 import type { RawWorkerRequest, RawWorkerResponse } from './rawDecoder.types';
 import type { RawDecodeInfo } from '@/types/film';
 import { generateUuid } from '@/utils/formatters';
+import {
+  getFileExtension,
+  isRawFileName,
+  RAW_UNSUPPORTED_MESSAGE,
+} from '@/utils/rawFiles';
 
 interface Nc41WasmModule {
   FS: {
@@ -38,26 +43,13 @@ interface Nc41WasmModule {
   HEAPU8: Uint8Array;
 }
 
-const STANDARD_IMAGE_EXTENSIONS = new Set([
-  'jpg',
-  'jpeg',
-  'png',
-  'webp',
-  'bmp',
-  'gif',
-  'avif',
-  'heic',
-  'heif',
-]);
-
 const RAF_MAGIC = 'FUJIFILMCCD-RAW ';
 
 let wasmPromise: Promise<Nc41WasmModule> | null = null;
 let wasmUnavailableError: Error | null = null;
 
 function getExtension(fileName: string): string {
-  const idx = fileName.lastIndexOf('.');
-  return idx >= 0 ? fileName.slice(idx + 1).toLowerCase() : '';
+  return getFileExtension(fileName);
 }
 
 function formatExifSummary(
@@ -507,7 +499,7 @@ function parseTiffExif(
   }
 }
 
-async function decodeStandardImage(
+async function decodeEmbeddedRawPreview(
   file: Blob,
   fileName: string,
   halfSize: boolean,
@@ -628,7 +620,7 @@ async function decodeRawEmbeddedPreviewFallback(
   jpegCopy.set(jpegBytes);
   const previewBlob = new Blob([jpegCopy], { type: 'image/jpeg' });
 
-  return decodeStandardImage(previewBlob, fileName, halfSize, exif);
+  return decodeEmbeddedRawPreview(previewBlob, fileName, halfSize, exif);
 }
 
 async function decodeRawWithWasm(
@@ -728,7 +720,10 @@ async function decodeRawWithWasm(
 self.onmessage = async (event: MessageEvent<RawWorkerRequest>) => {
   const { id, file, fileName, halfSize } = event.data;
   try {
-    const ext = getExtension(fileName);
+    if (!isRawFileName(fileName)) {
+      throw new Error(RAW_UNSUPPORTED_MESSAGE);
+    }
+
     let result: {
       width: number;
       height: number;
@@ -736,33 +731,26 @@ self.onmessage = async (event: MessageEvent<RawWorkerRequest>) => {
       info: RawDecodeInfo;
     };
 
-    if (STANDARD_IMAGE_EXTENSIONS.has(ext)) {
-      result = await decodeStandardImage(file, fileName, halfSize);
+    try {
+      result = await decodeRawWithWasm(file, fileName, halfSize);
       console.info(
-        `[NC41 RawWorker] ${fileName}: standard image (${result.width}x${result.height}, isSrgbSource=${result.info.isSrgbSource})`
+        `[NC41 RawWorker] ${fileName}: WASM RAW decoded (${result.width}x${result.height}, isSrgbSource=${result.info.isSrgbSource})`
       );
-    } else {
-      try {
-        result = await decodeRawWithWasm(file, fileName, halfSize);
-        console.info(
-          `[NC41 RawWorker] ${fileName}: WASM RAW decoded (${result.width}x${result.height}, isSrgbSource=${result.info.isSrgbSource})`
-        );
-      } catch (wasmErr) {
-        console.warn(
-          `[NC41 RawWorker] ${fileName}: WASM RAW decode failed, using embedded JPEG fallback:`,
-          wasmErr
-        );
-        // Fallback: extract embedded JPEG preview + EXIF from .RAF / camera RAW
-        result = await decodeRawEmbeddedPreviewFallback(
-          file,
-          fileName,
-          halfSize,
-          wasmErr
-        );
-        console.info(
-          `[NC41 RawWorker] ${fileName}: embedded JPEG fallback loaded (${result.width}x${result.height}, isSrgbSource=${result.info.isSrgbSource})`
-        );
-      }
+    } catch (wasmErr) {
+      console.warn(
+        `[NC41 RawWorker] ${fileName}: WASM RAW decode failed, using embedded JPEG fallback:`,
+        wasmErr
+      );
+      // Fallback: extract embedded JPEG preview + EXIF from .RAF / camera RAW
+      result = await decodeRawEmbeddedPreviewFallback(
+        file,
+        fileName,
+        halfSize,
+        wasmErr
+      );
+      console.info(
+        `[NC41 RawWorker] ${fileName}: embedded JPEG fallback loaded (${result.width}x${result.height}, isSrgbSource=${result.info.isSrgbSource})`
+      );
     }
 
     const msg: RawWorkerResponse = {

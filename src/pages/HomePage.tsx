@@ -35,6 +35,7 @@ import {
   WhiteBalanceMode,
 } from '@/types/film';
 import { formatEv, formatHalfStep, formatSignedInt } from '@/utils/formatters';
+import { RAW_FILE_ACCEPT } from '@/utils/rawFiles';
 
 function buildRecipeSpecRows(
   recipe: CustomRecipe
@@ -190,7 +191,7 @@ export function HomePage() {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".raf,.dng,.cr2,.cr3,.nef,.arw,.orf,.rw2,image/*"
+        accept={RAW_FILE_ACCEPT}
         className="hidden"
         onChange={handleFileSelected}
       />
@@ -317,10 +318,10 @@ export function HomePage() {
                   >
                     <ImagePlus className="h-7 w-7 text-white" />
                     <p className="text-sm font-semibold text-white">
-                      Nhập ảnh RAW hoặc ảnh thường
+                      Nhập ảnh RAW
                     </p>
                     <p className="font-mono-tech text-[11px] text-[#7A7A7A]">
-                      .RAF · .DNG · .JPG · .PNG
+                      .RAF · .DNG · .CR2 · .NEF · .ARW
                     </p>
                   </button>
                 </div>
@@ -351,12 +352,6 @@ export function HomePage() {
                           storageKey={item.thumbnailKey}
                           driveFileId={item.thumbnailDriveFileId}
                           contentPath={item.thumbnailContentPath}
-                          originalDriveFileId={item.originalDriveFileId}
-                          originalContentPath={item.originalContentPath}
-                          originalFileName={
-                            item.originalFileName || item.displayName
-                          }
-                          originalMimeType={item.originalMimeType}
                           alt={item.displayName}
                           compact
                         />

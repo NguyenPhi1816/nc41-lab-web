@@ -14,6 +14,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { BottomSheet } from "@/components/BottomSheet";
 import { useAuthStore } from "@/store/useAuthStore";
 import { useDarkroomStore } from "@/store/useDarkroomStore";
+import { RAW_FILE_ACCEPT } from "@/utils/rawFiles";
 
 export function DarkroomBottomNav() {
   const navigate = useNavigate();
@@ -54,7 +55,7 @@ export function DarkroomBottomNav() {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".raf,.dng,.cr2,.cr3,.nef,.arw,.orf,.rw2,image/*"
+        accept={RAW_FILE_ACCEPT}
         className="hidden"
         onChange={handleFileSelected}
       />

@@ -239,10 +239,6 @@ export async function openGoogleDrivePicker(options: {
 
   return new Promise<PickedDriveFile[]>((resolve, reject) => {
     try {
-      const imagesView = new pickerNs.DocsView(
-        pickerNs.ViewId.DOCS_IMAGES
-      ).setIncludeFolders(true);
-
       const allFilesView = new pickerNs.DocsView(
         pickerNs.ViewId.DOCS
       ).setIncludeFolders(true);
@@ -252,14 +248,13 @@ export async function openGoogleDrivePicker(options: {
         .setOAuthToken(accessToken)
         .setOrigin(origin)
         .enableFeature(pickerNs.Feature.MULTISELECT_ENABLED)
-        .addView(imagesView)
         .addView(allFilesView);
 
       if (typeof builder.setLocale === 'function') {
         builder.setLocale('vi');
       }
       if (typeof builder.setTitle === 'function') {
-        builder.setTitle('Chọn ảnh từ Google Drive');
+        builder.setTitle('Chọn ảnh RAW từ Google Drive');
       }
 
       let settled = false;
