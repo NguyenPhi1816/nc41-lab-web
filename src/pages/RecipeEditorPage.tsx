@@ -160,8 +160,8 @@ export function RecipeEditorPage() {
     const slot = await saveFullRecipe(saved, existingRecipe?.id ?? null);
     showToast(
       existingRecipe
-        ? `Updated C${slot} "${saved.name}"`
-        : `Saved to C${slot} "${saved.name}"`
+        ? `Đã cập nhật C${slot} "${saved.name}"`
+        : `Đã lưu vào C${slot} "${saved.name}"`
     );
     setEditingRecipeId(null);
     navigate(-1);
@@ -176,11 +176,11 @@ export function RecipeEditorPage() {
             type="button"
             onClick={handleClose}
             className="flex h-9 w-9 items-center justify-center rounded-full text-white active:bg-[#1A1A1A]"
-            aria-label="Close"
+            aria-label="Đóng"
           >
             <X className="h-5 w-5" />
           </button>
-          <h1 className="text-[17px] font-semibold text-white">Recipe</h1>
+          <h1 className="text-[17px] font-semibold text-white">Công thức</h1>
         </div>
 
         <div className="flex items-center gap-1">
@@ -189,7 +189,7 @@ export function RecipeEditorPage() {
             disabled={!canUndo}
             onClick={handleUndo}
             className="flex h-9 w-9 items-center justify-center rounded-full text-white active:bg-[#1A1A1A] disabled:text-[#7A7A7A]"
-            aria-label="Undo"
+            aria-label="Hoàn tác"
           >
             <Undo2 className="h-5 w-5" />
           </button>
@@ -198,7 +198,7 @@ export function RecipeEditorPage() {
             disabled={!canRedo}
             onClick={handleRedo}
             className="flex h-9 w-9 items-center justify-center rounded-full text-white active:bg-[#1A1A1A] disabled:text-[#7A7A7A]"
-            aria-label="Redo"
+            aria-label="Làm lại"
           >
             <Redo2 className="h-5 w-5" />
           </button>
@@ -207,7 +207,7 @@ export function RecipeEditorPage() {
             onClick={() => void handleSave()}
             className="ml-1 rounded-full bg-white px-4 py-1.5 text-xs font-semibold text-black active:opacity-85"
           >
-            Save
+            Lưu
           </button>
         </div>
       </header>
@@ -245,7 +245,7 @@ export function RecipeEditorPage() {
           {/* Full X-Processor 5 Controls List */}
           <div className="flex flex-col gap-2 px-4">
             <SegmentedRow
-              label="Dynamic Range"
+              label="Dải tương phản"
               value={params.dynamicRange}
               options={DYNAMIC_RANGE_MODES.map((m) => ({
                 value: m,
@@ -254,7 +254,7 @@ export function RecipeEditorPage() {
               onChange={(dynamicRange) => handleParamsPatch({ dynamicRange })}
             />
             <SteppedRulerSlider
-              label="Highlight"
+              label="Vùng sáng"
               value={params.highlightTone}
               min={-2}
               max={4}
@@ -263,7 +263,7 @@ export function RecipeEditorPage() {
               onCommit={(highlightTone) => handleParamsPatch({ highlightTone })}
             />
             <SteppedRulerSlider
-              label="Shadow"
+              label="Vùng tối"
               value={params.shadowTone}
               min={-2}
               max={4}
@@ -272,7 +272,7 @@ export function RecipeEditorPage() {
               onCommit={(shadowTone) => handleParamsPatch({ shadowTone })}
             />
             <SteppedRulerSlider
-              label="Color"
+              label="Độ màu"
               value={params.color}
               min={-4}
               max={4}
@@ -281,7 +281,7 @@ export function RecipeEditorPage() {
               onCommit={(color) => handleParamsPatch({ color })}
             />
             <SegmentedRow
-              label="Color Chrome"
+              label="Hiệu ứng Chrome"
               value={params.colorChromeEffect}
               options={EFFECT_STRENGTH_OPTIONS.map((o) => ({
                 value: o,
@@ -292,7 +292,7 @@ export function RecipeEditorPage() {
               }
             />
             <SegmentedRow
-              label="FX Blue"
+              label="Hiệu ứng xanh"
               value={params.colorChromeBlue}
               options={EFFECT_STRENGTH_OPTIONS.map((o) => ({
                 value: o,
@@ -303,7 +303,7 @@ export function RecipeEditorPage() {
               }
             />
             <SegmentedRow
-              label="White Balance"
+              label="Cân bằng trắng"
               value={params.wbMode}
               options={WHITE_BALANCE_MODES.map((m) => ({
                 value: m,
@@ -313,7 +313,7 @@ export function RecipeEditorPage() {
             />
             {params.wbMode === WhiteBalanceMode.KELVIN && (
               <SteppedRulerSlider
-                label="Color Temp"
+                label="Nhiệt độ màu"
                 value={params.wbKelvin}
                 min={2500}
                 max={10000}
@@ -331,7 +331,7 @@ export function RecipeEditorPage() {
               }
             />
             <SteppedRulerSlider
-              label="Clarity"
+              label="Độ trong (Clarity)"
               value={params.clarity}
               min={-5}
               max={5}
@@ -340,7 +340,7 @@ export function RecipeEditorPage() {
               onCommit={(clarity) => handleParamsPatch({ clarity })}
             />
             <SteppedRulerSlider
-              label="Sharpness"
+              label="Độ nét"
               value={params.sharpness}
               min={-4}
               max={4}
@@ -349,7 +349,7 @@ export function RecipeEditorPage() {
               onCommit={(sharpness) => handleParamsPatch({ sharpness })}
             />
             <SteppedRulerSlider
-              label="Noise Reduction"
+              label="Giảm nhiễu"
               value={params.noiseReduction}
               min={-4}
               max={4}
@@ -360,7 +360,7 @@ export function RecipeEditorPage() {
               }
             />
             <SegmentedRow
-              label="Grain Effect"
+              label="Hiệu ứng hạt"
               value={params.grain}
               options={GRAIN_MODE_OPTIONS.map((o) => ({
                 value: o,
@@ -370,7 +370,7 @@ export function RecipeEditorPage() {
             />
             {params.grain !== 'OFF' && (
               <SegmentedRow
-                label="Grain Size"
+                label="Cỡ hạt"
                 value={params.grainSize}
                 options={GRAIN_SIZE_OPTIONS.map((o) => ({
                   value: o,

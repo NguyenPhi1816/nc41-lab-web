@@ -60,7 +60,7 @@ export function DarkroomBottomNav() {
       />
 
       <nav
-        aria-label="Primary navigation"
+        aria-label="Điều hướng chính"
         className="flex shrink-0 items-center justify-around border-t border-[#262626] bg-black px-2 pb-6 pt-3"
       >
         <button
@@ -81,7 +81,7 @@ export function DarkroomBottomNav() {
               isDarkroomActive ? "text-white" : "text-[#7A7A7A]"
             }`}
           >
-            Darkroom
+            Phòng tối
           </span>
         </button>
 
@@ -103,14 +103,14 @@ export function DarkroomBottomNav() {
               isRecipesActive ? "text-white" : "text-[#7A7A7A]"
             }`}
           >
-            Recipes
+            Công thức
           </span>
         </button>
 
         <button
           type="button"
           onClick={() => setActionSheetOpen(true)}
-          aria-label="Actions"
+          aria-label="Tác vụ"
           className="mx-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-black active:opacity-85"
         >
           <Plus className="h-5 w-5" />
@@ -133,7 +133,7 @@ export function DarkroomBottomNav() {
               isCommunityPage ? "text-white" : "text-[#7A7A7A]"
             }`}
           >
-            Community
+            Cộng đồng
           </span>
         </button>
 
@@ -162,7 +162,7 @@ export function DarkroomBottomNav() {
               isUserPage ? "text-white" : "text-[#7A7A7A]"
             }`}
           >
-            User
+            Tài khoản
           </span>
         </button>
       </nav>
@@ -184,7 +184,7 @@ export function DarkroomBottomNav() {
             <div className="flex items-center gap-3">
               <FolderOpen className="h-5 w-5" />
               <span className="text-[15px] font-semibold">
-                Import từ thiết bị
+                Nhập từ thiết bị
               </span>
             </div>
             <span className="font-mono-tech text-[11px] font-medium text-black/80">
@@ -203,7 +203,7 @@ export function DarkroomBottomNav() {
             <div className="flex items-center gap-3">
               <HardDrive className="h-5 w-5" />
               <span className="text-[15px] font-semibold">
-                Import từ Google Drive
+                Nhập từ Google Drive
               </span>
             </div>
             <span className="font-mono-tech text-[11px] text-white/70">
@@ -222,10 +222,10 @@ export function DarkroomBottomNav() {
           >
             <div className="flex items-center gap-3">
               <SlidersHorizontal className="h-5 w-5" />
-              <span className="text-[15px] font-semibold">New Recipe</span>
+              <span className="text-[15px] font-semibold">Công thức mới</span>
             </div>
             <span className="font-mono-tech text-[11px] text-white/70">
-              CUSTOM
+              TÙY CHỈNH
             </span>
           </button>
         </div>

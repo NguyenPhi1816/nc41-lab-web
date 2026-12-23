@@ -10,14 +10,14 @@ const GOOGLE_PERMISSIONS_URL = 'https://myaccount.google.com/permissions';
 const SUPPORT_EMAIL = 'nguyenphi1816@gmail.com';
 
 export function PrivacyPolicyPage() {
-  const [lang, setLang] = useState<LegalLang>('en');
+  const [lang, setLang] = useState<LegalLang>('vi');
 
   if (lang === 'vi') {
     return (
       <LegalLayout
-        title="Chính sách Quyền riêng tư (Privacy Policy)"
+        title="Chính sách quyền riêng tư"
         subtitle="Cách NC41 Lab truy cập, sử dụng và bảo vệ dữ liệu tài khoản Google cũng như thư viện ảnh của bạn."
-        lastUpdated="December 2026"
+        lastUpdated="Tháng 12, 2026"
         lang={lang}
         onLangChange={setLang}
         activePage="privacy"
@@ -97,7 +97,7 @@ export function PrivacyPolicyPage() {
               trong thư mục{' '}
               <span className="font-mono-tech text-white">NC41 Lab</span> trên
               Google Drive cá nhân của bạn. Ứng dụng luôn hiển thị hộp thoại xác
-              nhận rõ ràng trước khi xóa ảnh hoặc thay thế thumbnail cũ trên
+              nhận rõ ràng trước khi xóa ảnh hoặc xóa toàn bộ thư viện trên
               Google Drive.
             </li>
           </ul>

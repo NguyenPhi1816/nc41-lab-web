@@ -1,7 +1,7 @@
 {
   "name": "NC41 Lab",
   "short_name": "NC41 Lab",
-  "description": "Fujifilm-inspired Monochrome Darkroom for Web",
+  "description": "Phòng tối giả lập màu film lấy cảm hứng từ Fujifilm trên web",
   "start_url": "/",
   "display": "standalone",
   "orientation": "portrait",

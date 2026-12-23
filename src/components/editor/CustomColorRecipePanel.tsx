@@ -29,7 +29,7 @@ import { formatEv, formatHalfStep, formatSignedInt } from '@/utils/formatters';
 type CustomColorSubTab = 'FILM' | 'TONE' | 'COLOR' | 'DETAIL';
 
 const CUSTOM_SUB_TABS: { id: CustomColorSubTab; label: string }[] = [
-  { id: 'FILM', label: 'Film' },
+  { id: 'FILM', label: 'Phim' },
   { id: 'TONE', label: 'Tông' },
   { id: 'COLOR', label: 'Màu' },
   { id: 'DETAIL', label: 'Chi tiết' },
@@ -180,7 +180,7 @@ export function CustomColorRecipePanel({
               onCommit={(v) => commit({ exposureEv: v })}
             />
             <SegmentedRow
-              label="Dynamic Range"
+              label="Dải tương phản"
               value={params.dynamicRange}
               options={DYNAMIC_RANGE_MODES.map((m) => ({
                 value: m,
@@ -190,7 +190,7 @@ export function CustomColorRecipePanel({
             />
             <LightroomSlider
               compact
-              label="Highlight Tone"
+              label="Vùng sáng"
               value={params.highlightTone}
               min={-2}
               max={4}
@@ -202,7 +202,7 @@ export function CustomColorRecipePanel({
             />
             <LightroomSlider
               compact
-              label="Shadow Tone"
+              label="Vùng tối"
               value={params.shadowTone}
               min={-2}
               max={4}
@@ -219,7 +219,7 @@ export function CustomColorRecipePanel({
           <div className="flex flex-col gap-1">
             <LightroomSlider
               compact
-              label="Độ màu (Color)"
+              label="Độ màu"
               value={params.color}
               min={-4}
               max={4}
@@ -230,7 +230,7 @@ export function CustomColorRecipePanel({
               onCommit={(v) => commit({ color: v })}
             />
             <SegmentedRow
-              label="Color Chrome"
+              label="Hiệu ứng Chrome"
               value={params.colorChromeEffect}
               options={EFFECT_STRENGTH_OPTIONS.map((o) => ({
                 value: o,
@@ -239,7 +239,7 @@ export function CustomColorRecipePanel({
               onChange={(colorChromeEffect) => commit({ colorChromeEffect })}
             />
             <SegmentedRow
-              label="FX Blue"
+              label="Hiệu ứng xanh"
               value={params.colorChromeBlue}
               options={EFFECT_STRENGTH_OPTIONS.map((o) => ({
                 value: o,
@@ -284,7 +284,7 @@ export function CustomColorRecipePanel({
           <div className="flex flex-col gap-1">
             <LightroomSlider
               compact
-              label="Clarity"
+              label="Độ trong (Clarity)"
               value={params.clarity}
               min={-5}
               max={5}
@@ -319,7 +319,7 @@ export function CustomColorRecipePanel({
               onCommit={(v) => commit({ noiseReduction: v })}
             />
             <SegmentedRow
-              label="Hạt film (Grain)"
+              label="Hạt film"
               value={params.grain}
               options={GRAIN_MODE_OPTIONS.map((o) => ({
                 value: o,

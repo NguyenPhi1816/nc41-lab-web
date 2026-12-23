@@ -64,6 +64,15 @@ const DEFAULT_LIGHTINGS = [
   'All-Day',
 ];
 
+const LIGHTING_LABELS: Record<string, string> = {
+  Daylight: 'Ban ngày',
+  'Golden Hour': 'Giờ vàng',
+  Overcast: 'Trời râm',
+  Night: 'Ban đêm',
+  'All-Day': 'Cả ngày',
+  Indoor: 'Trong nhà',
+};
+
 const PAGE_LIMIT = 18;
 const EMPTY_SAVED_IDS = new Set<string>();
 
@@ -218,7 +227,7 @@ export function CommunityRecipesPage() {
         const msg =
           err instanceof ApiError || err instanceof Error
             ? err.message
-            : 'Không thể tải danh sách Community Recipes.';
+            : 'Không thể tải danh sách công thức cộng đồng.';
         setLoadError(msg);
       } finally {
         if (active) setLoading(false);
@@ -356,7 +365,7 @@ export function CommunityRecipesPage() {
       customName?: string
     ): Promise<boolean> => {
       if (!isAuthenticated) {
-        promptSignIn('lưu công thức vào My Recipes');
+        promptSignIn('lưu công thức vào Công thức của tôi');
         return false;
       }
       if (savingId) return false;
@@ -372,9 +381,9 @@ export function CommunityRecipesPage() {
         if (result.recipe && result.recipe.id) {
           const mapped = mapApiRecipeToCustomRecipe(result.recipe);
           const slotNum = await upsertSavedCustomRecipe(mapped);
-          showToast(`Đã lưu "${mapped.name}" vào My Recipes (C${slotNum})`);
+          showToast(`Đã lưu "${mapped.name}" vào Công thức của tôi (C${slotNum})`);
         } else {
-          showToast(`Đã lưu "${customName || recipe.name}" vào My Recipes`);
+          showToast(`Đã lưu "${customName || recipe.name}" vào Công thức của tôi`);
         }
 
         const nextSaveCount =
@@ -488,7 +497,7 @@ export function CommunityRecipesPage() {
         <div className="flex items-center gap-2.5">
           <Nc41Logo size="sm" />
           <h1 className="text-[17px] font-semibold tracking-tight text-white">
-            Community
+            Cộng đồng
           </h1>
         </div>
 
@@ -519,7 +528,7 @@ export function CommunityRecipesPage() {
                 </span>
               </span>
               <span className="font-mono-tech shrink-0 text-xs text-[#9A9A9A]">
-                Mở Editor
+                Mở trình sửa
               </span>
             </button>
           )}
@@ -614,7 +623,7 @@ export function CommunityRecipesPage() {
           {/* Results Area */}
           {loading ? (
             <section
-              aria-label="Đang tải Community Recipes"
+              aria-label="Đang tải công thức cộng đồng"
               className="flex flex-col gap-3"
             >
               {Array.from({ length: 4 }).map((_, idx) => (
@@ -624,7 +633,7 @@ export function CommunityRecipesPage() {
           ) : loadError ? (
             <section className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-[#242424] bg-[#121212] px-5 py-12 text-center">
               <p className="text-sm font-semibold text-white">
-                Không thể tải Community Recipes
+                Không thể tải công thức cộng đồng
               </p>
               <p className="text-xs text-[#8E8E8E]">{loadError}</p>
               <button
@@ -777,14 +786,14 @@ export function CommunityRecipesPage() {
           <div className="flex flex-col gap-2">
             <div className="relative">
               <select
-                aria-label="Lọc theo Film Simulation"
+                aria-label="Lọc theo giả lập film"
                 value={selectedFilmStock}
                 onChange={(e) =>
                   setSelectedFilmStock(e.target.value as FilmStockId | '')
                 }
                 className="h-10 w-full appearance-none rounded-xl border border-[#262626] bg-[#121212] pl-3 pr-8 text-xs text-white outline-none focus:border-white"
               >
-                <option value="">Tất cả Film Simulation</option>
+                <option value="">Tất cả giả lập film</option>
                 {ORDERED_FILM_STOCKS.map((stock) => {
                   const cnt = filmStockCountMap.get(stock);
                   return (
@@ -826,7 +835,7 @@ export function CommunityRecipesPage() {
                 <option value="">Tất cả điều kiện ánh sáng</option>
                 {lightingOptions.map((opt) => (
                   <option key={opt.value} value={opt.value}>
-                    {opt.label || opt.value}
+                    {LIGHTING_LABELS[opt.value] || opt.label || opt.value}
                     {opt.count > 0 ? ` (${opt.count})` : ''}
                   </option>
                 ))}
@@ -838,7 +847,7 @@ export function CommunityRecipesPage() {
           {facets?.tags && facets.tags.length > 0 && (
             <div className="flex flex-col gap-2">
               <span className="text-xs font-medium text-[#8A8A8A]">
-                Tags phổ biến
+                Thẻ phổ biến
               </span>
               <div className="flex flex-wrap gap-1.5">
                 {facets.tags.slice(0, 12).map((tagItem) => {

@@ -207,7 +207,7 @@ export function AdminCommunityRecipesPage() {
         setLoadError(
           err instanceof Error
             ? err.message
-            : 'Không thể tải danh sách Community Recipes.'
+            : 'Không thể tải danh sách công thức cộng đồng.'
         );
       } finally {
         if (active) setLoading(false);
@@ -396,7 +396,7 @@ export function AdminCommunityRecipesPage() {
                 </span>
               </div>
               <p className="text-xs text-[#8A8A8A]">
-                Quản lý kho công thức Community Recipes
+                Quản lý kho công thức cộng đồng
               </p>
             </div>
           </div>
@@ -464,7 +464,7 @@ export function AdminCommunityRecipesPage() {
               to="/community"
               className="text-xs text-[#8A8A8A] underline underline-offset-4 hover:text-white"
             >
-              Quay về trang Community
+              Quay về trang Cộng đồng
             </Link>
           </div>
         </div>
@@ -500,7 +500,7 @@ export function AdminCommunityRecipesPage() {
               to="/community"
               className="ml-3 hidden items-center gap-1 text-xs text-[#8A8A8A] hover:text-white sm:inline-flex"
             >
-              Xem trang Community
+              Xem trang Cộng đồng
               <ExternalLink className="h-3.5 w-3.5" />
             </Link>
           </div>
@@ -524,7 +524,7 @@ export function AdminCommunityRecipesPage() {
               className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-white px-3.5 text-xs font-semibold text-black active:opacity-85"
             >
               <Plus className="h-4 w-4" />
-              Thêm Recipe
+              Thêm công thức
             </button>
 
             <button
@@ -895,7 +895,7 @@ export function AdminCommunityRecipesPage() {
                                 title={
                                   recipe.status ===
                                   CommunityRecipeStatus.PUBLISHED
-                                    ? 'Ẩn khỏi Community'
+                                    ? 'Ẩn khỏi Cộng đồng'
                                     : 'Hiển thị lại'
                                 }
                               >
@@ -1022,14 +1022,14 @@ export function AdminCommunityRecipesPage() {
               <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[#FF7A7A]" />
               <div>
                 <h2 className="text-base font-semibold text-white">
-                  Xóa công thức Community?
+                  Xóa công thức cộng đồng?
                 </h2>
                 <p className="mt-1 text-xs leading-relaxed text-[#A8A8A8]">
                   Bạn sắp xóa vĩnh viễn{' '}
                   <span className="font-semibold text-white">
                     &ldquo;{deleteTarget.name}&rdquo;
                   </span>{' '}
-                  khỏi kho Community Recipes. Hành động này không thể hoàn tác.
+                  khỏi kho công thức cộng đồng. Hành động này không thể hoàn tác.
                 </p>
               </div>
             </div>

@@ -46,46 +46,46 @@ function buildRecipeSpecRows(
   const wbShiftValue = `R ${formatSignedInt(recipe.wbShiftRed)}  B ${formatSignedInt(recipe.wbShiftBlue)}`;
   const grainValue =
     recipe.grain === GrainMode.OFF
-      ? 'Off'
+      ? 'Tắt'
       : `${GRAIN_MODE_META[recipe.grain].label} · ${GRAIN_SIZE_META[recipe.grainSize].label}`;
 
   const rows: { label: string; value: string }[] = [
     {
-      label: 'Film Simulation',
+      label: 'Giả lập film',
       value: FILM_STOCK_META[recipe.filmStock].displayName,
     },
     {
-      label: 'Dynamic Range',
+      label: 'Dải tương phản',
       value: DYNAMIC_RANGE_META[recipe.dynamicRange].label,
     },
-    { label: 'Highlight', value: formatHalfStep(recipe.highlightTone) },
-    { label: 'Shadow', value: formatHalfStep(recipe.shadowTone) },
-    { label: 'Color', value: formatSignedInt(Math.round(recipe.color)) },
+    { label: 'Vùng sáng', value: formatHalfStep(recipe.highlightTone) },
+    { label: 'Vùng tối', value: formatHalfStep(recipe.shadowTone) },
+    { label: 'Độ màu', value: formatSignedInt(Math.round(recipe.color)) },
     {
-      label: 'Color Chrome Effect',
+      label: 'Hiệu ứng Color Chrome',
       value: EFFECT_STRENGTH_META[recipe.colorChromeEffect].label,
     },
     {
-      label: 'Color Chrome FX Blue',
+      label: 'Hiệu ứng xanh (FX Blue)',
       value: EFFECT_STRENGTH_META[recipe.colorChromeBlue].label,
     },
-    { label: 'White Balance', value: wbValue },
-    { label: 'WB Shift', value: wbShiftValue },
-    { label: 'Clarity', value: formatSignedInt(Math.round(recipe.clarity)) },
+    { label: 'Cân bằng trắng', value: wbValue },
+    { label: 'Dịch chuyển WB', value: wbShiftValue },
+    { label: 'Độ trong (Clarity)', value: formatSignedInt(Math.round(recipe.clarity)) },
     {
-      label: 'Sharpness',
+      label: 'Độ nét',
       value: formatSignedInt(Math.round(recipe.sharpness)),
     },
     {
-      label: 'Noise Reduction',
+      label: 'Giảm nhiễu',
       value: formatSignedInt(Math.round(recipe.noiseReduction)),
     },
-    { label: 'Grain Effect', value: grainValue },
+    { label: 'Hiệu ứng hạt', value: grainValue },
   ];
 
   if (recipe.includeExposure) {
     rows.push({
-      label: 'Exposure',
+      label: 'Phơi sáng',
       value: `${formatEv(recipe.exposureEv)} EV`,
     });
   }
@@ -235,14 +235,14 @@ export function HomePage() {
             {/* Recipes Quick Strip */}
             <section className="flex flex-col gap-3">
               <div className="flex items-center justify-between px-4">
-                <h2 className="text-sm font-semibold text-white">Recipes</h2>
+                <h2 className="text-sm font-semibold text-white">Công thức</h2>
                 <button
                   type="button"
                   onClick={() => setActiveHomeTab('RECIPES')}
                   className="flex items-center gap-1 text-[#7A7A7A] active:opacity-80"
                 >
                   <span className="font-mono-tech text-[11px] font-medium">
-                    All {recipes.length}
+                    Tất cả {recipes.length}
                   </span>
                   <ChevronRight className="h-3.5 w-3.5" />
                 </button>
@@ -260,7 +260,7 @@ export function HomePage() {
                   >
                     <Plus className="h-[18px] w-[18px] text-white" />
                     <span className="text-xs font-medium text-[#7A7A7A]">
-                      New Recipe
+                      Công thức mới
                     </span>
                   </button>
                 ) : (
@@ -293,7 +293,7 @@ export function HomePage() {
             {/* Recent Darkroom Edits */}
             <section className="flex flex-col gap-3">
               <div className="flex items-center justify-between px-4">
-                <h2 className="text-sm font-semibold text-white">Recent</h2>
+                <h2 className="text-sm font-semibold text-white">Gần đây</h2>
                 {recentEdits.length > 0 && (
                   <button
                     type="button"
@@ -301,7 +301,7 @@ export function HomePage() {
                     className="flex items-center gap-1 text-[#7A7A7A] active:opacity-80"
                   >
                     <span className="font-mono-tech text-[11px] font-medium">
-                      See All
+                      Xem tất cả
                     </span>
                     <ChevronRight className="h-3.5 w-3.5" />
                   </button>
@@ -317,7 +317,7 @@ export function HomePage() {
                   >
                     <ImagePlus className="h-7 w-7 text-white" />
                     <p className="text-sm font-semibold text-white">
-                      Import RAW or Photo
+                      Nhập ảnh RAW hoặc ảnh thường
                     </p>
                     <p className="font-mono-tech text-[11px] text-[#7A7A7A]">
                       .RAF · .DNG · .JPG · .PNG
@@ -366,7 +366,7 @@ export function HomePage() {
                         type="button"
                         onClick={() => requestDeleteRecentEdits([item])}
                         className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full bg-black/72 text-white"
-                        aria-label="Delete photo"
+                        aria-label="Xóa ảnh"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -401,7 +401,7 @@ export function HomePage() {
                   </div>
                   <div className="min-w-0">
                     <p className="truncate text-xs font-semibold text-white">
-                      Community Recipes
+                      Công thức cộng đồng
                     </p>
                     <p className="truncate text-[11px] text-[#8A8A8A]">
                       Khám phá công thức Fujifilm X Weekly, FUJISTYLE & cộng đồng
@@ -423,7 +423,7 @@ export function HomePage() {
                     : 'border-[#262626] bg-[#121212] text-[#7A7A7A]'
                 }`}
               >
-                All
+                Tất cả
               </button>
               {ORDERED_FILM_STOCKS.map((stock) => {
                 const active = recipeFilter === stock;
@@ -448,14 +448,14 @@ export function HomePage() {
               {filteredRecipes.length === 0 ? (
                 <div className="flex flex-col items-center gap-2.5 py-12 text-center">
                   <p className="font-mono-tech text-xs text-[#7A7A7A]">
-                    No recipes found.
+                    Chưa có công thức nào.
                   </p>
                   <button
                     type="button"
                     onClick={() => navigate('/community')}
                     className="rounded-xl border border-[#262626] bg-[#141414] px-3.5 py-2 text-xs font-medium text-white active:opacity-80"
                   >
-                    Khám phá Community Recipes
+                    Khám phá Công thức cộng đồng
                   </button>
                 </div>
               ) : (
@@ -503,8 +503,8 @@ export function HomePage() {
                             className="flex h-8 w-8 items-center justify-center rounded-full text-white/70 active:bg-[#1A1A1A]"
                             aria-label={
                               isExpanded
-                                ? 'Collapse recipe parameters'
-                                : 'Expand recipe parameters'
+                                ? 'Thu gọn thông số công thức'
+                                : 'Mở rộng thông số công thức'
                             }
                           >
                             {isExpanded ? (
@@ -521,7 +521,7 @@ export function HomePage() {
                               setMenuRecipeTarget({ recipe, slotLabel });
                             }}
                             className="relative z-10 flex h-9 w-9 items-center justify-center rounded-full text-white/70 active:bg-[#1A1A1A]"
-                            aria-label="Recipe options"
+                            aria-label="Tùy chọn công thức"
                           >
                             <MoreVertical className="pointer-events-none h-[18px] w-[18px]" />
                           </button>
@@ -611,7 +611,7 @@ export function HomePage() {
               }}
               className="py-3 text-left text-sm font-medium text-white active:opacity-70"
             >
-              Edit Recipe
+              Chỉnh sửa công thức
             </button>
             <button
               type="button"
@@ -622,7 +622,7 @@ export function HomePage() {
               }}
               className="py-3 text-left text-sm font-medium text-white active:opacity-70"
             >
-              Apply to Photo
+              Áp dụng lên ảnh
             </button>
             <button
               type="button"
@@ -634,7 +634,7 @@ export function HomePage() {
               }}
               className="py-3 text-left text-sm font-medium text-white active:opacity-70"
             >
-              Rename
+              Đổi tên
             </button>
             <button
               type="button"
@@ -645,7 +645,7 @@ export function HomePage() {
               }}
               className="py-3 text-left text-sm font-medium text-white active:opacity-70"
             >
-              Duplicate
+              Nhân bản
             </button>
             <button
               type="button"
@@ -658,11 +658,11 @@ export function HomePage() {
                 await navigator.clipboard
                   ?.writeText(`${target.name}\n${summary}`)
                   .catch(() => {});
-                showToast(`Copied ${target.name}`);
+                showToast(`Đã sao chép "${target.name}"`);
               }}
               className="py-3 text-left text-sm font-medium text-white active:opacity-70"
             >
-              Copy Recipe
+              Sao chép công thức
             </button>
 
             <button
@@ -689,7 +689,7 @@ export function HomePage() {
               }}
               className="py-3 text-left text-sm font-medium text-[#FF6B6B] active:opacity-70"
             >
-              Delete
+              Xóa
             </button>
           </div>
         )}
@@ -717,7 +717,7 @@ export function HomePage() {
                 className="h-[27px] w-[36px] object-contain"
               />
               <h3 className="text-base font-semibold tracking-tight text-white">
-                Rename Recipe
+                Đổi tên công thức
               </h3>
             </div>
 
@@ -727,7 +727,7 @@ export function HomePage() {
                 value={renameText}
                 onChange={(e) => setRenameText(e.target.value.slice(0, 32))}
                 maxLength={32}
-                placeholder="Recipe Name"
+                placeholder="Tên công thức"
                 autoFocus
                 className="w-full bg-transparent text-sm text-white placeholder-[#7A7A7A] outline-none"
               />
@@ -739,7 +739,7 @@ export function HomePage() {
                 onClick={() => setRenameTarget(null)}
                 className="flex-1 rounded-xl border border-[#262626] bg-[#1A1A1A] py-3 text-xs font-semibold text-white"
               >
-                Cancel
+                Hủy
               </button>
               <button
                 type="button"
@@ -751,7 +751,7 @@ export function HomePage() {
                 }}
                 className="flex-1 rounded-xl bg-white py-3 text-xs font-semibold text-black"
               >
-                Save
+                Lưu
               </button>
             </div>
           </div>

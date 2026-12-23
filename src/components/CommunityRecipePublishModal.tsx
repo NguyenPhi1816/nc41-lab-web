@@ -40,13 +40,13 @@ const SENSOR_PRESETS = [
   'Bayer / GFX',
 ];
 
-const LIGHTING_PRESETS = [
-  'Daylight',
-  'Golden Hour',
-  'Overcast',
-  'Night',
-  'All-Day',
-  'Indoor',
+const LIGHTING_PRESETS: { value: string; label: string }[] = [
+  { value: 'Daylight', label: 'Ban ngày' },
+  { value: 'Golden Hour', label: 'Giờ vàng' },
+  { value: 'Overcast', label: 'Trời râm' },
+  { value: 'Night', label: 'Ban đêm' },
+  { value: 'All-Day', label: 'Cả ngày' },
+  { value: 'Indoor', label: 'Trong nhà' },
 ];
 
 const SUGGESTED_TAGS = [
@@ -237,7 +237,7 @@ export function CommunityRecipePublishModal({
         return;
       }
 
-      showToast(`Đã chia sẻ "${result.name}" lên Community Recipes`);
+      showToast(`Đã chia sẻ "${result.name}" lên Công thức cộng đồng`);
       onPublished?.(result);
       onClose();
     } catch (err) {
@@ -273,8 +273,8 @@ export function CommunityRecipePublishModal({
           <div>
             <h2 className="text-base font-semibold tracking-tight text-white">
               {isFromCustom
-                ? 'Chia sẻ Recipe lên cộng đồng'
-                : 'Đóng góp Recipe mới'}
+                ? 'Chia sẻ công thức lên cộng đồng'
+                : 'Đóng góp công thức mới'}
             </h2>
             <p className="mt-0.5 text-xs text-[#8A8A8A]">
               {isFromCustom
@@ -368,7 +368,7 @@ export function CommunityRecipePublishModal({
                       htmlFor="cr-stock"
                       className="text-xs font-medium text-[#B8B8B8]"
                     >
-                      Film Simulation
+                      Giả lập film
                     </label>
                     <select
                       id="cr-stock"
@@ -394,7 +394,7 @@ export function CommunityRecipePublishModal({
                       htmlFor="cr-dr"
                       className="text-xs font-medium text-[#B8B8B8]"
                     >
-                      Dynamic Range
+                      Dải tương phản
                     </label>
                     <select
                       id="cr-dr"
@@ -417,7 +417,7 @@ export function CommunityRecipePublishModal({
                       htmlFor="cr-wb-mode"
                       className="text-xs font-medium text-[#B8B8B8]"
                     >
-                      White Balance
+                      Cân bằng trắng
                     </label>
                     <select
                       id="cr-wb-mode"
@@ -517,7 +517,7 @@ export function CommunityRecipePublishModal({
                       htmlFor="cr-hl"
                       className="text-[11px] text-[#8E8E8E]"
                     >
-                      Highlight
+                      Vùng sáng
                     </label>
                     <input
                       id="cr-hl"
@@ -539,7 +539,7 @@ export function CommunityRecipePublishModal({
                       htmlFor="cr-sh"
                       className="text-[11px] text-[#8E8E8E]"
                     >
-                      Shadow
+                      Vùng tối
                     </label>
                     <input
                       id="cr-sh"
@@ -561,7 +561,7 @@ export function CommunityRecipePublishModal({
                       htmlFor="cr-color"
                       className="text-[11px] text-[#8E8E8E]"
                     >
-                      Color
+                      Độ màu
                     </label>
                     <input
                       id="cr-color"
@@ -583,7 +583,7 @@ export function CommunityRecipePublishModal({
                       htmlFor="cr-sharp"
                       className="text-[11px] text-[#8E8E8E]"
                     >
-                      Sharpness
+                      Độ nét
                     </label>
                     <input
                       id="cr-sharp"
@@ -605,7 +605,7 @@ export function CommunityRecipePublishModal({
                       htmlFor="cr-nr"
                       className="text-[11px] text-[#8E8E8E]"
                     >
-                      Noise Red.
+                      Giảm nhiễu
                     </label>
                     <input
                       id="cr-nr"
@@ -627,7 +627,7 @@ export function CommunityRecipePublishModal({
                       htmlFor="cr-clarity"
                       className="text-[11px] text-[#8E8E8E]"
                     >
-                      Clarity
+                      Độ trong
                     </label>
                     <input
                       id="cr-clarity"
@@ -653,7 +653,7 @@ export function CommunityRecipePublishModal({
                       htmlFor="cr-cce"
                       className="text-[11px] text-[#8E8E8E]"
                     >
-                      Color Chrome
+                      Hiệu ứng Chrome
                     </label>
                     <select
                       id="cr-cce"
@@ -675,7 +675,7 @@ export function CommunityRecipePublishModal({
                       htmlFor="cr-ccb"
                       className="text-[11px] text-[#8E8E8E]"
                     >
-                      Chrome FX Blue
+                      Hiệu ứng xanh
                     </label>
                     <select
                       id="cr-ccb"
@@ -697,7 +697,7 @@ export function CommunityRecipePublishModal({
                       htmlFor="cr-grain"
                       className="text-[11px] text-[#8E8E8E]"
                     >
-                      Grain
+                      Hạt film
                     </label>
                     <select
                       id="cr-grain"
@@ -717,7 +717,7 @@ export function CommunityRecipePublishModal({
                       htmlFor="cr-grain-size"
                       className="text-[11px] text-[#8E8E8E]"
                     >
-                      Grain Size
+                      Cỡ hạt
                     </label>
                     <select
                       id="cr-grain-size"
@@ -746,7 +746,7 @@ export function CommunityRecipePublishModal({
                       onChange={(e) => setIncludeExposure(e.target.checked)}
                       className="h-4 w-4 accent-white"
                     />
-                    Gồm bù phơi sáng (Exposure EV)
+                    Gồm bù phơi sáng (EV)
                   </label>
                   {includeExposure && (
                     <input
@@ -774,7 +774,7 @@ export function CommunityRecipePublishModal({
                   htmlFor="cr-summary"
                   className="text-xs font-medium text-[#B8B8B8]"
                 >
-                  Mô tả ngắn (Summary)
+                  Mô tả ngắn
                 </label>
                 <textarea
                   id="cr-summary"
@@ -793,7 +793,7 @@ export function CommunityRecipePublishModal({
                     htmlFor="cr-sensor"
                     className="text-xs font-medium text-[#B8B8B8]"
                   >
-                    Cảm biến (Sensor)
+                    Cảm biến
                   </label>
                   <select
                     id="cr-sensor"
@@ -814,7 +814,7 @@ export function CommunityRecipePublishModal({
                     htmlFor="cr-camera"
                     className="text-xs font-medium text-[#B8B8B8]"
                   >
-                    Máy ảnh (Camera)
+                    Máy ảnh
                   </label>
                   <input
                     id="cr-camera"
@@ -841,8 +841,8 @@ export function CommunityRecipePublishModal({
                     className="rounded-xl border border-[#2A2A2A] bg-[#0D0D0D] px-3 py-2.5 text-xs text-white outline-none focus:border-white"
                   >
                     {LIGHTING_PRESETS.map((l) => (
-                      <option key={l} value={l}>
-                        {l}
+                      <option key={l.value} value={l.value}>
+                        {l.label}
                       </option>
                     ))}
                   </select>
@@ -854,7 +854,7 @@ export function CommunityRecipePublishModal({
                   htmlFor="cr-tags"
                   className="text-xs font-medium text-[#B8B8B8]"
                 >
-                  Tags (phân tách bằng dấu phẩy)
+                  Thẻ (phân tách bằng dấu phẩy)
                 </label>
                 <input
                   id="cr-tags"

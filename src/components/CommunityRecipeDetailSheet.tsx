@@ -147,83 +147,83 @@ export function CommunityRecipeDetailSheet({
 
   const grainDisplay =
     activeRecipe.grain === GrainMode.OFF
-      ? 'Off'
+      ? 'Tắt'
       : `${GRAIN_MODE_META[activeRecipe.grain].label} · ${GRAIN_SIZE_META[activeRecipe.grainSize].label}`;
 
   const qMenuCells: { code: string; label: string; value: string }[] = [
     {
       code: 'FILM',
-      label: 'Film Simulation',
+      label: 'Giả lập film',
       value: FILM_STOCK_META[activeRecipe.filmStock].displayName,
     },
     {
       code: 'DR',
-      label: 'Dynamic Range',
+      label: 'Dải tương phản',
       value:
         activeRecipe.sourceDynamicRangeLabel ||
         DYNAMIC_RANGE_META[activeRecipe.dynamicRange].label,
     },
     {
       code: 'GRAIN',
-      label: 'Grain Effect',
+      label: 'Hiệu ứng hạt',
       value: grainDisplay,
     },
     {
       code: 'CCE',
-      label: 'Color Chrome',
+      label: 'Hiệu ứng Chrome',
       value: EFFECT_STRENGTH_META[activeRecipe.colorChromeEffect].label,
     },
     {
       code: 'CCB',
-      label: 'Chrome FX Blue',
+      label: 'Hiệu ứng xanh',
       value: EFFECT_STRENGTH_META[activeRecipe.colorChromeBlue].label,
     },
     {
       code: 'WB',
-      label: 'White Balance',
+      label: 'Cân bằng trắng',
       value: wbDisplay,
     },
     {
       code: 'SHIFT',
-      label: 'WB Shift',
+      label: 'Dịch chuyển WB',
       value: `R${formatSignedInt(activeRecipe.wbShiftRed)} B${formatSignedInt(activeRecipe.wbShiftBlue)}`,
     },
     {
       code: 'H',
-      label: 'Highlight',
+      label: 'Vùng sáng',
       value: formatHalfStep(activeRecipe.highlightTone),
     },
     {
       code: 'S',
-      label: 'Shadow',
+      label: 'Vùng tối',
       value: formatHalfStep(activeRecipe.shadowTone),
     },
     {
       code: 'COLOR',
-      label: 'Color',
+      label: 'Độ màu',
       value: formatSignedInt(Math.round(activeRecipe.color)),
     },
     {
       code: 'SHARP',
-      label: 'Sharpness',
+      label: 'Độ nét',
       value: formatSignedInt(Math.round(activeRecipe.sharpness)),
     },
     {
       code: 'NR',
-      label: 'Noise Reduct.',
+      label: 'Giảm nhiễu',
       value: formatSignedInt(Math.round(activeRecipe.noiseReduction)),
     },
     {
       code: 'CL',
-      label: 'Clarity',
+      label: 'Độ trong (Clarity)',
       value: formatSignedInt(Math.round(activeRecipe.clarity)),
     },
     {
       code: 'EV',
-      label: 'Exposure',
+      label: 'Phơi sáng',
       value: activeRecipe.includeExposure
         ? `${formatEv(activeRecipe.exposureEv)} EV`
-        : 'Auto / Không cố định',
+        : 'Tự động / Không cố định',
     },
   ];
 
@@ -450,12 +450,12 @@ export function CommunityRecipeDetailSheet({
 
                 {convertedWbPreset && (
                   <p className="text-xs leading-relaxed text-amber-200/90">
-                    Preset WB gốc trên máy ({activeRecipe.sourceWbLabel}) đã được
-                    quy đổi sang nhiệt độ màu{' '}
+                    Công thức WB gốc trên máy ({activeRecipe.sourceWbLabel}) đã
+                    được quy đổi sang nhiệt độ màu{' '}
                     <span className="font-mono-tech font-semibold tabular-nums">
                       {activeRecipe.wbKelvin}K
                     </span>{' '}
-                    để hiển thị chính xác trong engine NC41 Lab.
+                    để hiển thị chính xác trong bộ xử lý NC41 Lab.
                   </p>
                 )}
 
@@ -571,7 +571,7 @@ export function CommunityRecipeDetailSheet({
             <SlidersHorizontal className="h-4 w-4" />
             {hasActiveEditorImage
               ? 'Áp dụng vào ảnh đang sửa'
-              : 'Thử màu trong Editor'}
+              : 'Thử màu trong trình sửa'}
           </button>
 
           {!hasActiveEditorImage && hasRecentPhoto && onApplyOnLatestRecent && (
@@ -601,7 +601,7 @@ export function CommunityRecipeDetailSheet({
             ) : (
               <Bookmark className="h-3.5 w-3.5" />
             )}
-            {isSaved ? 'Lưu bản mới' : 'Lưu vào My Recipes'}
+            {isSaved ? 'Lưu bản mới' : 'Lưu vào Công thức của tôi'}
           </button>
         </div>
       </div>

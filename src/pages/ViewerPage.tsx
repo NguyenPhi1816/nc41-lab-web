@@ -71,11 +71,11 @@ export function ViewerPage() {
             type="button"
             onClick={() => navigate(-1)}
             className="flex h-9 w-9 items-center justify-center rounded-full border border-[#262626] bg-[#121212] text-white"
-            aria-label="Back"
+            aria-label="Quay lại"
           >
             <ArrowLeft className="h-4 w-4" />
           </button>
-          <span className="font-mono-tech text-xs text-white">VIEWER</span>
+          <span className="font-mono-tech text-xs text-white">XEM ẢNH</span>
           <div className="w-9" />
         </header>
         <div className="flex flex-1 items-center justify-center">
@@ -94,7 +94,7 @@ export function ViewerPage() {
           type="button"
           onClick={() => navigate(-1)}
           className="flex h-9 w-9 items-center justify-center rounded-full border border-[#262626] bg-[#121212] text-white"
-          aria-label="Back"
+          aria-label="Quay lại"
         >
           <ArrowLeft className="h-4 w-4" />
         </button>
@@ -116,7 +116,7 @@ export function ViewerPage() {
             })
           }
           className="flex h-9 w-9 items-center justify-center rounded-full border border-[#262626] bg-[#121212] text-[#FF6B6B]"
-          aria-label="Delete"
+          aria-label="Xóa ảnh"
         >
           <Trash2 className="h-4 w-4" />
         </button>
@@ -145,7 +145,7 @@ export function ViewerPage() {
               type="button"
               onClick={() => goRelative(-1)}
               className="absolute left-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-black/70 text-white"
-              aria-label="Previous photo"
+              aria-label="Ảnh trước"
             >
               <ChevronLeft className="h-5 w-5" />
             </button>
@@ -153,7 +153,7 @@ export function ViewerPage() {
               type="button"
               onClick={() => goRelative(1)}
               className="absolute right-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-black/70 text-white"
-              aria-label="Next photo"
+              aria-label="Ảnh tiếp theo"
             >
               <ChevronRight className="h-5 w-5" />
             </button>
@@ -176,7 +176,7 @@ export function ViewerPage() {
             className="flex items-center justify-center gap-1.5 rounded-xl bg-white py-2.5 text-xs font-semibold text-black"
           >
             <Sliders className="h-3.5 w-3.5" />
-            Edit
+            Chỉnh sửa
           </button>
 
           <button
@@ -188,7 +188,7 @@ export function ViewerPage() {
             className="flex items-center justify-center gap-1.5 rounded-xl border border-[#262626] bg-[#121212] py-2.5 text-xs font-medium text-white"
           >
             <BookmarkPlus className="h-3.5 w-3.5" />
-            Recipe
+            Công thức
           </button>
 
           <button
@@ -197,7 +197,7 @@ export function ViewerPage() {
             className="flex items-center justify-center gap-1.5 rounded-xl border border-[#262626] bg-[#121212] py-2.5 text-xs font-medium text-white"
           >
             <Share2 className="h-3.5 w-3.5" />
-            Export
+            Xuất ảnh
           </button>
         </div>
       </footer>
@@ -205,13 +205,13 @@ export function ViewerPage() {
       <BottomSheet
         open={saveSheetOpen}
         onClose={() => setSaveSheetOpen(false)}
-        title="Save Recipe from Photo"
+        title="Lưu công thức từ ảnh"
       >
         <input
           type="text"
           value={recipeName}
           onChange={(e) => setRecipeName(e.target.value)}
-          placeholder="Recipe name..."
+          placeholder="Tên công thức..."
           className="mb-3 w-full rounded-lg border border-[#262626] bg-[#1A1A1A] px-3 py-2.5 text-sm text-white outline-none focus:border-white"
         />
         <button
@@ -219,13 +219,13 @@ export function ViewerPage() {
           onClick={async () => {
             await saveRecipeFromViewerPhoto(
               currentPhoto,
-              recipeName || 'Saved Recipe'
+              recipeName || 'Công thức đã lưu'
             );
             setSaveSheetOpen(false);
           }}
           className="w-full rounded-xl bg-white py-3 text-xs font-semibold text-black"
         >
-          Save to Custom Recipes
+          Lưu vào công thức của tôi
         </button>
       </BottomSheet>
     </div>

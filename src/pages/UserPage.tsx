@@ -62,7 +62,7 @@ export function UserPage() {
         <div className="flex items-center gap-2.5">
           <Nc41Logo size="sm" />
           <h1 className="text-[17px] font-semibold tracking-tight text-white">
-            User
+            Tài khoản
           </h1>
         </div>
       </header>
@@ -86,8 +86,8 @@ export function UserPage() {
               </div>
 
               <p className="text-xs leading-relaxed text-[#9A9A9A]">
-                Đăng nhập bằng Google để đồng bộ Custom Recipes và tự động sao
-                lưu ảnh RAW/thumbnail vào thư mục{' '}
+                Đăng nhập bằng Google để đồng bộ công thức tùy chỉnh và tự động
+                sao lưu ảnh RAW/thumbnail vào thư mục{' '}
                 <span className="font-mono-tech text-white">NC41 Lab</span> trên
                 Google Drive cá nhân.
               </p>
@@ -382,7 +382,7 @@ export function UserPage() {
               <div className="flex items-center justify-between gap-3 px-4 py-3">
                 <div className="flex items-center gap-3">
                   <Cpu className="h-4 w-4 shrink-0 text-[#9A9A9A]" />
-                  <span className="text-sm text-[#E5E5E5]">Engine</span>
+                  <span className="text-sm text-[#E5E5E5]">Bộ xử lý ảnh</span>
                 </div>
                 <span className="font-mono-tech text-xs font-medium text-[#9A9A9A]">
                   LibRaw · WebGL2
@@ -399,7 +399,7 @@ export function UserPage() {
               >
                 <div className="flex items-center gap-3">
                   <Bookmark className="h-4 w-4 shrink-0 text-[#9A9A9A]" />
-                  <span className="text-sm text-[#E5E5E5]">Recipes</span>
+                  <span className="text-sm text-[#E5E5E5]">Công thức</span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <span className="font-mono-tech text-xs font-medium text-[#9A9A9A]">
@@ -412,7 +412,7 @@ export function UserPage() {
               <div className="flex items-center justify-between gap-3 px-4 py-3">
                 <div className="flex items-center gap-3">
                   <Database className="h-4 w-4 shrink-0 text-[#9A9A9A]" />
-                  <span className="text-sm text-[#E5E5E5]">Photo Cache</span>
+                  <span className="text-sm text-[#E5E5E5]">Bộ nhớ đệm ảnh</span>
                 </div>
                 <span className="font-mono-tech text-xs font-medium text-[#9A9A9A]">
                   {recentEdits.length} · {cacheSizeMb.toFixed(1)} MB
@@ -454,14 +454,14 @@ export function UserPage() {
               to="/privacy"
               className="underline underline-offset-4 hover:text-white"
             >
-              Privacy Policy
+              Chính sách quyền riêng tư
             </Link>
             <span aria-hidden="true">·</span>
             <Link
               to="/terms"
               className="underline underline-offset-4 hover:text-white"
             >
-              Terms of Service
+              Điều khoản dịch vụ
             </Link>
           </footer>
         </div>

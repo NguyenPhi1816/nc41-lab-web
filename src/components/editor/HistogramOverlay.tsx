@@ -26,7 +26,7 @@ export function HistogramOverlay({ data }: HistogramOverlayProps) {
   return (
     <div
       className="pointer-events-none overflow-hidden rounded-xl border border-white/12 bg-black/72 px-2 py-1.5 backdrop-blur-md"
-      aria-label="RGB Histogram"
+      aria-label="Biểu đồ màu RGB"
     >
       <svg
         width={w}

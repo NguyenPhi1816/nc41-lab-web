@@ -73,7 +73,7 @@ export function XProcessorControlsPanel({
     return (
       <div className="flex flex-col gap-1">
         <SteppedRulerSlider
-          label="Exposure"
+          label="Phơi sáng"
           value={params.exposureEv}
           min={-3}
           max={3}
@@ -83,7 +83,7 @@ export function XProcessorControlsPanel({
           onCommit={(v) => commit({ exposureEv: v })}
         />
         <SegmentedRow
-          label="Dynamic Range"
+          label="Dải tương phản"
           value={params.dynamicRange}
           options={DYNAMIC_RANGE_MODES.map((m) => ({
             value: m,
@@ -92,7 +92,7 @@ export function XProcessorControlsPanel({
           onChange={(dynamicRange) => commit({ dynamicRange })}
         />
         <SteppedRulerSlider
-          label="Highlight Tone"
+          label="Vùng sáng"
           value={params.highlightTone}
           min={-2}
           max={4}
@@ -102,7 +102,7 @@ export function XProcessorControlsPanel({
           onCommit={(v) => commit({ highlightTone: v })}
         />
         <SteppedRulerSlider
-          label="Shadow Tone"
+          label="Vùng tối"
           value={params.shadowTone}
           min={-2}
           max={4}
@@ -119,7 +119,7 @@ export function XProcessorControlsPanel({
     return (
       <div className="flex flex-col gap-1">
         <SteppedRulerSlider
-          label="Color"
+          label="Độ màu"
           value={params.color}
           min={-4}
           max={4}
@@ -129,7 +129,7 @@ export function XProcessorControlsPanel({
           onCommit={(v) => commit({ color: v })}
         />
         <SegmentedRow
-          label="Color Chrome"
+          label="Hiệu ứng Chrome"
           value={params.colorChromeEffect}
           options={EFFECT_STRENGTH_OPTIONS.map((o) => ({
             value: o,
@@ -138,7 +138,7 @@ export function XProcessorControlsPanel({
           onChange={(colorChromeEffect) => commit({ colorChromeEffect })}
         />
         <SegmentedRow
-          label="FX Blue"
+          label="Hiệu ứng xanh"
           value={params.colorChromeBlue}
           options={EFFECT_STRENGTH_OPTIONS.map((o) => ({
             value: o,
@@ -147,7 +147,7 @@ export function XProcessorControlsPanel({
           onChange={(colorChromeBlue) => commit({ colorChromeBlue })}
         />
         <SegmentedRow
-          label="White Balance"
+          label="Cân bằng trắng"
           value={params.wbMode}
           options={WHITE_BALANCE_MODES.map((m) => ({
             value: m,
@@ -157,7 +157,7 @@ export function XProcessorControlsPanel({
         />
         {params.wbMode === WhiteBalanceMode.KELVIN && (
           <SteppedRulerSlider
-            label="Color Temp"
+            label="Nhiệt độ màu"
             value={params.wbKelvin}
             min={2500}
             max={10000}
@@ -182,7 +182,7 @@ export function XProcessorControlsPanel({
   return (
     <div className="flex flex-col gap-1">
       <SteppedRulerSlider
-        label="Clarity"
+        label="Độ trong (Clarity)"
         value={params.clarity}
         min={-5}
         max={5}
@@ -192,7 +192,7 @@ export function XProcessorControlsPanel({
         onCommit={(v) => commit({ clarity: v })}
       />
       <SteppedRulerSlider
-        label="Sharpness"
+        label="Độ nét"
         value={params.sharpness}
         min={-4}
         max={4}
@@ -202,7 +202,7 @@ export function XProcessorControlsPanel({
         onCommit={(v) => commit({ sharpness: v })}
       />
       <SteppedRulerSlider
-        label="Noise Reduction"
+        label="Giảm nhiễu"
         value={params.noiseReduction}
         min={-4}
         max={4}
@@ -212,7 +212,7 @@ export function XProcessorControlsPanel({
         onCommit={(v) => commit({ noiseReduction: v })}
       />
       <SegmentedRow
-        label="Grain Effect"
+        label="Hiệu ứng hạt"
         value={params.grain}
         options={GRAIN_MODE_OPTIONS.map((o) => ({
           value: o,
@@ -222,7 +222,7 @@ export function XProcessorControlsPanel({
       />
       {params.grain !== 'OFF' && (
         <SegmentedRow
-          label="Grain Size"
+          label="Cỡ hạt"
           value={params.grainSize}
           options={GRAIN_SIZE_OPTIONS.map((o) => ({
             value: o,

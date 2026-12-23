@@ -56,11 +56,11 @@ export function AccountSheet() {
               </div>
             </div>
             <p className="text-xs leading-relaxed text-[#9A9A9A]">
-              Đăng nhập bằng Google để đồng bộ Custom Recipes và tự động sao lưu
-              ảnh RAW/thumbnail vào thư mục{' '}
+              Đăng nhập bằng Google để đồng bộ công thức tùy chỉnh và tự động
+              sao lưu ảnh RAW/thumbnail vào thư mục{' '}
               <span className="font-mono-tech text-white">NC41 Lab</span> trên
-              Google Drive cá nhân của bạn. Các recipe ở chế độ khách sẽ tự động
-              được đồng bộ lên tài khoản.
+              Google Drive cá nhân của bạn. Các công thức ở chế độ khách sẽ tự
+              động được đồng bộ lên tài khoản.
             </p>
           </div>
 
@@ -103,7 +103,7 @@ export function AccountSheet() {
               onClick={() => setOpen(false)}
               className="text-[#C8C8C8] underline underline-offset-4 hover:text-white"
             >
-              Terms of Service
+              Điều khoản dịch vụ
             </Link>{' '}
             và{' '}
             <Link
@@ -111,7 +111,7 @@ export function AccountSheet() {
               onClick={() => setOpen(false)}
               className="text-[#C8C8C8] underline underline-offset-4 hover:text-white"
             >
-              Privacy Policy
+              Chính sách quyền riêng tư
             </Link>
             .
           </p>
@@ -227,8 +227,8 @@ export function AccountSheet() {
               <div className="flex flex-col gap-2.5">
                 <p className="text-xs leading-relaxed text-[#9A9A9A]">
                   Kết nối Google Drive để tự động đồng bộ ảnh gốc, thumbnail và
-                  import ảnh trực tiếp từ Drive mà không cần xác thực lại sau
-                  mỗi lần tải lại trang.
+                  nhập ảnh trực tiếp từ Drive mà không cần xác thực lại sau mỗi
+                  lần tải lại trang.
                 </p>
                 <button
                   type="button"
@@ -362,7 +362,7 @@ export function AccountSheet() {
               onClick={() => setOpen(false)}
               className="underline underline-offset-4 hover:text-white"
             >
-              Privacy Policy
+              Chính sách quyền riêng tư
             </Link>
             <span aria-hidden="true">·</span>
             <Link
@@ -370,7 +370,7 @@ export function AccountSheet() {
               onClick={() => setOpen(false)}
               className="underline underline-offset-4 hover:text-white"
             >
-              Terms of Service
+              Điều khoản dịch vụ
             </Link>
           </div>
         </div>

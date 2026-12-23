@@ -51,7 +51,7 @@ export function LegalLayout({
           <div
             className="flex items-center rounded-full border border-[#262626] bg-[#121212] p-0.5"
             role="group"
-            aria-label="Language switch"
+            aria-label={lang === 'en' ? 'Language switch' : 'Chọn ngôn ngữ'}
           >
             <button
               type="button"
@@ -85,7 +85,7 @@ export function LegalLayout({
           <div className="mb-3 flex items-center gap-2.5 text-[#8A8A8A]">
             <Nc41Logo size="sm" />
             <span className="font-mono-tech text-[11px] uppercase tracking-widest">
-              NC41 Lab · Legal
+              {lang === 'en' ? 'NC41 Lab · Legal' : 'NC41 Lab · Pháp lý'}
             </span>
           </div>
           <h1 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">
@@ -115,7 +115,7 @@ export function LegalLayout({
                   : 'text-[#8A8A8A] underline underline-offset-4 hover:text-white'
               }
             >
-              Privacy Policy
+              {lang === 'en' ? 'Privacy Policy' : 'Chính sách quyền riêng tư'}
             </Link>
             <Link
               to="/terms"
@@ -125,7 +125,7 @@ export function LegalLayout({
                   : 'text-[#8A8A8A] underline underline-offset-4 hover:text-white'
               }
             >
-              Terms of Service
+              {lang === 'en' ? 'Terms of Service' : 'Điều khoản dịch vụ'}
             </Link>
             <a
               href="mailto:nguyenphi1816@gmail.com"

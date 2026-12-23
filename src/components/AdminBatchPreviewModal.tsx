@@ -194,7 +194,7 @@ export function AdminBatchPreviewModal({
     setRunning(true);
     setFinished(false);
     setErrorText(null);
-    setStatusText('Đang tải danh sách tất cả Community Recipes...');
+    setStatusText('Đang tải danh sách tất cả công thức cộng đồng...');
 
     let session: BatchWebGLPreviewSession | null = null;
     let uploadedCount = 0;
@@ -208,7 +208,7 @@ export function AdminBatchPreviewModal({
 
       if (targets.length === 0) {
         setStatusText(
-          'Tất cả Community Recipes đều đã có đủ ảnh fullsize + thumbnail. Chọn "Ghi đè lại các recipe đã có ảnh" nếu muốn tạo lại.'
+          'Tất cả công thức cộng đồng đều đã có đủ ảnh fullsize + thumbnail. Chọn "Ghi đè lại các công thức đã có ảnh" nếu muốn tạo lại.'
         );
         setFinished(true);
         setRunning(false);
@@ -432,7 +432,7 @@ export function AdminBatchPreviewModal({
                 onChange={(e) => setOverwriteExisting(e.target.checked)}
                 className="h-4 w-4 rounded border-[#3A3A3A] bg-black accent-white"
               />
-              Ghi đè lại các recipe đã có ảnh
+              Ghi đè lại các công thức đã có ảnh
             </label>
 
             <div className="flex items-center justify-between gap-2 text-xs">

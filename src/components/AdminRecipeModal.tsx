@@ -272,7 +272,7 @@ export function AdminRecipeModal({
             />
             <div className="min-w-0">
               <h2 className="truncate text-base font-semibold text-white">
-                {isEdit ? `Chỉnh sửa: ${recipe?.name}` : 'Thêm Community Recipe'}
+                {isEdit ? `Chỉnh sửa: ${recipe?.name}` : 'Thêm công thức cộng đồng'}
               </h2>
               <p className="font-mono-tech truncate text-xs text-[#8A8A8A]">
                 {FILM_STOCK_META[filmStock].displayName} ·{' '}

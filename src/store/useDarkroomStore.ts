@@ -435,7 +435,7 @@ function formatDriveImportError(err: unknown): {
     return {
       code: err.status,
       isAuthExpired: false,
-      message: err.message || `Import thất bại (HTTP ${err.status}).`,
+      message: err.message || `Nhập ảnh thất bại (HTTP ${err.status}).`,
     };
   }
 
@@ -448,7 +448,7 @@ function formatDriveImportError(err: unknown): {
 
   return {
     isAuthExpired: false,
-    message: 'Import ảnh thất bại.',
+    message: 'Nhập ảnh thất bại.',
   };
 }
 
@@ -789,7 +789,7 @@ async function runDriveImportQueue(
         `Đã import ${createdCountInRun} ảnh, ${failedCountInRun} tệp bị lỗi`
       );
     } else if (failedCountInRun > 0) {
-      deps.showToast('Không thể import tệp đã chọn từ Google Drive');
+      deps.showToast('Không thể nhập tệp đã chọn từ Google Drive');
     }
   }
 }
@@ -1139,7 +1139,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
     recipeToApply?: CustomRecipe | null;
     isNewImport?: boolean;
   }): Promise<boolean> => {
-    set({ busyMessage: 'Decoding RAW...' });
+    set({ busyMessage: 'Đang giải mã ảnh RAW...' });
     try {
       const prevSession = get().activeEditorSession;
       const wasPreImageCustomized =
@@ -1367,7 +1367,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
       return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      showToast(`Open failed: ${msg}`);
+      showToast(`Mở ảnh thất bại: ${msg}`);
       return false;
     } finally {
       set({ busyMessage: null });
@@ -1431,10 +1431,10 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         deletedIds.size === 1
           ? cloudTargets.length > 0
             ? 'Đã xóa ảnh khỏi thư viện & Google Drive'
-            : 'Photo deleted'
+            : 'Đã xóa ảnh'
           : cloudTargets.length > 0
             ? `Đã xóa ${deletedIds.size} ảnh khỏi Google Drive`
-            : `Deleted ${deletedIds.size} photos`
+            : `Đã xóa ${deletedIds.size} ảnh`
       );
     } catch (err) {
       if (!(err instanceof ApiError && err.isDriveAuthError)) {
@@ -1836,7 +1836,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
             minimized: false,
           },
         });
-        showToast('Đang có tiến trình import từ Google Drive.');
+        showToast('Đang có tiến trình nhập ảnh từ Google Drive.');
         return false;
       }
 
@@ -2035,7 +2035,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
       }
       if (!fileBlob) {
         if (!edit.originalDriveFileId) {
-          showToast('RAW file missing from browser storage');
+          showToast('Không tìm thấy file ảnh RAW trong bộ nhớ trình duyệt');
         }
         return false;
       }
@@ -2211,7 +2211,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
           hasUnsavedThumbChanges: snap.hasImage,
         },
       }));
-      showToast('Parameters reset');
+      showToast('Đã đặt lại thông số');
     },
 
     setEditorComparingToggle: (active) => {
@@ -2620,7 +2620,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
                   );
                 } catch (err) {
                   const msg = err instanceof Error ? err.message : String(err);
-                  showToast(`Lưu recipe lên server thất bại: ${msg}`);
+                  showToast(`Lưu công thức lên máy chủ thất bại: ${msg}`);
                   return null;
                 }
               }
@@ -2648,7 +2648,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
                   );
                 } catch (err) {
                   const msg = err instanceof Error ? err.message : String(err);
-                  showToast(`Lưu recipe lên server thất bại: ${msg}`);
+                  showToast(`Lưu công thức lên máy chủ thất bại: ${msg}`);
                   return null;
                 }
               }
@@ -2676,7 +2676,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
                 );
               } catch (err) {
                 const msg = err instanceof Error ? err.message : String(err);
-                showToast(`Lưu recipe lên server thất bại: ${msg}`);
+                showToast(`Lưu công thức lên máy chủ thất bại: ${msg}`);
                 return null;
               }
             }
@@ -2701,8 +2701,8 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
       const slotTag = `C${slotIndex}`;
       showToast(
         updated
-          ? `Updated ${slotTag} "${saved.name}"`
-          : `Saved to ${slotTag} "${saved.name}"`
+          ? `Đã cập nhật ${slotTag} "${saved.name}"`
+          : `Đã lưu vào ${slotTag} "${saved.name}"`
       );
       return { recipe: saved, slotTag, updated };
     },
@@ -2725,7 +2725,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
                   );
                 } catch (err) {
                   const msg = err instanceof Error ? err.message : String(err);
-                  showToast(`Cập nhật server thất bại: ${msg}`);
+                  showToast(`Cập nhật máy chủ thất bại: ${msg}`);
                   return null;
                 }
               }
@@ -2746,7 +2746,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
                   );
                 } catch (err) {
                   const msg = err instanceof Error ? err.message : String(err);
-                  showToast(`Lưu recipe lên server thất bại: ${msg}`);
+                  showToast(`Lưu công thức lên máy chủ thất bại: ${msg}`);
                   return null;
                 }
               }
@@ -2768,7 +2768,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
                 );
               } catch (err) {
                 const msg = err instanceof Error ? err.message : String(err);
-                showToast(`Lưu recipe lên server thất bại: ${msg}`);
+                showToast(`Lưu công thức lên máy chủ thất bại: ${msg}`);
                 return null;
               }
             }
@@ -2810,7 +2810,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         );
         await webDarkroomStorage.saveRecipes(next);
         set({ recipes: next });
-        showToast(`Renamed to "${trimmed}"`);
+        showToast(`Đã đổi tên thành "${trimmed}"`);
       };
 
       if (isCloudSignedIn()) {
@@ -2835,7 +2835,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         let copy: CustomRecipe = {
           ...recipe,
           id: generateUuid(),
-          name: `${recipe.name} Copy`,
+          name: `${recipe.name} (Bản sao)`,
           createdAt: Date.now(),
         };
         if (isCloudSignedIn()) {
@@ -2853,7 +2853,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         const next = [...get().recipes, copy];
         await webDarkroomStorage.saveRecipes(next);
         set({ recipes: next });
-        showToast(`Saved copy to C${next.length}`);
+        showToast(`Đã lưu bản sao vào C${next.length}`);
       };
 
       if (isCloudSignedIn()) {
@@ -2870,7 +2870,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
             await nc41ApiClient.deleteRecipe(recipeId);
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
-            showToast(`Xóa recipe thất bại: ${msg}`);
+            showToast(`Xóa công thức thất bại: ${msg}`);
             return;
           }
         }
@@ -2883,7 +2883,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
               ? { ...s.activeEditorSession, activeRecipeId: null }
               : s.activeEditorSession,
         }));
-        showToast('Recipe deleted');
+        showToast('Đã xóa công thức');
       };
 
       if (isCloudSignedIn()) {
@@ -2909,14 +2909,14 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
             recipe = mapApiRecipeToCustomRecipe(apiRes);
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
-            showToast(`Lưu recipe thất bại: ${msg}`);
+            showToast(`Lưu công thức thất bại: ${msg}`);
             return;
           }
         }
         const next = [...get().recipes, recipe];
         await webDarkroomStorage.saveRecipes(next);
         set({ recipes: next });
-        showToast(`Saved to C${next.length} "${recipe.name}"`);
+        showToast(`Đã lưu vào C${next.length} "${recipe.name}"`);
       };
 
       if (isCloudSignedIn()) {
@@ -2987,16 +2987,16 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         }
 
         if (files.length === 0) {
-          showToast('No photos could be prepared');
+          showToast('Không thể chuẩn bị ảnh để chia sẻ');
           return;
         }
         const outcome = await shareOrDownloadFiles(files, 'NC41 Lab');
         if (outcome === 'downloaded') {
-          showToast(`Downloaded ${files.length} JPEG(s)`);
+          showToast(`Đã tải xuống ${files.length} ảnh JPEG`);
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        showToast(`Share failed: ${msg}`);
+        showToast(`Chia sẻ thất bại: ${msg}`);
       } finally {
         set({ exportProgress: null });
       }
@@ -3062,10 +3062,10 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
           downloadBlob(jpegBlob, filename);
           exported++;
         }
-        showToast(`Exported ${exported} photo(s)`);
+        showToast(`Đã xuất ${exported} ảnh`);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        showToast(`Export failed: ${msg}`);
+        showToast(`Xuất ảnh thất bại: ${msg}`);
       } finally {
         set({ exportProgress: null });
       }
@@ -3081,7 +3081,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         showToast('Đã dọn bộ nhớ đệm trình duyệt (ảnh Google Drive vẫn giữ)');
       } else {
         set({ recentEdits: [], cacheSizeMb: 0 });
-        showToast('Recent RAW cache cleared');
+        showToast('Đã xóa bộ nhớ đệm ảnh RAW');
       }
     },
   };

@@ -44,7 +44,7 @@ export function BottomSheet({
               type="button"
               onClick={onClose}
               className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[#2A2A2A] bg-[#1A1A1A] text-[#B8B8B8]"
-              aria-label="Close"
+              aria-label="Đóng"
             >
               <X className="h-3.5 w-3.5" />
             </button>

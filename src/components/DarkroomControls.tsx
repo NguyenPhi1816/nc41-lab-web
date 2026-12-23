@@ -121,7 +121,7 @@ export function SteppedRulerSlider({
           type="button"
           onClick={handleReadoutTap}
           className="font-mono-tech py-0.5 pl-2 text-xs font-medium tabular-nums text-white"
-          title="Double tap to reset"
+          title="Nhấn đúp để đặt lại"
         >
           {display}
         </button>
@@ -342,7 +342,7 @@ export function WbShiftPad({ red, blue, onChange }: WbShiftPadProps) {
   return (
     <div className="flex flex-col gap-2 py-1.5">
       <div className="flex items-center justify-between">
-        <span className="text-xs font-medium text-white">WB Shift</span>
+        <span className="text-xs font-medium text-white">Dịch chuyển WB</span>
         <button
           type="button"
           onClick={() => {
@@ -355,7 +355,7 @@ export function WbShiftPad({ red, blue, onChange }: WbShiftPadProps) {
             }
           }}
           className="font-mono-tech py-0.5 pl-2 text-xs tabular-nums text-white"
-          title="Double tap to reset"
+          title="Nhấn đúp để đặt lại"
         >
           R{red > 0 ? `+${red}` : red} · B{blue > 0 ? `+${blue}` : blue}
         </button>

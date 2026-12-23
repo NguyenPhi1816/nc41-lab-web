@@ -127,8 +127,8 @@ export function DriveImportSheet() {
                 {driveImport.isRunning
                   ? activeItem
                     ? `${getStepLabel(activeItem)}: ${activeItem.fileName}`
-                    : `Đang import từ Google Drive (${doneCount}/${totalCount})`
-                  : `Import Drive: ${doneCount}/${totalCount} hoàn tất`}
+                    : `Đang nhập từ Google Drive (${doneCount}/${totalCount})`
+                  : `Nhập Drive: ${doneCount}/${totalCount} hoàn tất`}
               </span>
             </div>
             <span className="font-mono-tech shrink-0 text-[11px] text-[#9A9A9A]">
@@ -149,10 +149,10 @@ export function DriveImportSheet() {
   }
 
   const sheetTitle = driveImport.isRunning
-    ? `Import Google Drive (${doneCount}/${totalCount})`
+    ? `Nhập Google Drive (${doneCount}/${totalCount})`
     : errorCount > 0
-      ? `Import hoàn tất (${doneCount} thành công · ${errorCount} lỗi)`
-      : `Đã import ${doneCount} ảnh từ Drive`;
+      ? `Nhập hoàn tất (${doneCount} thành công · ${errorCount} lỗi)`
+      : `Đã nhập ${doneCount} ảnh từ Drive`;
 
   return (
     <BottomSheet
@@ -196,8 +196,8 @@ export function DriveImportSheet() {
             <div className="flex items-start gap-2.5">
               <Cloud className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
               <p className="text-xs leading-relaxed text-amber-100">
-                Phiên Google Drive đã hết hạn trong quá trình import. Đăng nhập
-                lại Google để làm mới token và tiếp tục các ảnh còn lại.
+                Phiên Google Drive đã hết hạn trong quá trình nhập ảnh. Đăng
+                nhập lại Google để làm mới phiên và tiếp tục các ảnh còn lại.
               </p>
             </div>
             <button
@@ -352,7 +352,7 @@ export function DriveImportSheet() {
                   className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-white py-3 text-xs font-semibold text-black active:opacity-85"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
-                  Mở Darkroom
+                  Mở Phòng tối
                 </button>
               )}
             </>

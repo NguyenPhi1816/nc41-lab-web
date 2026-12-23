@@ -37,9 +37,9 @@ export const EFFECT_STRENGTH_META: Record<
   EffectStrength,
   { label: string; code: number }
 > = {
-  [EffectStrength.OFF]: { label: 'Off', code: 0 },
-  [EffectStrength.WEAK]: { label: 'Weak', code: 1 },
-  [EffectStrength.STRONG]: { label: 'Strong', code: 2 },
+  [EffectStrength.OFF]: { label: 'Tắt', code: 0 },
+  [EffectStrength.WEAK]: { label: 'Nhẹ', code: 1 },
+  [EffectStrength.STRONG]: { label: 'Mạnh', code: 2 },
 };
 
 export const EFFECT_STRENGTH_OPTIONS: readonly EffectStrength[] = [
@@ -59,9 +59,9 @@ export const GRAIN_MODE_META: Record<
   GrainMode,
   { label: string; code: number }
 > = {
-  [GrainMode.OFF]: { label: 'Off', code: 0 },
-  [GrainMode.WEAK]: { label: 'Weak', code: 1 },
-  [GrainMode.STRONG]: { label: 'Strong', code: 2 },
+  [GrainMode.OFF]: { label: 'Tắt', code: 0 },
+  [GrainMode.WEAK]: { label: 'Nhẹ', code: 1 },
+  [GrainMode.STRONG]: { label: 'Mạnh', code: 2 },
 };
 
 export const GRAIN_MODE_OPTIONS: readonly GrainMode[] = [
@@ -80,8 +80,8 @@ export const GRAIN_SIZE_META: Record<
   GrainSizeMode,
   { label: string; code: number }
 > = {
-  [GrainSizeMode.SMALL]: { label: 'Small', code: 0 },
-  [GrainSizeMode.LARGE]: { label: 'Large', code: 1 },
+  [GrainSizeMode.SMALL]: { label: 'Nhỏ', code: 0 },
+  [GrainSizeMode.LARGE]: { label: 'Lớn', code: 1 },
 };
 
 export const GRAIN_SIZE_OPTIONS: readonly GrainSizeMode[] = [
@@ -102,15 +102,19 @@ export const WHITE_BALANCE_META: Record<
   WhiteBalanceMode,
   { shortLabel: string; fullLabel: string; code: number }
 > = {
-  [WhiteBalanceMode.AUTO]: { shortLabel: 'Auto', fullLabel: 'Auto', code: 0 },
+  [WhiteBalanceMode.AUTO]: {
+    shortLabel: 'Tự động',
+    fullLabel: 'Tự động',
+    code: 0,
+  },
   [WhiteBalanceMode.WHITE_PRIORITY]: {
-    shortLabel: 'White',
-    fullLabel: 'White Priority',
+    shortLabel: 'Trắng',
+    fullLabel: 'Ưu tiên trắng',
     code: 1,
   },
   [WhiteBalanceMode.AMBIANCE_PRIORITY]: {
-    shortLabel: 'Amb.',
-    fullLabel: 'Ambiance Priority',
+    shortLabel: 'Màu ấm',
+    fullLabel: 'Ưu tiên màu ấm',
     code: 2,
   },
   [WhiteBalanceMode.KELVIN]: {

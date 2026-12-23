@@ -898,7 +898,7 @@ export function EditorPage() {
 
           <div className="flex min-w-0 flex-col">
             <p className="truncate text-sm font-semibold leading-tight text-white">
-              {session.hasImage ? session.displayName : 'Darkroom'}
+              {session.hasImage ? session.displayName : 'Phòng tối'}
             </p>
             {session.hasImage && (
               <div className="mt-0.5 flex items-center gap-1.5">
@@ -1379,7 +1379,7 @@ export function EditorPage() {
               <span className="text-sm font-semibold">Google Drive</span>
             </div>
             <span className="font-mono-tech text-xs text-[#8A8A8A]">
-              PICKER
+              DRIVE
             </span>
           </button>
         </div>

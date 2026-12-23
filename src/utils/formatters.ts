@@ -149,9 +149,9 @@ export function specLine1(recipe: CustomRecipe): string {
     DYNAMIC_RANGE_META[recipe.dynamicRange].label,
     `H ${formatHalfSpaced(recipe.highlightTone)}`,
     `S ${formatHalfSpaced(recipe.shadowTone)}`,
-    `Color ${signedInt(Math.round(recipe.color))}`,
+    `Màu ${signedInt(Math.round(recipe.color))}`,
     `CC ${EFFECT_STRENGTH_META[recipe.colorChromeEffect].label}`,
-    `Blue ${EFFECT_STRENGTH_META[recipe.colorChromeBlue].label}`,
+    `Xanh ${EFFECT_STRENGTH_META[recipe.colorChromeBlue].label}`,
   ].join(' · ');
 }
 
@@ -159,13 +159,13 @@ export function specLine2(recipe: CustomRecipe): string {
   let wbStr: string;
   switch (recipe.wbMode) {
     case WhiteBalanceMode.AUTO:
-      wbStr = 'WB Auto';
+      wbStr = 'WB Tự động';
       break;
     case WhiteBalanceMode.WHITE_PRIORITY:
-      wbStr = 'WB White';
+      wbStr = 'WB Trắng';
       break;
     case WhiteBalanceMode.AMBIANCE_PRIORITY:
-      wbStr = 'WB Amb.';
+      wbStr = 'WB Màu ấm';
       break;
     case WhiteBalanceMode.KELVIN:
       wbStr = `WB ${recipe.wbKelvin}K`;
@@ -174,8 +174,8 @@ export function specLine2(recipe: CustomRecipe): string {
 
   const grainStr =
     recipe.grain === GrainMode.OFF
-      ? 'Grain Off'
-      : `Grain ${GRAIN_MODE_META[recipe.grain].label} / ${recipe.grainSize === GrainSizeMode.LARGE ? 'L' : 'S'}`;
+      ? 'Không hạt'
+      : `Hạt ${GRAIN_MODE_META[recipe.grain].label} / ${recipe.grainSize === GrainSizeMode.LARGE ? 'Lớn' : 'Nhỏ'}`;
 
   const detailParts: string[] = [
     wbStr,
@@ -183,7 +183,7 @@ export function specLine2(recipe: CustomRecipe): string {
     `CL ${signedInt(Math.round(recipe.clarity))}`,
   ];
   if (Math.round(recipe.sharpness) !== 0) {
-    detailParts.push(`Sharp ${signedInt(Math.round(recipe.sharpness))}`);
+    detailParts.push(`Nét ${signedInt(Math.round(recipe.sharpness))}`);
   } else {
     detailParts.push(`NR ${signedInt(Math.round(recipe.noiseReduction))}`);
   }
@@ -235,32 +235,17 @@ export function groupPhotosByDateLabel(
   yesterday.setDate(now.getDate() - 1);
   const yestKey = `${yesterday.getFullYear()}-${yesterday.getMonth()}-${yesterday.getDate()}`;
 
-  const months = [
-    'JAN',
-    'FEB',
-    'MAR',
-    'APR',
-    'MAY',
-    'JUN',
-    'JUL',
-    'AUG',
-    'SEP',
-    'OCT',
-    'NOV',
-    'DEC',
-  ];
-
   const grouped = new Map<string, RecentEdit[]>();
   for (const item of photos) {
     const d = new Date(item.createdAt);
     const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
     let label: string;
     if (key === todayKey) {
-      label = 'TODAY';
+      label = 'HÔM NAY';
     } else if (key === yestKey) {
-      label = 'YESTERDAY';
+      label = 'HÔM QUA';
     } else {
-      label = `${months[d.getMonth()]} ${d.getFullYear()}`;
+      label = `THÁNG ${d.getMonth() + 1}, ${d.getFullYear()}`;
     }
     const bucket = grouped.get(label);
     if (bucket) {

@@ -6,14 +6,14 @@ import { LegalLayout, type LegalLang } from '@/components/LegalLayout';
 const SUPPORT_EMAIL = 'nguyenphi1816@gmail.com';
 
 export function TermsOfServicePage() {
-  const [lang, setLang] = useState<LegalLang>('en');
+  const [lang, setLang] = useState<LegalLang>('vi');
 
   if (lang === 'vi') {
     return (
       <LegalLayout
-        title="Điều khoản Dịch vụ (Terms of Service)"
+        title="Điều khoản dịch vụ"
         subtitle="Các điều khoản sử dụng ứng dụng chỉnh ảnh giả lập màu film NC41 Lab."
-        lastUpdated="December 2026"
+        lastUpdated="Tháng 12, 2026"
         lang={lang}
         onLangChange={setLang}
         activePage="terms"
@@ -101,8 +101,8 @@ export function TermsOfServicePage() {
               kết nối mạng của bạn).
             </li>
             <li>
-              Việc mất file sau khi bạn đã trực tiếp xác nhận xóa ảnh, xóa toàn
-              bộ thư viện hoặc thay thế thumbnail cũ trên Google Drive.
+              Việc mất file sau khi bạn đã trực tiếp xác nhận xóa ảnh hoặc xóa
+              toàn bộ thư viện trên Google Drive.
             </li>
           </ul>
         </section>

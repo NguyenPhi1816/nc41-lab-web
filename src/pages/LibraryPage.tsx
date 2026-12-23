@@ -93,13 +93,13 @@ export function LibraryPage() {
           type="button"
           onClick={() => navigate('/')}
           className="flex h-9 w-9 items-center justify-center rounded-full border border-[#262626] bg-[#121212] text-white"
-          aria-label="Back"
+          aria-label="Quay lại"
         >
           <ArrowLeft className="h-4 w-4" />
         </button>
 
         <span className="font-mono-tech text-xs font-semibold tracking-wider text-white">
-          LIBRARY ({recentEdits.length})
+          THƯ VIỆN ({recentEdits.length})
         </span>
 
         <div className="flex items-center gap-1.5">
@@ -107,7 +107,7 @@ export function LibraryPage() {
             type="button"
             onClick={() => setImportSheetOpen(true)}
             className="flex h-9 w-9 items-center justify-center rounded-full border border-[#262626] bg-[#121212] text-white active:bg-[#1A1A1A]"
-            aria-label="Import ảnh"
+            aria-label="Nhập ảnh"
           >
             <ImagePlus className="h-4 w-4" />
           </button>
@@ -116,7 +116,7 @@ export function LibraryPage() {
             type="button"
             onClick={() => setColumns((c) => (c === 2 ? 3 : 2))}
             className="flex h-9 w-9 items-center justify-center rounded-full border border-[#262626] bg-[#121212] text-white"
-            aria-label="Toggle Grid Columns"
+            aria-label="Đổi số cột lưới"
           >
             {columns === 2 ? (
               <Grid3x3 className="h-4 w-4" />
@@ -136,7 +136,7 @@ export function LibraryPage() {
                 ? 'border-white bg-white text-black'
                 : 'border-[#262626] bg-[#121212] text-white'
             }`}
-            aria-label="Select Multiple"
+            aria-label="Chọn nhiều ảnh"
           >
             <CheckSquare className="h-4 w-4" />
           </button>
@@ -151,7 +151,7 @@ export function LibraryPage() {
               Chưa có ảnh nào trong thư viện
             </p>
             <p className="font-mono-tech text-[11px] text-[#7A7A7A]">
-              Import từ thiết bị hoặc chọn trực tiếp từ Google Drive
+              Nhập từ thiết bị hoặc chọn trực tiếp từ Google Drive
             </p>
           </div>
           <div className="flex w-full max-w-[300px] flex-col gap-2.5">
@@ -169,7 +169,7 @@ export function LibraryPage() {
               className="flex items-center justify-center gap-2 rounded-2xl border border-[#262626] bg-[#121212] py-3.5 text-xs font-semibold text-white active:bg-[#1A1A1A]"
             >
               <HardDrive className="h-4 w-4" />
-              Import từ Google Drive
+              Nhập từ Google Drive
             </button>
           </div>
         </div>
@@ -272,14 +272,14 @@ export function LibraryPage() {
       {selectMode && selectedTargets.length > 0 && (
         <div className="fixed bottom-4 left-1/2 z-30 flex w-[calc(100%-32px)] max-w-[448px] -translate-x-1/2 items-center justify-between rounded-2xl border border-[#2A2A2A] bg-[#141414] px-4 py-3 shadow-2xl">
           <span className="font-mono-tech text-xs text-white">
-            {selectedTargets.length} selected
+            Đã chọn {selectedTargets.length} ảnh
           </span>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => void shareRecentPhotos(selectedTargets)}
               className="flex h-9 w-9 items-center justify-center rounded-full border border-[#262626] bg-[#1A1A1A] text-white"
-              aria-label="Share"
+              aria-label="Chia sẻ"
             >
               <Share2 className="h-4 w-4" />
             </button>
@@ -287,7 +287,7 @@ export function LibraryPage() {
               type="button"
               onClick={() => void exportRecentPhotosBatch(selectedTargets)}
               className="flex h-9 w-9 items-center justify-center rounded-full border border-[#262626] bg-[#1A1A1A] text-white"
-              aria-label="Export"
+              aria-label="Xuất ảnh"
             >
               <Download className="h-4 w-4" />
             </button>
@@ -300,7 +300,7 @@ export function LibraryPage() {
                 })
               }
               className="flex h-9 w-9 items-center justify-center rounded-full border border-[#D93F3F]/40 bg-[#D93F3F]/15 text-[#FF6B6B]"
-              aria-label="Delete"
+              aria-label="Xóa"
             >
               <Trash2 className="h-4 w-4" />
             </button>
@@ -311,7 +311,7 @@ export function LibraryPage() {
       <BottomSheet
         open={importSheetOpen}
         onClose={() => setImportSheetOpen(false)}
-        title="Chọn nguồn import"
+        title="Chọn nguồn nhập ảnh"
       >
         <div className="flex flex-col gap-2.5">
           <button
@@ -342,11 +342,11 @@ export function LibraryPage() {
             <div className="flex items-center gap-3">
               <HardDrive className="h-5 w-5" />
               <span className="text-[15px] font-semibold">
-                Import từ Google Drive
+                Nhập từ Google Drive
               </span>
             </div>
             <span className="font-mono-tech text-[11px] text-white/70">
-              PICKER
+              DRIVE
             </span>
           </button>
         </div>
