@@ -14,7 +14,8 @@ export type EditorToolTab =
   | 'COLOR'
   | 'EFFECTS'
   | 'DETAIL'
-  | 'CROP';
+  | 'CROP'
+  | 'SUBJECT';
 
 export function getLightroom(params: FilmParams): LightroomAdjustments {
   return params.lightroom ?? createDefaultLightroomAdjustments();
@@ -101,11 +102,13 @@ export function getToolModifiedCount(
       if (lr.flipV) c++;
       return c;
     }
+    case 'SUBJECT':
+      return 0;
   }
 }
 
 export function getLightroomResetPatchForTool(
-  tool: Exclude<EditorToolTab, 'PRESETS'>
+  tool: Exclude<EditorToolTab, 'PRESETS' | 'SUBJECT'>
 ): Partial<LightroomAdjustments> {
   switch (tool) {
     case 'LIGHT':

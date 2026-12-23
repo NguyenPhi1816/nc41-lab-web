@@ -13,6 +13,7 @@ import {
   Redo2,
   RotateCcw,
   Save,
+  Scan,
   Sparkles,
   SplitSquareHorizontal,
   Sun,
@@ -37,7 +38,21 @@ import {
   type EditorToolTab,
 } from '@/components/editor/editorToolUtils';
 import { HistogramOverlay } from '@/components/editor/HistogramOverlay';
+import {
+  SubjectMaskOverlay,
+  type DisplayImageRect,
+} from '@/components/editor/SubjectMaskOverlay';
+import {
+  SubjectMaskPanel,
+  type SubjectPanelStatus,
+} from '@/components/editor/SubjectMaskPanel';
 import { nc41WebEngine } from '@/engine/nc41WebEngine';
+import type {
+  SubjectMaskResult,
+  SubjectPointLabel,
+  SubjectPromptPoint,
+} from '@/engine/subjectMask.types';
+import { subjectMaskClient } from '@/engine/subjectMaskClient';
 import { mapCommunityRecipeToCustomRecipe } from '@/services/nc41ApiClient';
 import { useDarkroomStore } from '@/store/useDarkroomStore';
 import type { ApiCommunityRecipe } from '@/types/api';
@@ -73,6 +88,7 @@ const TOOL_DOCK_ITEMS: {
   { id: 'COLOR', label: 'Sắc độ', panelTitle: 'Màu sắc', icon: Palette },
   { id: 'EFFECTS', label: 'Hiệu ứng', panelTitle: 'Hiệu ứng', icon: Sparkles },
   { id: 'DETAIL', label: 'Chi tiết', panelTitle: 'Chi tiết', icon: Triangle },
+  { id: 'SUBJECT', label: 'Chủ thể', panelTitle: 'Chủ thể', icon: Scan },
   { id: 'CROP', label: 'Cắt', panelTitle: 'Cắt & Xoay', icon: Crop },
 ];
 
@@ -145,6 +161,26 @@ export function EditorPage() {
   );
   const [isHoldingCompare, setIsHoldingCompare] = useState(false);
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
+
+  // Subject Detection state
+  const [subjectStatus, setSubjectStatus] =
+    useState<SubjectPanelStatus>('idle');
+  const [subjectStatusMsg, setSubjectStatusMsg] = useState(
+    'Chạm vào người hoặc vật để tách khỏi nền'
+  );
+  const [subjectProgress, setSubjectProgress] = useState<number | null>(null);
+  const [subjectMask, setSubjectMask] = useState<SubjectMaskResult | null>(null);
+  const [subjectPoints, setSubjectPoints] = useState<SubjectPromptPoint[]>([]);
+  const [subjectPointMode, setSubjectPointMode] =
+    useState<SubjectPointLabel>(1);
+  const [subjectIsDecoding, setSubjectIsDecoding] = useState(false);
+  const [subjectShowMask, setSubjectShowMask] = useState(true);
+  const [subjectInvertMask, setSubjectInvertMask] = useState(false);
+  const [subjectExposure, setSubjectExposure] = useState(0);
+  const [backgroundExposure, setBackgroundExposure] = useState(0);
+  const [subjectImageRect, setSubjectImageRect] =
+    useState<DisplayImageRect | null>(null);
+  const autoScanPhotoKeyRef = useRef<string | null>(null);
 
   const [historyState, setHistoryState] = useState<{
     sessionId: string | null;
@@ -238,6 +274,50 @@ export function EditorPage() {
       setEditorViewport(1, 0, 0);
     }
   }, [activeTool, session.hasImage, session.zoomScale, setEditorViewport]);
+
+  // Listen to SlimSAM worker progress
+  useEffect(() => {
+    return subjectMaskClient.onProgress((ev) => {
+      setSubjectStatus(ev.stage);
+      setSubjectProgress(ev.progress);
+      setSubjectStatusMsg(ev.message);
+    });
+  }, []);
+
+  // Reset subject detection state when active photo changes
+  useEffect(() => {
+    autoScanPhotoKeyRef.current = null;
+    setSubjectStatus('idle');
+    setSubjectStatusMsg('Đang nhận diện chủ thể…');
+    setSubjectProgress(null);
+    setSubjectMask(null);
+    setSubjectPoints([]);
+    setSubjectInvertMask(false);
+    setSubjectShowMask(true);
+    setSubjectExposure(0);
+    setBackgroundExposure(0);
+    setSubjectImageRect(null);
+    nc41WebEngine.setEditorSubjectMask(null, 0, 0);
+    nc41WebEngine.setEditorSubjectExposure(0, 0);
+    void subjectMaskClient.clearEmbedding();
+  }, [session.recentId, session.hasImage]);
+
+  // Sync displayed image rect when entering Subject tool or resizing
+  useEffect(() => {
+    if (activeTool !== 'SUBJECT' || !session.hasImage) return;
+    const raf = window.requestAnimationFrame(() => {
+      setSubjectImageRect(nc41WebEngine.getEditorDisplayImageRect());
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [
+    activeTool,
+    session.hasImage,
+    session.zoomScale,
+    session.panX,
+    session.panY,
+    containerSize.width,
+    containerSize.height,
+  ]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -587,8 +667,141 @@ export function EditorPage() {
   };
 
   const handleResetActiveTool = () => {
-    if (!activeTool || activeTool === 'PRESETS') return;
+    if (!activeTool || activeTool === 'PRESETS' || activeTool === 'SUBJECT') {
+      return;
+    }
     commitLr(getLightroomResetPatchForTool(activeTool));
+  };
+
+  const handleEncodeSubject = useCallback(async () => {
+    if (!session.hasImage) return;
+    try {
+      // Ensure full frame is captured at 1x zoom so the embedding covers the whole photo
+      if (useDarkroomStore.getState().activeEditorSession.zoomScale > 1.02) {
+        setEditorViewport(1, 0, 0);
+      }
+      const rect = nc41WebEngine.getEditorDisplayImageRect();
+      const imageData = nc41WebEngine.captureEditorDisplayImageData(1024);
+      if (!rect || !imageData) {
+        setSubjectStatus('error');
+        setSubjectStatusMsg('Không thể chụp khung hình ảnh để phân tích.');
+        return;
+      }
+      setSubjectImageRect(rect);
+      setSubjectPoints([]);
+      setSubjectMask(null);
+      setSubjectInvertMask(false);
+      setSubjectShowMask(true);
+      setSubjectStatus('loading_model');
+      setSubjectProgress(null);
+      setSubjectStatusMsg('Đang chuẩn bị công cụ chọn chủ thể…');
+
+      await subjectMaskClient.encodeImage(imageData);
+
+      // Auto-detect the primary subject at center so user gets immediate mask + sliders
+      setSubjectStatusMsg('Đang tìm chủ thể trong ảnh…');
+      const initialPoints: SubjectPromptPoint[] = [
+        { x: 0.5, y: 0.5, label: 1 },
+      ];
+      try {
+        const autoResult = await subjectMaskClient.decodePoints(initialPoints, {
+          preferWholeObject: true,
+        });
+        setSubjectPoints(initialPoints);
+        setSubjectMask(autoResult);
+        nc41WebEngine.setEditorSubjectMask(
+          autoResult.mask,
+          autoResult.width,
+          autoResult.height
+        );
+      } catch {
+        // Keep ready state so user can still tap manually
+        setSubjectPoints([]);
+        setSubjectMask(null);
+        nc41WebEngine.setEditorSubjectMask(null, 0, 0);
+      }
+
+      setSubjectStatus('ready');
+      setSubjectProgress(100);
+      setSubjectStatusMsg('Chạm thêm trên ảnh để tinh chỉnh vùng chọn');
+    } catch (err) {
+      setSubjectStatus('error');
+      setSubjectProgress(null);
+      setSubjectStatusMsg(
+        err instanceof Error ? err.message : 'Chưa thể chuẩn bị ảnh, thử lại nhé'
+      );
+    }
+  }, [session.hasImage, setEditorViewport]);
+
+  // Automatically scan when user first opens the Subject tab for the current photo
+  useEffect(() => {
+    if (activeTool !== 'SUBJECT' || !session.hasImage) return;
+    const photoKey = `${session.recentId ?? 'unsaved'}`;
+    if (subjectStatus !== 'idle') return;
+    if (autoScanPhotoKeyRef.current === photoKey) return;
+    autoScanPhotoKeyRef.current = photoKey;
+    void handleEncodeSubject();
+  }, [
+    activeTool,
+    session.hasImage,
+    session.recentId,
+    subjectStatus,
+    handleEncodeSubject,
+  ]);
+
+  const handleAddSubjectPoint = async (x: number, y: number) => {
+    if (subjectStatus !== 'ready' || subjectIsDecoding) return;
+    const nextPoints: SubjectPromptPoint[] = [
+      ...subjectPoints,
+      { x, y, label: subjectPointMode },
+    ];
+    setSubjectPoints(nextPoints);
+    setSubjectIsDecoding(true);
+    setSubjectShowMask(true);
+    setSubjectStatusMsg('Đang cập nhật vùng chọn…');
+    try {
+      const result = await subjectMaskClient.decodePoints(nextPoints);
+      setSubjectMask(result);
+      nc41WebEngine.setEditorSubjectMask(
+        result.mask,
+        result.width,
+        result.height
+      );
+      setSubjectStatusMsg(
+        result.bbox
+          ? 'Chạm thêm để chỉnh vùng chọn'
+          : 'Thử chạm vào chỗ khác trên chủ thể'
+      );
+    } catch (err) {
+      setSubjectStatusMsg(
+        err instanceof Error ? err.message : 'Chưa tách được vùng này'
+      );
+    } finally {
+      setSubjectIsDecoding(false);
+    }
+  };
+
+  const handleClearSubjectPoints = () => {
+    setSubjectPoints([]);
+    setSubjectMask(null);
+    setSubjectInvertMask(false);
+    setSubjectShowMask(true);
+    nc41WebEngine.setEditorSubjectMask(null, 0, 0);
+    if (subjectStatus === 'ready') {
+      setSubjectStatusMsg('Chạm vào chủ thể trên ảnh');
+    }
+  };
+
+  const handleSubjectExposureChange = (ev: number) => {
+    setSubjectShowMask(false);
+    setSubjectExposure(ev);
+    nc41WebEngine.setEditorSubjectExposure(ev, backgroundExposure);
+  };
+
+  const handleBackgroundExposureChange = (ev: number) => {
+    setSubjectShowMask(false);
+    setBackgroundExposure(ev);
+    nc41WebEngine.setEditorSubjectExposure(subjectExposure, ev);
   };
 
   const clearLongPressTimer = () => {
@@ -618,6 +831,8 @@ export function EditorPage() {
 
     const g = gestureRef.current;
     const isCropMode = activeTool === 'CROP';
+    const isSubjectSelectReady =
+      activeTool === 'SUBJECT' && subjectStatus === 'ready';
 
     if (wheelCommitTimerRef.current !== null) {
       clearWheelCommitTimer();
@@ -629,7 +844,12 @@ export function EditorPage() {
     if (pointersRef.current.size === 1) {
       const now = Date.now();
       const tapDist = Math.hypot(e.clientX - g.lastTapX, e.clientY - g.lastTapY);
-      if (!isCropMode && now - g.lastTapAt < 280 && tapDist < 36) {
+      if (
+        !isCropMode &&
+        !isSubjectSelectReady &&
+        now - g.lastTapAt < 280 &&
+        tapDist < 36
+      ) {
         clearLongPressTimer();
         if (currentViewport.zoomScale > 1.05) {
           resetViewport();
@@ -668,16 +888,18 @@ export function EditorPage() {
       g.pinching = false;
 
       clearLongPressTimer();
-      longPressTimerRef.current = window.setTimeout(() => {
-        if (!g.moved && pointersRef.current.size === 1) {
-          g.holdingCompare = true;
-          setIsHoldingCompare(true);
-          previewEditorParams({
-            ...useDarkroomStore.getState().activeEditorSession.params,
-            showOriginal: true,
-          });
-        }
-      }, 260);
+      if (!isSubjectSelectReady) {
+        longPressTimerRef.current = window.setTimeout(() => {
+          if (!g.moved && pointersRef.current.size === 1) {
+            g.holdingCompare = true;
+            setIsHoldingCompare(true);
+            previewEditorParams({
+              ...useDarkroomStore.getState().activeEditorSession.params,
+              showOriginal: true,
+            });
+          }
+        }, 260);
+      }
     } else if (pointersRef.current.size === 2 && !isCropMode) {
       endHoldCompare();
       g.lastTapAt = 0;
@@ -722,6 +944,9 @@ export function EditorPage() {
       g.livePanX = clamped.panX;
       g.livePanY = clamped.panY;
       g.viewportChanged = true;
+      if (activeTool === 'SUBJECT') {
+        setSubjectImageRect(nc41WebEngine.getEditorDisplayImageRect());
+      }
     } else if (pointersRef.current.size === 1 && !g.pinching) {
       const moveDist = Math.hypot(e.clientX - g.lastX, e.clientY - g.lastY);
       if (moveDist > 8) {
@@ -742,6 +967,9 @@ export function EditorPage() {
         g.livePanX = clamped.panX;
         g.livePanY = clamped.panY;
         g.viewportChanged = true;
+        if (activeTool === 'SUBJECT') {
+          setSubjectImageRect(nc41WebEngine.getEditorDisplayImageRect());
+        }
       }
     }
   };
@@ -765,11 +993,41 @@ export function EditorPage() {
     }
 
     if (pointersRef.current.size === 0) {
+      const wasTap =
+        e.type === 'pointerup' &&
+        !g.moved &&
+        !g.pinching &&
+        !g.holdingCompare &&
+        !g.viewportChanged;
+
       endHoldCompare();
       g.pinching = false;
       if (session.hasImage && g.viewportChanged) {
         g.viewportChanged = false;
         setEditorViewport(g.liveZoom, g.livePanX, g.livePanY);
+      }
+
+      if (
+        wasTap &&
+        activeTool === 'SUBJECT' &&
+        subjectStatus === 'ready' &&
+        !subjectIsDecoding
+      ) {
+        const container = containerRef.current;
+        const rect = nc41WebEngine.getEditorDisplayImageRect();
+        if (container && rect && rect.w > 0 && rect.h > 0) {
+          const bounds = container.getBoundingClientRect();
+          const imgLeft = bounds.left + rect.x * bounds.width;
+          const imgTop = bounds.top + rect.y * bounds.height;
+          const imgW = rect.w * bounds.width;
+          const imgH = rect.h * bounds.height;
+          const nx = (e.clientX - imgLeft) / imgW;
+          const ny = (e.clientY - imgTop) / imgH;
+          if (nx >= 0 && nx <= 1 && ny >= 0 && ny <= 1) {
+            setSubjectImageRect(rect);
+            void handleAddSubjectPoint(nx, ny);
+          }
+        }
       }
     }
   };
@@ -823,6 +1081,9 @@ export function EditorPage() {
       g.liveZoom = clamped.zoom;
       g.livePanX = clamped.panX;
       g.livePanY = clamped.panY;
+      if (activeTool === 'SUBJECT') {
+        setSubjectImageRect(nc41WebEngine.getEditorDisplayImageRect());
+      }
 
       clearWheelCommitTimer();
       wheelCommitTimerRef.current = window.setTimeout(() => {
@@ -952,7 +1213,13 @@ export function EditorPage() {
         className={`relative min-h-0 flex-1 touch-none overflow-hidden bg-black ${
           session.hasImage && activeTool !== 'CROP' && session.zoomScale > 1.02
             ? 'cursor-grab active:cursor-grabbing'
-            : ''
+            : session.hasImage &&
+                activeTool === 'SUBJECT' &&
+                subjectStatus === 'ready'
+              ? subjectIsDecoding
+                ? 'cursor-wait'
+                : 'cursor-crosshair'
+              : ''
         }`}
       >
         <canvas ref={canvasRef} className="block h-full w-full" />
@@ -1000,6 +1267,19 @@ export function EditorPage() {
             lr={lr}
             onPreviewCrop={previewLr}
             onCommitCrop={commitLr}
+          />
+        )}
+
+        {/* Interactive Subject Detection Overlay (Subject mode only) */}
+        {session.hasImage && activeTool === 'SUBJECT' && (
+          <SubjectMaskOverlay
+            containerWidth={containerSize.width}
+            containerHeight={containerSize.height}
+            imageRect={subjectImageRect}
+            maskResult={subjectMask}
+            points={subjectPoints}
+            showMask={subjectShowMask}
+            invertMask={subjectInvertMask}
           />
         )}
 
@@ -1163,6 +1443,31 @@ export function EditorPage() {
                 onPreviewPresetAmount={previewPresetAmount}
                 onCommitPresetAmount={commitPresetAmount}
               />
+            ) : activeTool === 'SUBJECT' ? (
+              <SubjectMaskPanel
+                hasImage={session.hasImage}
+                status={subjectStatus}
+                statusMessage={subjectStatusMsg}
+                progress={subjectProgress}
+                maskResult={subjectMask}
+                pointsCount={subjectPoints.length}
+                pointMode={subjectPointMode}
+                isDecoding={subjectIsDecoding}
+                showMask={subjectShowMask}
+                invertMask={subjectInvertMask}
+                subjectExposure={subjectExposure}
+                backgroundExposure={backgroundExposure}
+                onRetryScan={() => {
+                  autoScanPhotoKeyRef.current = null;
+                  void handleEncodeSubject();
+                }}
+                onPointModeChange={setSubjectPointMode}
+                onToggleShowMask={() => setSubjectShowMask((v) => !v)}
+                onToggleInvert={() => setSubjectInvertMask((v) => !v)}
+                onClearPoints={handleClearSubjectPoints}
+                onSubjectExposureChange={handleSubjectExposureChange}
+                onBackgroundExposureChange={handleBackgroundExposureChange}
+              />
             ) : (
               <EditorAdjustmentPanels
                 tool={activeTool}
@@ -1182,7 +1487,7 @@ export function EditorPage() {
       {/* 4. Minimal Frosted Mobile Bottom Dock */}
       <nav
         aria-label="Công cụ chỉnh ảnh"
-        className="grid shrink-0 grid-cols-6 border-t border-white/[0.06] bg-[#0A0A0A]/95 px-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur-xl"
+        className="grid shrink-0 grid-cols-7 border-t border-white/[0.06] bg-[#0A0A0A]/95 px-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur-xl"
       >
         {TOOL_DOCK_ITEMS.map((item) => {
           const Icon = item.icon;

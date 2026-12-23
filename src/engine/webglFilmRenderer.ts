@@ -53,6 +53,10 @@ export interface FilmShaderUniforms {
   uGrainSize: WebGLUniformLocation | null;
   // Stage 2: Lightroom Uniforms
   uLrExposure: WebGLUniformLocation | null;
+  uSubjectMaskTex: WebGLUniformLocation | null;
+  uHasSubjectMask: WebGLUniformLocation | null;
+  uSubjectExposureEv: WebGLUniformLocation | null;
+  uBackgroundExposureEv: WebGLUniformLocation | null;
   uLrContrast: WebGLUniformLocation | null;
   uLrHighlights: WebGLUniformLocation | null;
   uLrShadows: WebGLUniformLocation | null;
@@ -240,6 +244,10 @@ export function createFilmProgram(gl: WebGL2RenderingContext): {
     uGrainMode: loc('uGrainMode'),
     uGrainSize: loc('uGrainSize'),
     uLrExposure: loc('uLrExposure'),
+    uSubjectMaskTex: loc('uSubjectMaskTex'),
+    uHasSubjectMask: loc('uHasSubjectMask'),
+    uSubjectExposureEv: loc('uSubjectExposureEv'),
+    uBackgroundExposureEv: loc('uBackgroundExposureEv'),
     uLrContrast: loc('uLrContrast'),
     uLrHighlights: loc('uLrHighlights'),
     uLrShadows: loc('uLrShadows'),
@@ -449,6 +457,10 @@ export class WebGLFilmRenderer {
   private vbo: WebGLBuffer;
   private imageTex: WebGLTexture | null = null;
   private lutTex: WebGLTexture | null = null;
+  private subjectMaskTex: WebGLTexture | null = null;
+  private hasSubjectMask = false;
+  private subjectExposureEv = 0;
+  private backgroundExposureEv = 0;
   private histFbo: WebGLFramebuffer | null = null;
   private histTex: WebGLTexture | null = null;
   private histPixels: Uint8Array | null = null;
@@ -483,6 +495,30 @@ export class WebGLFilmRenderer {
     const quad = createQuadVao(gl);
     this.vao = quad.vao;
     this.vbo = quad.vbo;
+
+    // 1x1 dummy R8 texture so uSubjectMaskTex is always bound in WebGL2
+    const dummy = gl.createTexture();
+    if (dummy) {
+      gl.bindTexture(gl.TEXTURE_2D, dummy);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.R8,
+        1,
+        1,
+        0,
+        gl.RED,
+        gl.UNSIGNED_BYTE,
+        new Uint8Array([0])
+      );
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      this.subjectMaskTex = dummy;
+    }
 
     this.resize(canvas.width || 1, canvas.height || 1);
   }
@@ -544,6 +580,46 @@ export class WebGLFilmRenderer {
 
   updateParams(next: Partial<FilmParams>): void {
     this.params = { ...this.params, ...next };
+    this.scheduleRender();
+  }
+
+  setSubjectMask(mask: Uint8Array | null, width: number, height: number): void {
+    const gl = this.gl;
+    if (!mask || width <= 0 || height <= 0) {
+      this.hasSubjectMask = false;
+      this.scheduleRender();
+      return;
+    }
+    if (!this.subjectMaskTex) {
+      this.subjectMaskTex = gl.createTexture();
+    }
+    if (!this.subjectMaskTex) return;
+
+    gl.bindTexture(gl.TEXTURE_2D, this.subjectMaskTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.R8,
+      width,
+      height,
+      0,
+      gl.RED,
+      gl.UNSIGNED_BYTE,
+      mask
+    );
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    this.hasSubjectMask = true;
+    this.scheduleRender();
+  }
+
+  setSubjectExposure(subjectEv: number, backgroundEv: number): void {
+    this.subjectExposureEv = subjectEv;
+    this.backgroundExposureEv = backgroundEv;
     this.scheduleRender();
   }
 
@@ -620,6 +696,16 @@ export class WebGLFilmRenderer {
     gl.bindTexture(gl.TEXTURE_3D, this.lutTex);
     gl.uniform1i(this.uniforms.uLutTex, 1);
 
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.subjectMaskTex);
+    gl.uniform1i(this.uniforms.uSubjectMaskTex, 2);
+    gl.uniform1i(this.uniforms.uHasSubjectMask, this.hasSubjectMask ? 1 : 0);
+    gl.uniform1f(this.uniforms.uSubjectExposureEv, this.subjectExposureEv);
+    gl.uniform1f(
+      this.uniforms.uBackgroundExposureEv,
+      this.backgroundExposureEv
+    );
+
     gl.uniform2f(this.uniforms.uScale, scaleX, scaleY);
     gl.uniform2f(this.uniforms.uOffset, offsetX, offsetY);
     gl.uniform1i(this.uniforms.uFlipY, 0);
@@ -636,6 +722,73 @@ export class WebGLFilmRenderer {
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.bindVertexArray(null);
+  }
+
+  /**
+   * Returns the displayed image rectangle normalized to [0..1] of the canvas
+   * (top-left origin), accounting for crop, rotation, and viewport zoom/pan.
+   */
+  getDisplayImageRect(): { x: number; y: number; w: number; h: number } | null {
+    if (
+      !this.imageTex ||
+      this.imageWidth <= 0 ||
+      this.imageHeight <= 0 ||
+      this.viewWidth <= 0 ||
+      this.viewHeight <= 0
+    ) {
+      return null;
+    }
+    const [fitX, fitY] = this.computeFitScale();
+    const scaleX = fitX * this.viewport.zoom;
+    const scaleY = fitY * this.viewport.zoom;
+    const offsetX = (this.viewport.panX * 2) / this.viewWidth;
+    const offsetY = -(this.viewport.panY * 2) / this.viewHeight;
+
+    const w = scaleX;
+    const h = scaleY;
+    const x = (1 - scaleX + offsetX) * 0.5;
+    const y = (1 - scaleY - offsetY) * 0.5;
+    return { x, y, w, h };
+  }
+
+  /**
+   * Synchronously renders the current frame and extracts the displayed image
+   * region (resized down to `maxEdge`) for client-side ML segmentation.
+   */
+  captureDisplayImageData(maxEdge = 1024): ImageData | null {
+    if (!this.imageTex || this.imageWidth <= 0 || this.imageHeight <= 0) {
+      return null;
+    }
+    const gl = this.gl;
+    const canvas = gl.canvas as HTMLCanvasElement;
+    if (!canvas) return null;
+
+    this.renderNow();
+    const rect = this.getDisplayImageRect();
+    if (!rect) return null;
+
+    const sx = Math.max(0, Math.round(rect.x * this.viewWidth));
+    const sy = Math.max(0, Math.round(rect.y * this.viewHeight));
+    const sw = Math.min(
+      this.viewWidth - sx,
+      Math.max(1, Math.round(rect.w * this.viewWidth))
+    );
+    const sh = Math.min(
+      this.viewHeight - sy,
+      Math.max(1, Math.round(rect.h * this.viewHeight))
+    );
+
+    const scale = Math.min(1, maxEdge / Math.max(sw, sh));
+    const tw = Math.max(1, Math.round(sw * scale));
+    const th = Math.max(1, Math.round(sh * scale));
+
+    const offscreen = document.createElement('canvas');
+    offscreen.width = tw;
+    offscreen.height = th;
+    const ctx = offscreen.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(canvas, sx, sy, sw, sh, 0, 0, tw, th);
+    return ctx.getImageData(0, 0, tw, th);
   }
 
   computeHistogram(bins = 48): HistogramData | null {
@@ -695,6 +848,16 @@ export class WebGLFilmRenderer {
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_3D, this.lutTex);
     gl.uniform1i(this.uniforms.uLutTex, 1);
+
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.subjectMaskTex);
+    gl.uniform1i(this.uniforms.uSubjectMaskTex, 2);
+    gl.uniform1i(this.uniforms.uHasSubjectMask, this.hasSubjectMask ? 1 : 0);
+    gl.uniform1f(this.uniforms.uSubjectExposureEv, this.subjectExposureEv);
+    gl.uniform1f(
+      this.uniforms.uBackgroundExposureEv,
+      this.backgroundExposureEv
+    );
 
     gl.uniform2f(this.uniforms.uScale, 1, 1);
     gl.uniform2f(this.uniforms.uOffset, 0, 0);
@@ -756,6 +919,7 @@ export class WebGLFilmRenderer {
     const gl = this.gl;
     if (this.imageTex) gl.deleteTexture(this.imageTex);
     if (this.lutTex) gl.deleteTexture(this.lutTex);
+    if (this.subjectMaskTex) gl.deleteTexture(this.subjectMaskTex);
     if (this.histTex) gl.deleteTexture(this.histTex);
     if (this.histFbo) gl.deleteFramebuffer(this.histFbo);
     gl.deleteVertexArray(this.vao);

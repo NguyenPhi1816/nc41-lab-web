@@ -54,6 +54,10 @@ uniform int uGrainSize;         // 0 = Small, 1 = Large
 
 // Stage 2: Independent Lightroom Photo-Editing Uniforms
 uniform float uLrExposure;           // -5.0 .. +5.0 EV
+uniform sampler2D uSubjectMaskTex;
+uniform int uHasSubjectMask;
+uniform float uSubjectExposureEv;    // -2.0 .. +2.0 EV
+uniform float uBackgroundExposureEv; // -2.0 .. +2.0 EV
 uniform float uLrContrast;           // -100 .. +100
 uniform float uLrHighlights;         // -100 .. +100
 uniform float uLrShadows;            // -100 .. +100
@@ -586,14 +590,22 @@ vec3 applyLrNoiseReduction(vec3 baseSrgb, vec2 srcUv) {
 }
 
 vec3 applyLrExposureAndWb(vec3 srgb) {
-    if (abs(uLrExposure) < 0.005 && abs(uLrTemp) < 0.5 && abs(uLrTint) < 0.5) {
+    bool hasLocalExp = uHasSubjectMask == 1 &&
+        (abs(uSubjectExposureEv) >= 0.005 || abs(uBackgroundExposureEv) >= 0.005);
+    if (!hasLocalExp && abs(uLrExposure) < 0.005 && abs(uLrTemp) < 0.5 && abs(uLrTint) < 0.5) {
         return srgb;
     }
 
     vec3 lin = srgbToLinear(srgb);
 
-    if (abs(uLrExposure) >= 0.005) {
-        lin *= exp2(uLrExposure);
+    float totalEv = uLrExposure;
+    if (hasLocalExp) {
+        float subjMask = texture(uSubjectMaskTex, vTexCoord).r;
+        totalEv += mix(uBackgroundExposureEv, uSubjectExposureEv, subjMask);
+    }
+
+    if (abs(totalEv) >= 0.005) {
+        lin *= exp2(totalEv);
     }
 
     if (abs(uLrTemp) >= 0.5 || abs(uLrTint) >= 0.5) {

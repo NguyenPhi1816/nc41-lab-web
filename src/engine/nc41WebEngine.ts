@@ -101,6 +101,31 @@ class Nc41WebEngine implements INc41WebEngine {
     return this.renderer?.computeHistogram(bins) ?? null;
   }
 
+  getEditorDisplayImageRect(): {
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  } | null {
+    return this.renderer?.getDisplayImageRect() ?? null;
+  }
+
+  captureEditorDisplayImageData(maxEdge = 1024): ImageData | null {
+    return this.renderer?.captureDisplayImageData(maxEdge) ?? null;
+  }
+
+  setEditorSubjectMask(
+    mask: Uint8Array | null,
+    width: number,
+    height: number
+  ): void {
+    this.renderer?.setSubjectMask(mask, width, height);
+  }
+
+  setEditorSubjectExposure(subjectEv: number, backgroundEv: number): void {
+    this.renderer?.setSubjectExposure(subjectEv, backgroundEv);
+  }
+
   async exportJpeg(options: WebExportOptions): Promise<Blob> {
     options.onProgress?.('decode', 0);
     // Free any lingering preview WASM heap before starting full-resolution decode
