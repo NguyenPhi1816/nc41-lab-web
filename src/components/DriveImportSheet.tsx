@@ -18,14 +18,6 @@ import {
   type DriveImportItem,
 } from '@/store/useDarkroomStore';
 
-function formatFileSize(bytes?: number): string | null {
-  if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return null;
-  const mb = bytes / (1024 * 1024);
-  if (mb >= 1) return `${mb.toFixed(1)} MB`;
-  const kb = bytes / 1024;
-  return `${Math.max(1, Math.round(kb))} KB`;
-}
-
 function getStepLabel(item: DriveImportItem): string {
   switch (item.step) {
     case 'queued':
@@ -37,33 +29,8 @@ function getStepLabel(item: DriveImportItem): string {
     case 'done':
       return 'Hoàn tất';
     case 'error':
-      return item.errorCode ? `Lỗi (${item.errorCode})` : 'Thất bại';
+      return 'Thất bại';
   }
-}
-
-function StepStagePill({
-  label,
-  state,
-}: {
-  label: string;
-  state: 'idle' | 'active' | 'done' | 'error';
-}) {
-  const styles =
-    state === 'done'
-      ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-300'
-      : state === 'active'
-        ? 'border-white/40 bg-white/12 text-white'
-        : state === 'error'
-          ? 'border-[#D93F3F]/40 bg-[#D93F3F]/12 text-[#FF8A8A]'
-          : 'border-[#262626] bg-[#161616] text-[#6A6A6A]';
-
-  return (
-    <span
-      className={`font-mono-tech inline-flex items-center rounded-md border px-1.5 py-0.5 text-[9px] font-medium ${styles}`}
-    >
-      {label}
-    </span>
-  );
 }
 
 export function DriveImportSheet() {
@@ -166,7 +133,7 @@ export function DriveImportSheet() {
           <div className="mb-1.5 flex items-center justify-between text-[11px]">
             <span className="flex items-center gap-1.5 text-[#B8B8B8]">
               <HardDrive className="h-3.5 w-3.5 text-white" />
-              NC41 Lab/originals
+              Google Drive
             </span>
             <span className="font-mono-tech text-white">
               {doneCount}/{totalCount}
@@ -217,30 +184,6 @@ export function DriveImportSheet() {
         {/* Per-file progress list */}
         <div className="max-h-[42vh] space-y-2 overflow-y-auto pr-0.5">
           {driveImport.items.map((item) => {
-            const sizeLabel = formatFileSize(item.fileSizeBytes);
-            const copyStageState: 'idle' | 'active' | 'done' | 'error' =
-              item.step === 'copying'
-                ? 'active'
-                : item.step === 'processing' || item.step === 'done'
-                  ? 'done'
-                  : item.step === 'error' && !item.importedMeta
-                    ? 'error'
-                    : item.importedMeta
-                      ? 'done'
-                      : 'idle';
-
-            const processStageState: 'idle' | 'active' | 'done' | 'error' =
-              item.step === 'processing'
-                ? 'active'
-                : item.step === 'done'
-                  ? 'done'
-                  : item.step === 'error' && Boolean(item.importedMeta)
-                    ? 'error'
-                    : 'idle';
-
-            const doneStageState: 'idle' | 'active' | 'done' | 'error' =
-              item.step === 'done' ? 'done' : 'idle';
-
             return (
               <div
                 key={item.id}
@@ -270,30 +213,11 @@ export function DriveImportSheet() {
                       <p className="truncate text-xs font-semibold text-white">
                         {item.fileName}
                       </p>
-                      <p className="font-mono-tech mt-0.5 text-[10px] text-[#9A9A9A]">
+                      <p className="mt-0.5 text-[11px] text-[#9A9A9A]">
                         {getStepLabel(item)}
-                        {sizeLabel ? ` · ${sizeLabel}` : ''}
-                        {item.step === 'done' && item.megapixelsText
-                          ? ` · ${item.megapixelsText}`
-                          : ''}
                       </p>
                     </div>
                   </div>
-                </div>
-
-                {/* 3-stage pipeline badges */}
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  <StepStagePill
-                    label="1. Sao chép Drive"
-                    state={copyStageState}
-                  />
-                  <span className="text-[10px] text-[#525252]">→</span>
-                  <StepStagePill
-                    label="2. Tải & xử lý"
-                    state={processStageState}
-                  />
-                  <span className="text-[10px] text-[#525252]">→</span>
-                  <StepStagePill label="3. Hoàn tất" state={doneStageState} />
                 </div>
 
                 {/* Per-file error detail */}

@@ -1,6 +1,7 @@
 import {
   ArrowLeft,
   CheckSquare,
+  CloudOff,
   Download,
   FolderOpen,
   Grid2x2,
@@ -18,7 +19,6 @@ import { BottomSheet } from '@/components/BottomSheet';
 import { StoredThumbImage } from '@/components/StoredThumbImage';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useDarkroomStore } from '@/store/useDarkroomStore';
-import { FILM_STOCK_META } from '@/types/film';
 import { groupPhotosByDateLabel } from '@/utils/formatters';
 import { RAW_FILE_ACCEPT } from '@/utils/rawFiles';
 
@@ -229,9 +229,16 @@ export function LibraryPage() {
                         alt={item.displayName}
                         compact
                       />
-                      <span className="font-mono-tech pointer-events-none absolute bottom-1 left-1 rounded bg-black/75 px-1.5 py-0.5 text-[9px] text-white">
-                        {FILM_STOCK_META[item.filmStock].canisterTitle}
-                      </span>
+                      {isAuthenticated &&
+                        !item.syncedToCloud &&
+                        !item.originalDriveFileId && (
+                          <span
+                            className="pointer-events-none absolute left-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-amber-500/25 text-amber-200 backdrop-blur-xs"
+                            title="Chưa đồng bộ lên Google Drive"
+                          >
+                            <CloudOff className="h-3 w-3" />
+                          </span>
+                        )}
                       {selectMode && (
                         <span
                           className={`pointer-events-none absolute right-1.5 top-1.5 h-4 w-4 rounded-full border ${
@@ -315,15 +322,10 @@ export function LibraryPage() {
               setImportSheetOpen(false);
               fileInputRef.current?.click();
             }}
-            className="flex items-center justify-between rounded-2xl bg-white px-4 py-4 text-black active:opacity-90"
+            className="flex items-center gap-3 rounded-2xl bg-white px-4 py-4 text-black active:opacity-90"
           >
-            <div className="flex items-center gap-3">
-              <FolderOpen className="h-5 w-5" />
-              <span className="text-[15px] font-semibold">Từ thiết bị</span>
-            </div>
-            <span className="font-mono-tech text-[11px] font-medium text-black/80">
-              RAF · DNG
-            </span>
+            <FolderOpen className="h-5 w-5" />
+            <span className="text-[15px] font-semibold">Từ thiết bị</span>
           </button>
 
           <button
@@ -332,16 +334,11 @@ export function LibraryPage() {
               setImportSheetOpen(false);
               void startGoogleDriveImport();
             }}
-            className="flex items-center justify-between rounded-2xl border border-[#262626] bg-[#1A1A1A] px-4 py-4 text-white active:opacity-85"
+            className="flex items-center gap-3 rounded-2xl border border-[#262626] bg-[#1A1A1A] px-4 py-4 text-white active:opacity-85"
           >
-            <div className="flex items-center gap-3">
-              <HardDrive className="h-5 w-5" />
-              <span className="text-[15px] font-semibold">
-                Nhập từ Google Drive
-              </span>
-            </div>
-            <span className="font-mono-tech text-[11px] text-white/70">
-              DRIVE
+            <HardDrive className="h-5 w-5" />
+            <span className="text-[15px] font-semibold">
+              Nhập từ Google Drive
             </span>
           </button>
         </div>

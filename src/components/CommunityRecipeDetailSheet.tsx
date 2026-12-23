@@ -2,7 +2,6 @@ import {
   Bookmark,
   BookmarkCheck,
   ExternalLink,
-  Info,
   Loader2,
   SlidersHorizontal,
   Trash2,
@@ -47,16 +46,6 @@ interface CommunityRecipeDetailSheetProps {
     customName?: string
   ) => Promise<boolean>;
   onDelete?: (recipe: ApiCommunityRecipe) => Promise<boolean>;
-}
-
-function isConvertedCameraWbPreset(recipe: ApiCommunityRecipe): boolean {
-  if (!recipe.sourceWbLabel) return false;
-  const label = recipe.sourceWbLabel.trim().toLowerCase();
-  if (!label) return false;
-  if (recipe.wbMode !== WhiteBalanceMode.KELVIN) return false;
-  // If sourceWbLabel is already a pure Kelvin number like "5300K", it wasn't converted from a preset
-  if (/^\d{3,5}\s*k$/i.test(label)) return false;
-  return true;
 }
 
 export function CommunityRecipeDetailSheet({
@@ -227,13 +216,6 @@ export function CommunityRecipeDetailSheet({
     },
   ];
 
-  const hasCameraNotes = Boolean(
-    activeRecipe.sourceWbLabel ||
-      activeRecipe.sourceDynamicRangeLabel ||
-      activeRecipe.sourceExposureNote ||
-      activeRecipe.sourceIsoNote
-  );
-  const convertedWbPreset = isConvertedCameraWbPreset(activeRecipe);
   const safeSourceUrl =
     activeRecipe.sourceUrl && isSafeHttpUrl(activeRecipe.sourceUrl)
       ? activeRecipe.sourceUrl
@@ -306,22 +288,6 @@ export function CommunityRecipeDetailSheet({
                 <span>{activeRecipe.sourceName}</span>
                 <span aria-hidden="true">·</span>
                 <span>{activeRecipe.authorName}</span>
-                {activeRecipe.sensor && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono-tech text-[11px]">
-                      {activeRecipe.sensor}
-                    </span>
-                  </>
-                )}
-                {activeRecipe.cameraModel && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono-tech text-[11px]">
-                      {activeRecipe.cameraModel}
-                    </span>
-                  </>
-                )}
               </div>
             </div>
           </div>
@@ -385,16 +351,6 @@ export function CommunityRecipeDetailSheet({
                   wbShiftRed={activeRecipe.wbShiftRed}
                   wbShiftBlue={activeRecipe.wbShiftBlue}
                 />
-
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono-tech text-xs tabular-nums text-[#9A9A9A]">
-                  {activeRecipe.lighting && (
-                    <span>Ánh sáng: {activeRecipe.lighting}</span>
-                  )}
-                  <span>{activeRecipe.saveCount} lượt lưu</span>
-                  {activeRecipe.sourceLikesCount > 0 && (
-                    <span>{activeRecipe.sourceLikesCount} thích gốc</span>
-                  )}
-                </div>
               </div>
 
               {activeRecipe.summary && (
@@ -418,9 +374,6 @@ export function CommunityRecipeDetailSheet({
                 <h3 className="text-xs font-semibold tracking-wide text-[#B8B8B8]">
                   Bảng thông số Fujifilm Q-Menu
                 </h3>
-                <span className="font-mono-tech text-[11px] tabular-nums text-[#7A7A7A]">
-                  14 thông số
-                </span>
               </div>
 
               <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-[#262626] bg-[#262626]">
@@ -439,62 +392,6 @@ export function CommunityRecipeDetailSheet({
                 ))}
               </div>
             </section>
-
-            {/* Original Camera Notes */}
-            {hasCameraNotes && (
-              <section className="flex flex-col gap-2 rounded-xl border border-[#262626] bg-[#161616] p-3.5">
-                <div className="flex items-center gap-2 text-xs font-semibold text-white">
-                  <Info className="h-3.5 w-3.5 text-[#E5A93C]" />
-                  <span>Ghi chú thông số gốc trên máy ảnh</span>
-                </div>
-
-                {convertedWbPreset && (
-                  <p className="text-xs leading-relaxed text-amber-200/90">
-                    Công thức WB gốc trên máy ({activeRecipe.sourceWbLabel}) đã
-                    được quy đổi sang nhiệt độ màu{' '}
-                    <span className="font-mono-tech font-semibold tabular-nums">
-                      {activeRecipe.wbKelvin}K
-                    </span>{' '}
-                    để hiển thị chính xác trong bộ xử lý NC41 Lab.
-                  </p>
-                )}
-
-                <div className="grid grid-cols-1 gap-1.5 pt-0.5 text-xs">
-                  {activeRecipe.sourceWbLabel && (
-                    <div className="flex items-center justify-between gap-2 border-b border-[#222222] pb-1">
-                      <span className="text-[#8A8A8A]">WB gốc</span>
-                      <span className="font-mono-tech tabular-nums text-white">
-                        {activeRecipe.sourceWbLabel}
-                      </span>
-                    </div>
-                  )}
-                  {activeRecipe.sourceDynamicRangeLabel && (
-                    <div className="flex items-center justify-between gap-2 border-b border-[#222222] pb-1">
-                      <span className="text-[#8A8A8A]">DR gốc</span>
-                      <span className="font-mono-tech tabular-nums text-white">
-                        {activeRecipe.sourceDynamicRangeLabel}
-                      </span>
-                    </div>
-                  )}
-                  {activeRecipe.sourceExposureNote && (
-                    <div className="flex items-center justify-between gap-2 border-b border-[#222222] pb-1">
-                      <span className="text-[#8A8A8A]">Phơi sáng</span>
-                      <span className="font-mono-tech tabular-nums text-white">
-                        {activeRecipe.sourceExposureNote}
-                      </span>
-                    </div>
-                  )}
-                  {activeRecipe.sourceIsoNote && (
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[#8A8A8A]">ISO khuyến nghị</span>
-                      <span className="font-mono-tech tabular-nums text-white">
-                        {activeRecipe.sourceIsoNote}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              </section>
-            )}
 
             {/* Credit & Source Link */}
             <section className="flex flex-wrap items-center justify-between gap-2 border-t border-[#222222] pt-3.5 text-xs text-[#8E8E8E]">

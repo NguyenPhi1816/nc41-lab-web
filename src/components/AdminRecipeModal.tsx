@@ -3,6 +3,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 
 import { getFilmCanisterSrc } from '@/components/FilmCanister';
+import { Select } from '@/components/Select';
 import { RecipeToneBar } from '@/components/RecipeColorSwatch';
 import { adminApiClient } from '@/services/adminApiClient';
 import { ApiError } from '@/services/nc41ApiClient';
@@ -362,24 +363,30 @@ export function AdminRecipeModal({
                   <label htmlFor="admin-r-source" className={labelClass}>
                     Nguồn
                   </label>
-                  <select
+                  <Select
                     id="admin-r-source"
+                    size="sm"
+                    sheetTitle="Nguồn"
                     value={source}
-                    onChange={(e) =>
-                      handleSourceChange(e.target.value as CommunityRecipeSource)
+                    onChange={(val) =>
+                      handleSourceChange(val as CommunityRecipeSource)
                     }
-                    className={inputClass}
-                  >
-                    <option value={CommunityRecipeSource.COMMUNITY}>
-                      NC41 Community
-                    </option>
-                    <option value={CommunityRecipeSource.FUJIXWEEKLY}>
-                      Fujifilm X Weekly
-                    </option>
-                    <option value={CommunityRecipeSource.FUJISTYLE}>
-                      FUJISTYLE
-                    </option>
-                  </select>
+                    className="h-9"
+                    options={[
+                      {
+                        value: CommunityRecipeSource.COMMUNITY,
+                        label: 'NC41 Community',
+                      },
+                      {
+                        value: CommunityRecipeSource.FUJIXWEEKLY,
+                        label: 'Fujifilm X Weekly',
+                      },
+                      {
+                        value: CommunityRecipeSource.FUJISTYLE,
+                        label: 'FUJISTYLE',
+                      },
+                    ]}
+                  />
                 </div>
 
                 <div className="flex flex-col gap-1.5">
@@ -400,24 +407,28 @@ export function AdminRecipeModal({
                   <label htmlFor="admin-r-status" className={labelClass}>
                     Trạng thái
                   </label>
-                  <select
+                  <Select
                     id="admin-r-status"
+                    size="sm"
+                    sheetTitle="Trạng thái"
                     value={status}
-                    onChange={(e) =>
-                      setStatus(e.target.value as CommunityRecipeStatus)
-                    }
-                    className={inputClass}
-                  >
-                    <option value={CommunityRecipeStatus.PUBLISHED}>
-                      Published (Hiển thị)
-                    </option>
-                    <option value={CommunityRecipeStatus.PENDING}>
-                      Pending (Chờ duyệt)
-                    </option>
-                    <option value={CommunityRecipeStatus.ARCHIVED}>
-                      Archived (Đã ẩn)
-                    </option>
-                  </select>
+                    onChange={(val) => setStatus(val as CommunityRecipeStatus)}
+                    className="h-9"
+                    options={[
+                      {
+                        value: CommunityRecipeStatus.PUBLISHED,
+                        label: 'Published (Hiển thị)',
+                      },
+                      {
+                        value: CommunityRecipeStatus.PENDING,
+                        label: 'Pending (Chờ duyệt)',
+                      },
+                      {
+                        value: CommunityRecipeStatus.ARCHIVED,
+                        label: 'Archived (Đã ẩn)',
+                      },
+                    ]}
+                  />
                 </div>
 
                 <div className="flex flex-col gap-1.5">
@@ -566,60 +577,56 @@ export function AdminRecipeModal({
                   <label htmlFor="admin-r-stock" className={labelClass}>
                     Film Simulation
                   </label>
-                  <select
+                  <Select
                     id="admin-r-stock"
+                    size="sm"
+                    sheetTitle="Film Simulation"
                     value={filmStock}
-                    onChange={(e) =>
-                      setFilmStock(e.target.value as FilmStockId)
-                    }
-                    className={inputClass}
-                  >
-                    {ORDERED_FILM_STOCKS.map((stock) => (
-                      <option key={stock} value={stock}>
-                        {FILM_STOCK_META[stock].displayName}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setFilmStock(val as FilmStockId)}
+                    className="h-9"
+                    options={ORDERED_FILM_STOCKS.map((stock) => ({
+                      value: stock,
+                      label: FILM_STOCK_META[stock].displayName,
+                    }))}
+                  />
                 </div>
 
                 <div className="flex flex-col gap-1.5">
                   <label htmlFor="admin-r-dr" className={labelClass}>
                     Dynamic Range
                   </label>
-                  <select
+                  <Select
                     id="admin-r-dr"
+                    size="sm"
+                    sheetTitle="Dynamic Range"
                     value={dynamicRange}
-                    onChange={(e) =>
-                      setDynamicRange(e.target.value as DynamicRangeMode)
+                    onChange={(val) =>
+                      setDynamicRange(val as DynamicRangeMode)
                     }
-                    className={inputClass}
-                  >
-                    {DYNAMIC_RANGE_MODES.map((dr) => (
-                      <option key={dr} value={dr}>
-                        {DYNAMIC_RANGE_META[dr].label}
-                      </option>
-                    ))}
-                  </select>
+                    className="h-9"
+                    options={DYNAMIC_RANGE_MODES.map((dr) => ({
+                      value: dr,
+                      label: DYNAMIC_RANGE_META[dr].label,
+                    }))}
+                  />
                 </div>
 
                 <div className="flex flex-col gap-1.5">
                   <label htmlFor="admin-r-wb" className={labelClass}>
                     White Balance
                   </label>
-                  <select
+                  <Select
                     id="admin-r-wb"
+                    size="sm"
+                    sheetTitle="White Balance"
                     value={wbMode}
-                    onChange={(e) =>
-                      setWbMode(e.target.value as WhiteBalanceMode)
-                    }
-                    className={inputClass}
-                  >
-                    {WHITE_BALANCE_MODES.map((m) => (
-                      <option key={m} value={m}>
-                        {WHITE_BALANCE_META[m].fullLabel}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setWbMode(val as WhiteBalanceMode)}
+                    className="h-9"
+                    options={WHITE_BALANCE_MODES.map((m) => ({
+                      value: m,
+                      label: WHITE_BALANCE_META[m].fullLabel,
+                    }))}
+                  />
                 </div>
 
                 <div className="flex flex-col gap-1.5">
@@ -787,79 +794,77 @@ export function AdminRecipeModal({
                   <label htmlFor="admin-r-cce" className={labelClass}>
                     Color Chrome
                   </label>
-                  <select
+                  <Select
                     id="admin-r-cce"
+                    size="sm"
+                    sheetTitle="Color Chrome"
                     value={colorChromeEffect}
-                    onChange={(e) =>
-                      setColorChromeEffect(e.target.value as EffectStrength)
+                    onChange={(val) =>
+                      setColorChromeEffect(val as EffectStrength)
                     }
-                    className={inputClass}
-                  >
-                    {EFFECT_STRENGTH_OPTIONS.map((opt) => (
-                      <option key={opt} value={opt}>
-                        {EFFECT_STRENGTH_META[opt].label}
-                      </option>
-                    ))}
-                  </select>
+                    className="h-9"
+                    options={EFFECT_STRENGTH_OPTIONS.map((opt) => ({
+                      value: opt,
+                      label: EFFECT_STRENGTH_META[opt].label,
+                    }))}
+                  />
                 </div>
 
                 <div className="flex flex-col gap-1.5">
                   <label htmlFor="admin-r-ccb" className={labelClass}>
                     Chrome FX Blue
                   </label>
-                  <select
+                  <Select
                     id="admin-r-ccb"
+                    size="sm"
+                    sheetTitle="Chrome FX Blue"
                     value={colorChromeBlue}
-                    onChange={(e) =>
-                      setColorChromeBlue(e.target.value as EffectStrength)
+                    onChange={(val) =>
+                      setColorChromeBlue(val as EffectStrength)
                     }
-                    className={inputClass}
-                  >
-                    {EFFECT_STRENGTH_OPTIONS.map((opt) => (
-                      <option key={opt} value={opt}>
-                        {EFFECT_STRENGTH_META[opt].label}
-                      </option>
-                    ))}
-                  </select>
+                    className="h-9"
+                    options={EFFECT_STRENGTH_OPTIONS.map((opt) => ({
+                      value: opt,
+                      label: EFFECT_STRENGTH_META[opt].label,
+                    }))}
+                  />
                 </div>
 
                 <div className="flex flex-col gap-1.5">
                   <label htmlFor="admin-r-grain" className={labelClass}>
                     Grain Effect
                   </label>
-                  <select
+                  <Select
                     id="admin-r-grain"
+                    size="sm"
+                    sheetTitle="Grain Effect"
                     value={grain}
-                    onChange={(e) => setGrain(e.target.value as GrainMode)}
-                    className={inputClass}
-                  >
-                    {GRAIN_MODE_OPTIONS.map((opt) => (
-                      <option key={opt} value={opt}>
-                        {GRAIN_MODE_META[opt].label}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setGrain(val as GrainMode)}
+                    className="h-9"
+                    options={GRAIN_MODE_OPTIONS.map((opt) => ({
+                      value: opt,
+                      label: GRAIN_MODE_META[opt].label,
+                    }))}
+                  />
                 </div>
 
                 <div className="flex flex-col gap-1.5">
                   <label htmlFor="admin-r-grain-size" className={labelClass}>
                     Grain Size
                   </label>
-                  <select
+                  <Select
                     id="admin-r-grain-size"
+                    size="sm"
+                    sheetTitle="Grain Size"
                     disabled={grain === GrainMode.OFF}
                     value={grainSize}
-                    onChange={(e) =>
-                      setGrainSize(e.target.value as GrainSizeMode)
-                    }
-                    className={`${inputClass} disabled:opacity-45`}
-                  >
-                    {GRAIN_SIZE_OPTIONS.map((opt) => (
-                      <option key={opt} value={opt}>
-                        {GRAIN_SIZE_META[opt].label}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setGrainSize(val as GrainSizeMode)}
+                    className="h-9"
+                    options={GRAIN_SIZE_OPTIONS.map((opt) => ({
+                      value: opt,
+                      label: GRAIN_SIZE_META[opt].label,
+                    }))}
+                  />
                 </div>
 
                 <div className="flex flex-col gap-1.5">

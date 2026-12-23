@@ -899,20 +899,8 @@ export function EditorPage() {
 
           <div className="flex min-w-0 flex-col">
             <p className="truncate text-sm font-semibold leading-tight text-white">
-              {session.hasImage ? session.displayName : 'Phòng tối'}
+              {session.hasImage ? activeLookLabel : 'Phòng tối'}
             </p>
-            {session.hasImage && (
-              <div className="mt-0.5 flex items-center gap-1.5">
-                <span className="truncate text-xs leading-none text-[#8A8A8A]">
-                  {activeLookLabel}
-                </span>
-                {!params.inputIsSrgb && (
-                  <span className="font-mono-tech shrink-0 rounded bg-[#E5A93C]/15 px-1.5 py-0.5 text-xs font-medium leading-none text-[#E5A93C]">
-                    RAW
-                  </span>
-                )}
-              </div>
-            )}
           </div>
         </div>
 
@@ -982,9 +970,6 @@ export function EditorPage() {
                 </div>
                 <p className="text-sm font-semibold text-white">
                   Mở ảnh RAW từ máy
-                </p>
-                <p className="font-mono-tech text-xs text-[#8A8A8A]">
-                  RAF · DNG · CR2 · NEF · ARW
                 </p>
               </button>
 
@@ -1250,12 +1235,6 @@ export function EditorPage() {
         title="Tùy chọn"
       >
         <div className="flex flex-col gap-1.5">
-          {session.hasImage && (
-            <p className="font-mono-tech mb-1 px-1 text-xs text-[#8A8A8A]">
-              {session.exifText} · {session.megapixelsText} · {activeLookLabel}
-            </p>
-          )}
-
           <button
             type="button"
             disabled={
@@ -1353,15 +1332,10 @@ export function EditorPage() {
               setImportSheetOpen(false);
               fileInputRef.current?.click();
             }}
-            className="flex items-center justify-between rounded-xl bg-white px-4 py-3.5 text-black active:opacity-90"
+            className="flex items-center gap-3 rounded-xl bg-white px-4 py-3.5 text-black active:opacity-90"
           >
-            <div className="flex items-center gap-3">
-              <FolderOpen className="h-5 w-5" />
-              <span className="text-sm font-semibold">Từ thiết bị</span>
-            </div>
-            <span className="font-mono-tech text-xs text-black/75">
-              RAF · DNG · CR2 · NEF · ARW
-            </span>
+            <FolderOpen className="h-5 w-5" />
+            <span className="text-sm font-semibold">Từ thiết bị</span>
           </button>
 
           <button
@@ -1373,15 +1347,10 @@ export function EditorPage() {
                 openFirstInEditor: true,
               });
             }}
-            className="flex items-center justify-between rounded-xl border border-[#242424] bg-[#161616] px-4 py-3.5 text-white active:opacity-85"
+            className="flex items-center gap-3 rounded-xl border border-[#242424] bg-[#161616] px-4 py-3.5 text-white active:opacity-85"
           >
-            <div className="flex items-center gap-3">
-              <HardDrive className="h-5 w-5" />
-              <span className="text-sm font-semibold">Google Drive</span>
-            </div>
-            <span className="font-mono-tech text-xs text-[#8A8A8A]">
-              DRIVE
-            </span>
+            <HardDrive className="h-5 w-5" />
+            <span className="text-sm font-semibold">Google Drive</span>
           </button>
         </div>
       </BottomSheet>

@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 
 import { getFilmCanisterSrc } from '@/components/FilmCanister';
 import { RecipeToneBar } from '@/components/RecipeColorSwatch';
+import { Select } from '@/components/Select';
 import { ApiError, nc41ApiClient } from '@/services/nc41ApiClient';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useBackendStore } from '@/store/useBackendStore';
@@ -370,20 +371,16 @@ export function CommunityRecipePublishModal({
                     >
                       Giả lập film
                     </label>
-                    <select
+                    <Select
                       id="cr-stock"
+                      sheetTitle="Giả lập film"
                       value={filmStock}
-                      onChange={(e) =>
-                        setFilmStock(e.target.value as FilmStockId)
-                      }
-                      className="rounded-xl border border-[#2A2A2A] bg-[#0D0D0D] px-3 py-2.5 text-xs text-white outline-none focus:border-white"
-                    >
-                      {ORDERED_FILM_STOCKS.map((stock) => (
-                        <option key={stock} value={stock}>
-                          {FILM_STOCK_META[stock].displayName}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(val) => setFilmStock(val as FilmStockId)}
+                      options={ORDERED_FILM_STOCKS.map((stock) => ({
+                        value: stock,
+                        label: FILM_STOCK_META[stock].displayName,
+                      }))}
+                    />
                   </div>
                 </div>
 
@@ -396,20 +393,19 @@ export function CommunityRecipePublishModal({
                     >
                       Dải tương phản
                     </label>
-                    <select
+                    <Select
                       id="cr-dr"
+                      sheetTitle="Dải tương phản"
+                      mono
                       value={dynamicRange}
-                      onChange={(e) =>
-                        setDynamicRange(e.target.value as DynamicRangeMode)
+                      onChange={(val) =>
+                        setDynamicRange(val as DynamicRangeMode)
                       }
-                      className="font-mono-tech rounded-xl border border-[#2A2A2A] bg-[#0D0D0D] px-2.5 py-2 text-xs text-white outline-none focus:border-white"
-                    >
-                      {DYNAMIC_RANGE_MODES.map((dr) => (
-                        <option key={dr} value={dr}>
-                          {DYNAMIC_RANGE_META[dr].label}
-                        </option>
-                      ))}
-                    </select>
+                      options={DYNAMIC_RANGE_MODES.map((dr) => ({
+                        value: dr,
+                        label: DYNAMIC_RANGE_META[dr].label,
+                      }))}
+                    />
                   </div>
 
                   <div className="flex flex-col gap-1.5">
@@ -419,20 +415,16 @@ export function CommunityRecipePublishModal({
                     >
                       Cân bằng trắng
                     </label>
-                    <select
+                    <Select
                       id="cr-wb-mode"
+                      sheetTitle="Cân bằng trắng"
                       value={wbMode}
-                      onChange={(e) =>
-                        setWbMode(e.target.value as WhiteBalanceMode)
-                      }
-                      className="rounded-xl border border-[#2A2A2A] bg-[#0D0D0D] px-2.5 py-2 text-xs text-white outline-none focus:border-white"
-                    >
-                      {WHITE_BALANCE_MODES.map((mode) => (
-                        <option key={mode} value={mode}>
-                          {WHITE_BALANCE_META[mode].fullLabel}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(val) => setWbMode(val as WhiteBalanceMode)}
+                      options={WHITE_BALANCE_MODES.map((mode) => ({
+                        value: mode,
+                        label: WHITE_BALANCE_META[mode].fullLabel,
+                      }))}
+                    />
                   </div>
 
                   <div className="flex flex-col gap-1.5">
@@ -655,20 +647,19 @@ export function CommunityRecipePublishModal({
                     >
                       Hiệu ứng Chrome
                     </label>
-                    <select
+                    <Select
                       id="cr-cce"
+                      size="sm"
+                      sheetTitle="Hiệu ứng Chrome"
                       value={colorChromeEffect}
-                      onChange={(e) =>
-                        setColorChromeEffect(e.target.value as EffectStrength)
+                      onChange={(val) =>
+                        setColorChromeEffect(val as EffectStrength)
                       }
-                      className="rounded-lg border border-[#2A2A2A] bg-[#0D0D0D] px-2 py-1.5 text-xs text-white outline-none focus:border-white"
-                    >
-                      {EFFECT_STRENGTH_OPTIONS.map((opt) => (
-                        <option key={opt} value={opt}>
-                          {EFFECT_STRENGTH_META[opt].label}
-                        </option>
-                      ))}
-                    </select>
+                      options={EFFECT_STRENGTH_OPTIONS.map((opt) => ({
+                        value: opt,
+                        label: EFFECT_STRENGTH_META[opt].label,
+                      }))}
+                    />
                   </div>
                   <div className="flex flex-col gap-1">
                     <label
@@ -677,20 +668,19 @@ export function CommunityRecipePublishModal({
                     >
                       Hiệu ứng xanh
                     </label>
-                    <select
+                    <Select
                       id="cr-ccb"
+                      size="sm"
+                      sheetTitle="Hiệu ứng xanh"
                       value={colorChromeBlue}
-                      onChange={(e) =>
-                        setColorChromeBlue(e.target.value as EffectStrength)
+                      onChange={(val) =>
+                        setColorChromeBlue(val as EffectStrength)
                       }
-                      className="rounded-lg border border-[#2A2A2A] bg-[#0D0D0D] px-2 py-1.5 text-xs text-white outline-none focus:border-white"
-                    >
-                      {EFFECT_STRENGTH_OPTIONS.map((opt) => (
-                        <option key={opt} value={opt}>
-                          {EFFECT_STRENGTH_META[opt].label}
-                        </option>
-                      ))}
-                    </select>
+                      options={EFFECT_STRENGTH_OPTIONS.map((opt) => ({
+                        value: opt,
+                        label: EFFECT_STRENGTH_META[opt].label,
+                      }))}
+                    />
                   </div>
                   <div className="flex flex-col gap-1">
                     <label
@@ -699,18 +689,17 @@ export function CommunityRecipePublishModal({
                     >
                       Hạt film
                     </label>
-                    <select
+                    <Select
                       id="cr-grain"
+                      size="sm"
+                      sheetTitle="Hạt film"
                       value={grain}
-                      onChange={(e) => setGrain(e.target.value as GrainMode)}
-                      className="rounded-lg border border-[#2A2A2A] bg-[#0D0D0D] px-2 py-1.5 text-xs text-white outline-none focus:border-white"
-                    >
-                      {GRAIN_MODE_OPTIONS.map((opt) => (
-                        <option key={opt} value={opt}>
-                          {GRAIN_MODE_META[opt].label}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(val) => setGrain(val as GrainMode)}
+                      options={GRAIN_MODE_OPTIONS.map((opt) => ({
+                        value: opt,
+                        label: GRAIN_MODE_META[opt].label,
+                      }))}
+                    />
                   </div>
                   <div className="flex flex-col gap-1">
                     <label
@@ -719,21 +708,18 @@ export function CommunityRecipePublishModal({
                     >
                       Cỡ hạt
                     </label>
-                    <select
+                    <Select
                       id="cr-grain-size"
+                      size="sm"
+                      sheetTitle="Cỡ hạt"
                       disabled={grain === GrainMode.OFF}
                       value={grainSize}
-                      onChange={(e) =>
-                        setGrainSize(e.target.value as GrainSizeMode)
-                      }
-                      className="rounded-lg border border-[#2A2A2A] bg-[#0D0D0D] px-2 py-1.5 text-xs text-white outline-none focus:border-white disabled:opacity-40"
-                    >
-                      {GRAIN_SIZE_OPTIONS.map((opt) => (
-                        <option key={opt} value={opt}>
-                          {GRAIN_SIZE_META[opt].label}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(val) => setGrainSize(val as GrainSizeMode)}
+                      options={GRAIN_SIZE_OPTIONS.map((opt) => ({
+                        value: opt,
+                        label: GRAIN_SIZE_META[opt].label,
+                      }))}
+                    />
                   </div>
                 </div>
 
@@ -795,18 +781,16 @@ export function CommunityRecipePublishModal({
                   >
                     Cảm biến
                   </label>
-                  <select
+                  <Select
                     id="cr-sensor"
+                    sheetTitle="Cảm biến"
                     value={sensor}
-                    onChange={(e) => setSensor(e.target.value)}
-                    className="rounded-xl border border-[#2A2A2A] bg-[#0D0D0D] px-3 py-2.5 text-xs text-white outline-none focus:border-white"
-                  >
-                    {SENSOR_PRESETS.map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setSensor}
+                    options={SENSOR_PRESETS.map((s) => ({
+                      value: s,
+                      label: s,
+                    }))}
+                  />
                 </div>
 
                 <div className="flex flex-col gap-1.5">
@@ -834,18 +818,13 @@ export function CommunityRecipePublishModal({
                   >
                     Điều kiện ánh sáng
                   </label>
-                  <select
+                  <Select
                     id="cr-lighting"
+                    sheetTitle="Điều kiện ánh sáng"
                     value={lighting}
-                    onChange={(e) => setLighting(e.target.value)}
-                    className="rounded-xl border border-[#2A2A2A] bg-[#0D0D0D] px-3 py-2.5 text-xs text-white outline-none focus:border-white"
-                  >
-                    {LIGHTING_PRESETS.map((l) => (
-                      <option key={l.value} value={l.value}>
-                        {l.label}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setLighting}
+                    options={LIGHTING_PRESETS}
+                  />
                 </div>
               </div>
 

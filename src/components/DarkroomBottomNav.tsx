@@ -180,16 +180,11 @@ export function DarkroomBottomNav() {
               setActionSheetOpen(false);
               fileInputRef.current?.click();
             }}
-            className="flex items-center justify-between rounded-2xl bg-white px-4 py-4 text-black active:opacity-90"
+            className="flex items-center gap-3 rounded-2xl bg-white px-4 py-4 text-black active:opacity-90"
           >
-            <div className="flex items-center gap-3">
-              <FolderOpen className="h-5 w-5" />
-              <span className="text-[15px] font-semibold">
-                Nhập từ thiết bị
-              </span>
-            </div>
-            <span className="font-mono-tech text-[11px] font-medium text-black/80">
-              RAF · DNG
+            <FolderOpen className="h-5 w-5" />
+            <span className="text-[15px] font-semibold">
+              Nhập từ thiết bị
             </span>
           </button>
 
@@ -199,16 +194,11 @@ export function DarkroomBottomNav() {
               setActionSheetOpen(false);
               void startGoogleDriveImport();
             }}
-            className="flex items-center justify-between rounded-2xl border border-[#262626] bg-[#1A1A1A] px-4 py-4 text-white active:opacity-85"
+            className="flex items-center gap-3 rounded-2xl border border-[#262626] bg-[#1A1A1A] px-4 py-4 text-white active:opacity-85"
           >
-            <div className="flex items-center gap-3">
-              <HardDrive className="h-5 w-5" />
-              <span className="text-[15px] font-semibold">
-                Nhập từ Google Drive
-              </span>
-            </div>
-            <span className="font-mono-tech text-[11px] text-white/70">
-              DRIVE
+            <HardDrive className="h-5 w-5" />
+            <span className="text-[15px] font-semibold">
+              Nhập từ Google Drive
             </span>
           </button>
 
@@ -219,15 +209,10 @@ export function DarkroomBottomNav() {
               setEditingRecipeId(null);
               navigate("/recipe-editor");
             }}
-            className="flex items-center justify-between rounded-2xl border border-[#262626] bg-[#121212] px-4 py-4 text-white active:opacity-85"
+            className="flex items-center gap-3 rounded-2xl border border-[#262626] bg-[#121212] px-4 py-4 text-white active:opacity-85"
           >
-            <div className="flex items-center gap-3">
-              <SlidersHorizontal className="h-5 w-5" />
-              <span className="text-[15px] font-semibold">Công thức mới</span>
-            </div>
-            <span className="font-mono-tech text-[11px] text-white/70">
-              TÙY CHỈNH
-            </span>
+            <SlidersHorizontal className="h-5 w-5" />
+            <span className="text-[15px] font-semibold">Công thức mới</span>
           </button>
         </div>
       </BottomSheet>

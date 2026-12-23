@@ -13,12 +13,10 @@ import { useNavigate } from 'react-router-dom';
 import { BottomSheet } from '@/components/BottomSheet';
 import { StoredThumbImage } from '@/components/StoredThumbImage';
 import { useDarkroomStore } from '@/store/useDarkroomStore';
-import { buildViewerTechLine } from '@/utils/formatters';
 
 export function ViewerPage() {
   const navigate = useNavigate();
   const recentEdits = useDarkroomStore((s) => s.recentEdits);
-  const recipes = useDarkroomStore((s) => s.recipes);
   const viewerPhotoId = useDarkroomStore((s) => s.viewerPhotoId);
   const viewerPhotoListIds = useDarkroomStore((s) => s.viewerPhotoListIds);
   const setViewerTarget = useDarkroomStore((s) => s.setViewerTarget);
@@ -99,15 +97,6 @@ export function ViewerPage() {
           <ArrowLeft className="h-4 w-4" />
         </button>
 
-        <div className="min-w-0 flex-1 px-3 text-center">
-          <p className="truncate text-xs font-semibold text-white">
-            {currentPhoto.displayName}
-          </p>
-          <p className="font-mono-tech truncate text-[10px] text-[#7A7A7A]">
-            {currentPhoto.exifSummary}
-          </p>
-        </div>
-
         <button
           type="button"
           onClick={() =>
@@ -155,11 +144,8 @@ export function ViewerPage() {
         )}
       </div>
 
-      {/* Bottom HUD & Actions */}
+      {/* Bottom Actions */}
       <footer className="shrink-0 border-t border-[#262626] bg-[#0B0B0B] px-4 pb-6 pt-3">
-        <p className="font-mono-tech mb-3 truncate text-center text-[11px] text-[#B8B8B8]">
-          {buildViewerTechLine(currentPhoto, recipes)}
-        </p>
         <div className="grid grid-cols-3 gap-2">
           <button
             type="button"

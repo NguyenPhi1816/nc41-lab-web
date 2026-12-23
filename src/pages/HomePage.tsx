@@ -2,6 +2,7 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  CloudOff,
   Compass,
   ImagePlus,
   MoreVertical,
@@ -265,22 +266,19 @@ export function HomePage() {
                     </span>
                   </button>
                 ) : (
-                  recipes.map((item, index) => (
+                  recipes.map((item) => (
                     <button
                       key={item.id}
                       type="button"
                       onClick={() => openImportEditor(item)}
                       className="flex min-h-[88px] w-[164px] shrink-0 flex-col items-stretch justify-between gap-3 rounded-2xl border border-[#262626] bg-[#121212] p-3 text-left active:opacity-80"
                     >
-                      <div className="flex w-full items-start justify-between">
+                      <div className="flex w-full items-start justify-start">
                         <img
                           src={getFilmCanisterSrc(item.filmStock)}
                           alt={FILM_STOCK_META[item.filmStock].displayName}
                           className="h-[27px] w-[36px] object-contain"
                         />
-                        <span className="font-mono-tech rounded border border-[#262626] bg-[#1A1A1A] px-1.5 py-0.5 text-[10px] font-medium text-white">
-                          C{index + 1}
-                        </span>
                       </div>
                       <p className="w-full truncate text-[13px] font-semibold text-white">
                         {item.name}
@@ -320,9 +318,6 @@ export function HomePage() {
                     <p className="text-sm font-semibold text-white">
                       Nhập ảnh RAW
                     </p>
-                    <p className="font-mono-tech text-[11px] text-[#7A7A7A]">
-                      .RAF · .DNG · .CR2 · .NEF · .ARW
-                    </p>
                   </button>
                 </div>
               ) : (
@@ -357,6 +352,18 @@ export function HomePage() {
                         />
                       </div>
 
+                      {isAuthenticated &&
+                        !item.syncedToCloud &&
+                        !item.originalDriveFileId && (
+                          <span
+                            className="pointer-events-none absolute left-2 top-2 flex items-center gap-1 rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-medium text-amber-200 backdrop-blur-xs"
+                            title="Chưa đồng bộ lên Google Drive"
+                          >
+                            <CloudOff className="h-3 w-3" />
+                            <span>Cục bộ</span>
+                          </span>
+                        )}
+
                       <button
                         type="button"
                         onClick={() => requestDeleteRecentEdits([item])}
@@ -365,15 +372,6 @@ export function HomePage() {
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
-
-                      <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent px-2.5 pb-2 pt-6">
-                        <p className="truncate text-[11px] font-medium text-white">
-                          {item.displayName}
-                        </p>
-                        <p className="font-mono-tech truncate text-[10px] text-[#B8B8B8]">
-                          {FILM_STOCK_META[item.filmStock].displayName}
-                        </p>
-                      </div>
                     </div>
                   ))}
                 </div>
@@ -474,14 +472,9 @@ export function HomePage() {
                             className="h-8 w-[42px] shrink-0 object-contain"
                           />
                           <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2">
-                              <h3 className="truncate text-[15px] font-semibold text-white">
-                                {recipe.name}
-                              </h3>
-                              <span className="font-mono-tech shrink-0 rounded border border-[#262626] bg-[#1A1A1A] px-1.5 py-0.5 text-[10px] font-medium text-white">
-                                {slotLabel}
-                              </span>
-                            </div>
+                            <h3 className="truncate text-[15px] font-semibold text-white">
+                              {recipe.name}
+                            </h3>
                             <p className="text-xs text-[#7A7A7A]">
                               {FILM_STOCK_META[recipe.filmStock].displayName}
                             </p>
@@ -587,9 +580,6 @@ export function HomePage() {
               <div className="min-w-0 flex-1">
                 <p className="truncate text-base font-semibold tracking-tight text-white">
                   {menuRecipeTarget.recipe.name}
-                </p>
-                <p className="font-mono-tech text-[11px] font-semibold text-[#7A7A7A]">
-                  {menuRecipeTarget.slotLabel}
                 </p>
               </div>
             </div>

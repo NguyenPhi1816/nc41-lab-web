@@ -5,7 +5,6 @@ import {
   ChevronRight,
   CloudOff,
   CloudUpload,
-  Cpu,
   Database,
   Edit3,
   HardDrive,
@@ -87,7 +86,7 @@ export function UserPage() {
 
               <p className="text-xs leading-relaxed text-[#9A9A9A]">
                 Đăng nhập bằng Google để đồng bộ công thức tùy chỉnh và tự động
-                sao lưu ảnh RAW/thumbnail vào thư mục{' '}
+                sao lưu ảnh của bạn vào thư mục{' '}
                 <span className="font-mono-tech text-white">NC41 Lab</span> trên
                 Google Drive cá nhân.
               </p>
@@ -379,16 +378,6 @@ export function UserPage() {
             </h2>
 
             <div className="divide-y divide-[#222222] overflow-hidden rounded-2xl border border-[#262626] bg-[#121212]">
-              <div className="flex items-center justify-between gap-3 px-4 py-3">
-                <div className="flex items-center gap-3">
-                  <Cpu className="h-4 w-4 shrink-0 text-[#9A9A9A]" />
-                  <span className="text-sm text-[#E5E5E5]">Bộ xử lý ảnh</span>
-                </div>
-                <span className="font-mono-tech text-xs font-medium text-[#9A9A9A]">
-                  LibRaw · WebGL2
-                </span>
-              </div>
-
               <button
                 type="button"
                 onClick={() => {
@@ -415,7 +404,7 @@ export function UserPage() {
                   <span className="text-sm text-[#E5E5E5]">Bộ nhớ đệm ảnh</span>
                 </div>
                 <span className="font-mono-tech text-xs font-medium text-[#9A9A9A]">
-                  {recentEdits.length} · {cacheSizeMb.toFixed(1)} MB
+                  {recentEdits.length} ảnh
                 </span>
               </div>
 

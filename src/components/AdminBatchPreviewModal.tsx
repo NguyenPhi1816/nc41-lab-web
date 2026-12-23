@@ -13,6 +13,7 @@ import { createPortal } from 'react-dom';
 import { rawDecoderClient } from '@/engine/rawDecoderClient';
 import type { DecodedRawBuffer } from '@/engine/rawDecoder.types';
 import { BatchWebGLPreviewSession } from '@/engine/webglBatchPreviewRenderer';
+import { Select } from '@/components/Select';
 import { adminApiClient } from '@/services/adminApiClient';
 import { ApiError } from '@/services/nc41ApiClient';
 import type { AdminCommunityRecipe } from '@/types/api';
@@ -449,18 +450,26 @@ export function AdminBatchPreviewModal({
             </label>
 
             <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="text-[#8A8A8A]">Chất lượng xuất ảnh</span>
-              <select
+              <span className="shrink-0 text-[#8A8A8A]">Chất lượng xuất ảnh</span>
+              <Select
+                size="sm"
+                mono
                 disabled={running}
-                value={maxEdge}
-                onChange={(e) =>
-                  setMaxEdge(Number(e.target.value) === 1280 ? 1280 : 2048)
-                }
-                className="h-8 rounded-lg border border-[#2E2E2E] bg-[#0A0A0A] px-2.5 font-mono-tech text-xs text-white outline-none"
-              >
-                <option value={2048}>Fullsize 2048px + Thumb 360px (Giống Editor)</option>
-                <option value={1280}>1280px + Thumb 360px (Nhẹ hơn)</option>
-              </select>
+                sheetTitle="Chất lượng xuất ảnh"
+                className="w-auto min-w-[240px]"
+                value={String(maxEdge)}
+                onChange={(val) => setMaxEdge(Number(val) === 1280 ? 1280 : 2048)}
+                options={[
+                  {
+                    value: '2048',
+                    label: 'Fullsize 2048px + Thumb 360px (Giống Editor)',
+                  },
+                  {
+                    value: '1280',
+                    label: '1280px + Thumb 360px (Nhẹ hơn)',
+                  },
+                ]}
+              />
             </div>
           </div>
 

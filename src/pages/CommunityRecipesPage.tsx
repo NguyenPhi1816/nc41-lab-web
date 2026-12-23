@@ -1,5 +1,4 @@
 import {
-  ChevronDown,
   Loader2,
   Plus,
   RotateCw,
@@ -20,6 +19,7 @@ import { CommunityRecipeDetailSheet } from '@/components/CommunityRecipeDetailSh
 import { CommunityRecipePublishModal } from '@/components/CommunityRecipePublishModal';
 import { DarkroomBottomNav } from '@/components/DarkroomBottomNav';
 import { Nc41Logo } from '@/components/Nc41Logo';
+import { Select } from '@/components/Select';
 import {
   ApiError,
   mapApiRecipeToCustomRecipe,
@@ -743,23 +743,13 @@ export function CommunityRecipesPage() {
             >
               Sắp xếp
             </label>
-            <div className="relative">
-              <select
-                id="community-sort"
-                value={sortBy}
-                onChange={(e) =>
-                  setSortBy(e.target.value as CommunityRecipeSort)
-                }
-                className="h-10 w-full appearance-none rounded-xl border border-[#262626] bg-[#121212] pl-3 pr-8 text-xs font-medium text-white outline-none focus:border-white"
-              >
-                {SORT_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#8A8A8A]" />
-            </div>
+            <Select
+              id="community-sort"
+              sheetTitle="Sắp xếp"
+              value={sortBy}
+              onChange={(val) => setSortBy(val as CommunityRecipeSort)}
+              options={SORT_OPTIONS}
+            />
           </div>
 
           <button
@@ -784,64 +774,50 @@ export function CommunityRecipesPage() {
           </button>
 
           <div className="flex flex-col gap-2">
-            <div className="relative">
-              <select
-                aria-label="Lọc theo giả lập film"
-                value={selectedFilmStock}
-                onChange={(e) =>
-                  setSelectedFilmStock(e.target.value as FilmStockId | '')
-                }
-                className="h-10 w-full appearance-none rounded-xl border border-[#262626] bg-[#121212] pl-3 pr-8 text-xs text-white outline-none focus:border-white"
-              >
-                <option value="">Tất cả giả lập film</option>
-                {ORDERED_FILM_STOCKS.map((stock) => {
+            <Select
+              aria-label="Lọc theo giả lập film"
+              sheetTitle="Giả lập film"
+              value={selectedFilmStock}
+              onChange={(val) => setSelectedFilmStock(val as FilmStockId | '')}
+              options={[
+                { value: '', label: 'Tất cả giả lập film' },
+                ...ORDERED_FILM_STOCKS.map((stock) => {
                   const cnt = filmStockCountMap.get(stock);
-                  return (
-                    <option key={stock} value={stock}>
-                      {FILM_STOCK_META[stock].displayName}
-                      {cnt !== undefined ? ` (${cnt})` : ''}
-                    </option>
-                  );
-                })}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7A7A7A]" />
-            </div>
+                  return {
+                    value: stock,
+                    label: `${FILM_STOCK_META[stock].displayName}${cnt !== undefined ? ` (${cnt})` : ''}`,
+                  };
+                }),
+              ]}
+            />
 
-            <div className="relative">
-              <select
-                aria-label="Lọc theo Cảm biến"
-                value={selectedSensor}
-                onChange={(e) => setSelectedSensor(e.target.value)}
-                className="h-10 w-full appearance-none rounded-xl border border-[#262626] bg-[#121212] pl-3 pr-8 text-xs text-white outline-none focus:border-white"
-              >
-                <option value="">Tất cả cảm biến</option>
-                {sensorOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label || opt.value}
-                    {opt.count > 0 ? ` (${opt.count})` : ''}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7A7A7A]" />
-            </div>
+            <Select
+              aria-label="Lọc theo Cảm biến"
+              sheetTitle="Cảm biến"
+              value={selectedSensor}
+              onChange={setSelectedSensor}
+              options={[
+                { value: '', label: 'Tất cả cảm biến' },
+                ...sensorOptions.map((opt) => ({
+                  value: opt.value,
+                  label: `${opt.label || opt.value}${opt.count > 0 ? ` (${opt.count})` : ''}`,
+                })),
+              ]}
+            />
 
-            <div className="relative">
-              <select
-                aria-label="Lọc theo Ánh sáng"
-                value={selectedLighting}
-                onChange={(e) => setSelectedLighting(e.target.value)}
-                className="h-10 w-full appearance-none rounded-xl border border-[#262626] bg-[#121212] pl-3 pr-8 text-xs text-white outline-none focus:border-white"
-              >
-                <option value="">Tất cả điều kiện ánh sáng</option>
-                {lightingOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {LIGHTING_LABELS[opt.value] || opt.label || opt.value}
-                    {opt.count > 0 ? ` (${opt.count})` : ''}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7A7A7A]" />
-            </div>
+            <Select
+              aria-label="Lọc theo Ánh sáng"
+              sheetTitle="Điều kiện ánh sáng"
+              value={selectedLighting}
+              onChange={setSelectedLighting}
+              options={[
+                { value: '', label: 'Tất cả điều kiện ánh sáng' },
+                ...lightingOptions.map((opt) => ({
+                  value: opt.value,
+                  label: `${LIGHTING_LABELS[opt.value] || opt.label || opt.value}${opt.count > 0 ? ` (${opt.count})` : ''}`,
+                })),
+              ]}
+            />
           </div>
 
           {facets?.tags && facets.tags.length > 0 && (

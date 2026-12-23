@@ -19,6 +19,8 @@ import { useBackendStore } from '@/store/useBackendStore';
 import { useDarkroomStore } from '@/store/useDarkroomStore';
 
 let startupSessionRestoreStarted = false;
+let lastAutoCloudSyncAt = 0;
+const AUTO_SYNC_THROTTLE_MS = 20_000;
 
 function DarkroomAppShell() {
   return (
@@ -65,10 +67,32 @@ export function App() {
       }
       const restored = await bootstrapSession();
       if (restored) {
+        lastAutoCloudSyncAt = Date.now();
         await syncFromCloud();
       }
     })();
   }, [backendStatus, bootstrapSession, syncFromCloud]);
+
+  // Keep recent photos & recipes in sync across devices when returning to this tab/window
+  useEffect(() => {
+    if (backendStatus !== 'ready') return;
+
+    const triggerAutoSync = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (!useAuthStore.getState().isAuthenticated) return;
+      const now = Date.now();
+      if (now - lastAutoCloudSyncAt < AUTO_SYNC_THROTTLE_MS) return;
+      lastAutoCloudSyncAt = now;
+      void syncFromCloud();
+    };
+
+    document.addEventListener('visibilitychange', triggerAutoSync);
+    window.addEventListener('focus', triggerAutoSync);
+    return () => {
+      document.removeEventListener('visibilitychange', triggerAutoSync);
+      window.removeEventListener('focus', triggerAutoSync);
+    };
+  }, [backendStatus, syncFromCloud]);
 
   return (
     <BrowserRouter>

@@ -331,6 +331,7 @@ interface DarkroomStoreState {
 }
 
 const viewerPreviewJobs = new Map<string, Promise<string | null>>();
+let activeCloudSyncPromise: Promise<void> | null = null;
 
 async function createFallbackRawThumbnail(
   fileName: string
@@ -1105,6 +1106,14 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
 
       set((state) => ({
         recentEdits: nextList,
+        photosMeta: {
+          ...state.photosMeta,
+          total: Math.max(
+            state.photosMeta.total + 1,
+            nextList.filter((e) => e.syncedToCloud || e.originalDriveFileId)
+              .length
+          ),
+        },
         activeEditorSession:
           state.activeEditorSession.recentId === options.localRecentId
             ? {
@@ -1551,52 +1560,65 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
 
     syncFromCloud: async () => {
       if (!isCloudSignedIn()) return;
+      if (activeCloudSyncPromise) {
+        return activeCloudSyncPromise;
+      }
       const ready = await ensureServerReady();
       if (!ready) return;
-      set({ isSyncingCloud: true });
-      try {
-        const [apiRecipes, photosRes] = await Promise.all([
-          nc41ApiClient.getRecipes(),
-          nc41ApiClient.getPhotos(1, 20),
-        ]);
 
-        const mappedRecipes = apiRecipes.map(mapApiRecipeToCustomRecipe);
-        const existingLocalMap = new Map(
-          get().recentEdits.map((e) => [e.id, e])
-        );
+      const task = (async () => {
+        set({ isSyncingCloud: true });
+        try {
+          const [apiRecipes, photosRes] = await Promise.all([
+            nc41ApiClient.getRecipes(),
+            nc41ApiClient.getPhotos(1, 20),
+          ]);
 
-        const mappedPhotos = photosRes.items.map((item) =>
-          mapApiPhotoToRecentEdit(item, existingLocalMap.get(item.id))
-        );
+          const mappedRecipes = apiRecipes.map(mapApiRecipeToCustomRecipe);
+          const existingLocalMap = new Map(
+            get().recentEdits.map((e) => [e.id, e])
+          );
 
-        // Preserve unsynced local-only photos so user doesn't lose in-progress work
-        const serverPhotoIds = new Set(mappedPhotos.map((p) => p.id));
-        const localUnsynced = get().recentEdits.filter(
-          (e) => !e.syncedToCloud && !e.originalDriveFileId && !serverPhotoIds.has(e.id)
-        );
+          const mappedPhotos = photosRes.items.map((item) =>
+            mapApiPhotoToRecentEdit(item, existingLocalMap.get(item.id))
+          );
 
-        const combinedPhotos = [...mappedPhotos, ...localUnsynced].sort(
-          (a, b) => b.updatedAt - a.updatedAt
-        );
+          // Preserve unsynced local-only photos so user doesn't lose in-progress work
+          const serverPhotoIds = new Set(mappedPhotos.map((p) => p.id));
+          const localUnsynced = get().recentEdits.filter(
+            (e) =>
+              !e.syncedToCloud &&
+              !e.originalDriveFileId &&
+              !serverPhotoIds.has(e.id)
+          );
 
-        set({
-          recipes: mappedRecipes,
-          recentEdits: combinedPhotos,
-          photosMeta: photosRes.meta,
-        });
+          const combinedPhotos = [...mappedPhotos, ...localUnsynced].sort(
+            (a, b) => b.updatedAt - a.updatedAt
+          );
 
-        await Promise.all([
-          webDarkroomStorage.saveRecipes(mappedRecipes),
-          webDarkroomStorage.saveRecentEdits(combinedPhotos),
-        ]);
-        await refreshCacheSize();
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 401) return;
-        const msg = err instanceof Error ? err.message : String(err);
-        showToast(`Đồng bộ dữ liệu thất bại: ${msg}`);
-      } finally {
-        set({ isSyncingCloud: false });
-      }
+          set({
+            recipes: mappedRecipes,
+            recentEdits: combinedPhotos,
+            photosMeta: photosRes.meta,
+          });
+
+          await Promise.all([
+            webDarkroomStorage.saveRecipes(mappedRecipes),
+            webDarkroomStorage.saveRecentEdits(combinedPhotos),
+          ]);
+          await refreshCacheSize();
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 401) return;
+          const msg = err instanceof Error ? err.message : String(err);
+          showToast(`Đồng bộ dữ liệu thất bại: ${msg}`);
+        } finally {
+          set({ isSyncingCloud: false });
+          activeCloudSyncPromise = null;
+        }
+      })();
+
+      activeCloudSyncPromise = task;
+      return task;
     },
 
     loadMoreCloudPhotos: async () => {
@@ -2395,13 +2417,32 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
                 ? 'Đã lưu tiến độ và cập nhật thumbnail trên Google Drive'
                 : 'Đã lưu tiến độ chỉnh sửa';
             } catch (err) {
-              void nc41ApiClient
-                .updatePhoto(existing.id, {
-                  filmStock: snap.filmStock,
-                  params: filmParamsToApiParams(cleanParams),
-                  activeRecipeId: snap.activeRecipeId,
-                })
-                .catch(() => {});
+              try {
+                const updatedMeta = await nc41ApiClient.updatePhoto(
+                  existing.id,
+                  {
+                    filmStock: snap.filmStock,
+                    params: filmParamsToApiParams(cleanParams),
+                    activeRecipeId: snap.activeRecipeId,
+                  }
+                );
+                const existingLocal =
+                  get().recentEdits.find((e) => e.id === existing.id) ??
+                  existing;
+                const mapped = mapApiPhotoToRecentEdit(
+                  updatedMeta,
+                  existingLocal
+                );
+                const nextList = [
+                  mapped,
+                  ...get().recentEdits.filter((e) => e.id !== mapped.id),
+                ].sort((a, b) => b.updatedAt - a.updatedAt);
+                set({ recentEdits: nextList });
+                await webDarkroomStorage.saveRecentEdits(nextList);
+              } catch {
+                syncedToast =
+                  'Đã lưu cục bộ (chưa đồng bộ được lên máy chủ)';
+              }
               if (!(err instanceof ApiError && err.isDriveAuthError)) {
                 const msg = err instanceof Error ? err.message : String(err);
                 syncedToast = `Đã lưu tiến độ (cập nhật thumbnail Drive thất bại: ${msg})`;
@@ -2427,13 +2468,26 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
             );
         }
 
-        void nc41ApiClient
-          .updatePhoto(existing.id, {
+        try {
+          const updatedMeta = await nc41ApiClient.updatePhoto(existing.id, {
             filmStock: snap.filmStock,
             params: filmParamsToApiParams(cleanParams),
             activeRecipeId: snap.activeRecipeId,
-          })
-          .catch(() => {});
+          });
+          const existingLocal =
+            get().recentEdits.find((e) => e.id === existing.id) ?? existing;
+          const mapped = mapApiPhotoToRecentEdit(updatedMeta, existingLocal);
+          const nextList = [
+            mapped,
+            ...get().recentEdits.filter((e) => e.id !== mapped.id),
+          ].sort((a, b) => b.updatedAt - a.updatedAt);
+          set({ recentEdits: nextList });
+          await webDarkroomStorage.saveRecentEdits(nextList);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          showToast(`Đã lưu cục bộ (chưa đồng bộ được lên máy chủ: ${msg})`);
+          return true;
+        }
       }
 
       showToast('Đã lưu tiến độ chỉnh sửa');

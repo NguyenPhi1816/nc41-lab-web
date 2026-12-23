@@ -57,7 +57,7 @@ export function AccountSheet() {
             </div>
             <p className="text-xs leading-relaxed text-[#9A9A9A]">
               Đăng nhập bằng Google để đồng bộ công thức tùy chỉnh và tự động
-              sao lưu ảnh RAW/thumbnail vào thư mục{' '}
+              sao lưu ảnh của bạn vào thư mục{' '}
               <span className="font-mono-tech text-white">NC41 Lab</span> trên
               Google Drive cá nhân của bạn. Các công thức ở chế độ khách sẽ tự
               động được đồng bộ lên tài khoản.

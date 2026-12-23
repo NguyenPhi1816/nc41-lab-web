@@ -30,6 +30,7 @@ import { AdminBatchPreviewModal } from '@/components/AdminBatchPreviewModal';
 import { AdminRecipeModal } from '@/components/AdminRecipeModal';
 import { getFilmCanisterSrc } from '@/components/FilmCanister';
 import { Nc41Logo } from '@/components/Nc41Logo';
+import { Select } from '@/components/Select';
 import { RecipeToneBar } from '@/components/RecipeColorSwatch';
 import { adminApiClient, readAdminToken } from '@/services/adminApiClient';
 import { ApiError, resolvePublicAssetUrl } from '@/services/nc41ApiClient';
@@ -596,71 +597,83 @@ export function AdminCommunityRecipesPage() {
               )}
             </div>
 
-            <select
+            <Select
               aria-label="Lọc trạng thái"
+              sheetTitle="Trạng thái"
+              className="h-9 w-auto min-w-[140px]"
               value={statusFilter}
-              onChange={(e) => {
-                setStatusFilter(e.target.value as CommunityRecipeStatus | '');
+              onChange={(val) => {
+                setStatusFilter(val as CommunityRecipeStatus | '');
                 setPage(1);
               }}
-              className="h-9 rounded-xl border border-[#2A2A2A] bg-[#0A0A0A] px-3 text-xs text-white outline-none focus:border-white"
-            >
-              <option value="">Tất cả trạng thái</option>
-              <option value={CommunityRecipeStatus.PUBLISHED}>Published</option>
-              <option value={CommunityRecipeStatus.PENDING}>Pending</option>
-              <option value={CommunityRecipeStatus.ARCHIVED}>Archived</option>
-            </select>
+              options={[
+                { value: '', label: 'Tất cả trạng thái' },
+                { value: CommunityRecipeStatus.PUBLISHED, label: 'Published' },
+                { value: CommunityRecipeStatus.PENDING, label: 'Pending' },
+                { value: CommunityRecipeStatus.ARCHIVED, label: 'Archived' },
+              ]}
+            />
 
-            <select
+            <Select
               aria-label="Lọc nguồn"
+              sheetTitle="Nguồn"
+              className="h-9 w-auto min-w-[145px]"
               value={sourceFilter}
-              onChange={(e) => {
-                setSourceFilter(e.target.value);
+              onChange={(val) => {
+                setSourceFilter(val);
                 setPage(1);
               }}
-              className="h-9 rounded-xl border border-[#2A2A2A] bg-[#0A0A0A] px-3 text-xs text-white outline-none focus:border-white"
-            >
-              <option value="">Tất cả nguồn</option>
-              <option value={CommunityRecipeSource.FUJIXWEEKLY}>
-                Fujifilm X Weekly
-              </option>
-              <option value={CommunityRecipeSource.FUJISTYLE}>FUJISTYLE</option>
-              <option value={CommunityRecipeSource.COMMUNITY}>
-                NC41 Community
-              </option>
-            </select>
+              options={[
+                { value: '', label: 'Tất cả nguồn' },
+                {
+                  value: CommunityRecipeSource.FUJIXWEEKLY,
+                  label: 'Fujifilm X Weekly',
+                },
+                {
+                  value: CommunityRecipeSource.FUJISTYLE,
+                  label: 'FUJISTYLE',
+                },
+                {
+                  value: CommunityRecipeSource.COMMUNITY,
+                  label: 'NC41 Community',
+                },
+              ]}
+            />
 
-            <select
+            <Select
               aria-label="Lọc Film Simulation"
+              sheetTitle="Film Simulation"
+              className="h-9 w-auto min-w-[155px]"
               value={filmStockFilter}
-              onChange={(e) => {
-                setFilmStockFilter(e.target.value as FilmStockId | '');
+              onChange={(val) => {
+                setFilmStockFilter(val as FilmStockId | '');
                 setPage(1);
               }}
-              className="h-9 rounded-xl border border-[#2A2A2A] bg-[#0A0A0A] px-3 text-xs text-white outline-none focus:border-white"
-            >
-              <option value="">Tất cả Film Simulation</option>
-              {ORDERED_FILM_STOCKS.map((stock) => (
-                <option key={stock} value={stock}>
-                  {FILM_STOCK_META[stock].displayName}
-                </option>
-              ))}
-            </select>
+              options={[
+                { value: '', label: 'Tất cả Film Simulation' },
+                ...ORDERED_FILM_STOCKS.map((stock) => ({
+                  value: stock,
+                  label: FILM_STOCK_META[stock].displayName,
+                })),
+              ]}
+            />
 
-            <select
+            <Select
               aria-label="Sắp xếp"
+              sheetTitle="Sắp xếp"
+              className="h-9 w-auto min-w-[155px]"
               value={sortBy}
-              onChange={(e) => {
-                setSortBy(e.target.value as CommunityRecipeSort);
+              onChange={(val) => {
+                setSortBy(val as CommunityRecipeSort);
                 setPage(1);
               }}
-              className="h-9 rounded-xl border border-[#2A2A2A] bg-[#0A0A0A] px-3 text-xs text-white outline-none focus:border-white"
-            >
-              <option value="popular">Nổi bật & phổ biến</option>
-              <option value="newest">Mới nhất</option>
-              <option value="source_likes">Thích gốc nhiều nhất</option>
-              <option value="name">Tên A–Z</option>
-            </select>
+              options={[
+                { value: 'popular', label: 'Nổi bật & phổ biến' },
+                { value: 'newest', label: 'Mới nhất' },
+                { value: 'source_likes', label: 'Thích gốc nhiều nhất' },
+                { value: 'name', label: 'Tên A–Z' },
+              ]}
+            />
 
             <button
               type="button"
