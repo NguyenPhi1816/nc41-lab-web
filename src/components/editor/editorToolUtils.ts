@@ -102,8 +102,12 @@ export function getToolModifiedCount(
       if (lr.flipV) c++;
       return c;
     }
-    case 'SUBJECT':
-      return 0;
+    case 'SUBJECT': {
+      let c = 0;
+      if (Math.abs(params.subjectExposureEv ?? 0) > 0.01) c++;
+      if (Math.abs(params.backgroundExposureEv ?? 0) > 0.01) c++;
+      return c;
+    }
   }
 }
 

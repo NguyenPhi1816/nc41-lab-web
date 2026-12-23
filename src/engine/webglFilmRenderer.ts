@@ -580,6 +580,8 @@ export class WebGLFilmRenderer {
 
   updateParams(next: Partial<FilmParams>): void {
     this.params = { ...this.params, ...next };
+    this.subjectExposureEv = this.params.subjectExposureEv ?? 0;
+    this.backgroundExposureEv = this.params.backgroundExposureEv ?? 0;
     this.scheduleRender();
   }
 

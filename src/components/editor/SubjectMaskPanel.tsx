@@ -39,8 +39,10 @@ interface SubjectMaskPanelProps {
   onToggleShowMask: () => void;
   onToggleInvert: () => void;
   onClearPoints: () => void;
-  onSubjectExposureChange: (ev: number) => void;
-  onBackgroundExposureChange: (ev: number) => void;
+  onSubjectExposurePreview: (ev: number) => void;
+  onSubjectExposureCommit: (ev: number) => void;
+  onBackgroundExposurePreview: (ev: number) => void;
+  onBackgroundExposureCommit: (ev: number) => void;
 }
 
 function formatEv(v: number): string {
@@ -66,8 +68,10 @@ export function SubjectMaskPanel({
   onToggleShowMask,
   onToggleInvert,
   onClearPoints,
-  onSubjectExposureChange,
-  onBackgroundExposureChange,
+  onSubjectExposurePreview,
+  onSubjectExposureCommit,
+  onBackgroundExposurePreview,
+  onBackgroundExposureCommit,
 }: SubjectMaskPanelProps) {
   const isBusy = status === 'loading_model' || status === 'encoding';
   const isReady = status === 'ready';
@@ -122,8 +126,8 @@ export function SubjectMaskPanel({
           step={0.05}
           defaultValue={0}
           formatValue={formatEv}
-          onPreview={onSubjectExposureChange}
-          onCommit={onSubjectExposureChange}
+          onPreview={onSubjectExposurePreview}
+          onCommit={onSubjectExposureCommit}
         />
         <LightroomSlider
           compact
@@ -134,8 +138,8 @@ export function SubjectMaskPanel({
           step={0.05}
           defaultValue={0}
           formatValue={formatEv}
-          onPreview={onBackgroundExposureChange}
-          onCommit={onBackgroundExposureChange}
+          onPreview={onBackgroundExposurePreview}
+          onCommit={onBackgroundExposureCommit}
         />
       </div>
 

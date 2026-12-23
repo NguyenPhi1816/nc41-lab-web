@@ -365,6 +365,12 @@ export function createDefaultLightroomAdjustments(
   };
 }
 
+export interface SavedSubjectPoint {
+  x: number;
+  y: number;
+  label: 0 | 1;
+}
+
 export interface FilmParams {
   // Stage 1: Recipe / Color Look parameters (Fujifilm X-Processor 5)
   recipeEnabled: boolean;
@@ -396,6 +402,10 @@ export interface FilmParams {
   showOriginal: boolean;
   // Stage 2: Independent Lightroom photo-editing adjustments
   lightroom: LightroomAdjustments;
+  // Stage 3: Subject / Background local exposure adjustments (mask recomputed client-side)
+  subjectExposureEv?: number; // -2.0 .. +2.0 EV
+  backgroundExposureEv?: number; // -2.0 .. +2.0 EV
+  subjectPoints?: SavedSubjectPoint[];
 }
 
 export const DEFAULT_FILM_PARAMS: FilmParams = {
