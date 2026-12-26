@@ -220,9 +220,9 @@ vec3 hslToRgb(vec3 hsl) {
 vec3 sampleBaseLinear(vec2 uv) {
     vec3 base = texture(uImage, uv).rgb;
     if (uHasRetouch == 1) {
-        vec4 patch = texture(uRetouchTex, uv);
-        if (patch.a > 0.001) {
-            base = mix(base, srgbToLinear(patch.rgb), patch.a);
+        vec4 retouchSample = texture(uRetouchTex, uv);
+        if (retouchSample.a > 0.001) {
+            base = mix(base, srgbToLinear(retouchSample.rgb), retouchSample.a);
         }
     }
     return base;
