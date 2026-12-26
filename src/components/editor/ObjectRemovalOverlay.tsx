@@ -21,6 +21,7 @@ interface ObjectRemovalOverlayProps {
   strokes: RemovalStroke[];
   draftPolygonPoints?: Array<{ x: number; y: number }>;
   hoverPoint?: { x: number; y: number } | null;
+  restoreBrushRadiusPx?: number | null;
 }
 
 export function ObjectRemovalOverlay({
@@ -33,6 +34,7 @@ export function ObjectRemovalOverlay({
   strokes,
   draftPolygonPoints = [],
   hoverPoint = null,
+  restoreBrushRadiusPx = null,
 }: ObjectRemovalOverlayProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -56,7 +58,17 @@ export function ObjectRemovalOverlay({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
 
-    if (strokes.length === 0 && draftPolygonPoints.length === 0) return;
+    const showRestoreCursor =
+      restoreBrushRadiusPx !== null &&
+      restoreBrushRadiusPx > 0 &&
+      hoverPoint !== null;
+    if (
+      strokes.length === 0 &&
+      draftPolygonPoints.length === 0 &&
+      !showRestoreCursor
+    ) {
+      return;
+    }
 
     const geom = computeFrameGeometry(imageWidth, imageHeight, params, false);
     const lr = params.lightroom ?? createDefaultLightroomAdjustments();
@@ -177,6 +189,21 @@ export function ObjectRemovalOverlay({
       }
       ctx.restore();
     }
+
+    // Draw subtle circular cursor ring for local restore brush
+    if (showRestoreCursor && hoverPoint && restoreBrushRadiusPx) {
+      const center = project(hoverPoint);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(center.x, center.y, restoreBrushRadiusPx, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+      ctx.fill();
+      ctx.setLineDash([4, 3]);
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.stroke();
+      ctx.restore();
+    }
   }, [
     containerWidth,
     containerHeight,
@@ -187,6 +214,7 @@ export function ObjectRemovalOverlay({
     strokes,
     draftPolygonPoints,
     hoverPoint,
+    restoreBrushRadiusPx,
   ]);
 
   if (

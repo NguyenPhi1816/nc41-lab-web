@@ -1,3 +1,5 @@
+import type { RemovalStroke } from '@/utils/retouchMaskGeometry';
+
 export interface RetouchLayerBuffer {
   width: number;
   height: number;
@@ -18,6 +20,10 @@ export interface RetouchPatch {
   /** Straight (non-premultiplied) RGBA8 sRGB pixels of size width * height * 4 */
   rgba: Uint8Array;
 }
+
+export type RetouchHistoryEntry =
+  | { kind: 'patch'; patch: RetouchPatch }
+  | { kind: 'restore'; stroke: RemovalStroke };
 
 export interface InpaintResult {
   patch: RetouchPatch;

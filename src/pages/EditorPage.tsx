@@ -58,8 +58,8 @@ import {
 } from '@/engine/inpaintClient';
 import { nc41WebEngine } from '@/engine/nc41WebEngine';
 import type {
+  RetouchHistoryEntry,
   RetouchLayerBuffer,
-  RetouchPatch,
 } from '@/engine/retouchLayer.types';
 import type {
   SubjectMaskResult,
@@ -83,7 +83,10 @@ import {
   type LightroomAdjustments,
 } from '@/types/film';
 import { RAW_FILE_ACCEPT } from '@/utils/rawFiles';
-import { compositeRetouchPatches } from '@/utils/retouchLayerCodec';
+import {
+  applyRestoreSegmentInPlace,
+  compositeRetouchHistory,
+} from '@/utils/retouchLayerCodec';
 import {
   frameUvToSourceUv,
   renderStrokesToMaskPngBlob,
@@ -217,7 +220,6 @@ export function EditorPage() {
   );
   const [removalShapeTool, setRemovalShapeTool] =
     useState<RemovalShapeTool>('polygon');
-  const [removalPrompt, setRemovalPrompt] = useState('');
   const [removalBrushSize, setRemovalBrushSize] = useState(40);
   const [removalStrokes, setRemovalStrokes] = useState<RemovalStroke[]>([]);
   const [draftPolygonPoints, setDraftPolygonPoints] = useState<
@@ -229,15 +231,25 @@ export function EditorPage() {
   } | null>(null);
   const [removalBaseLayer, setRemovalBaseLayer] =
     useState<RetouchLayerBuffer | null>(null);
-  const [removalPatches, setRemovalPatches] = useState<RetouchPatch[]>([]);
-  const [removalRedoPatches, setRemovalRedoPatches] = useState<RetouchPatch[]>(
+  const [removalHistory, setRemovalHistory] = useState<RetouchHistoryEntry[]>(
     []
   );
+  const [removalRedoHistory, setRemovalRedoHistory] = useState<
+    RetouchHistoryEntry[]
+  >([]);
   const [removalIsProcessing, setRemovalIsProcessing] = useState(false);
   const [removalStatusMsg, setRemovalStatusMsg] = useState(
     'Tô lên vật thể rác cần xóa'
   );
   const isDrawingRemovalRef = useRef(false);
+  const restoreDraftRef = useRef<{
+    stroke: RemovalStroke;
+    snapData: Uint8Array;
+    workData: Uint8Array;
+    width: number;
+    height: number;
+    changed: boolean;
+  } | null>(null);
   const fluxWarmupAtRef = useRef<number>(0);
 
   const [historyState, setHistoryState] = useState<{
@@ -371,8 +383,10 @@ export function EditorPage() {
     setRemovalStrokes([]);
     setDraftPolygonPoints([]);
     setPolygonHoverPoint(null);
-    setRemovalPatches([]);
-    setRemovalRedoPatches([]);
+    setRemovalHistory([]);
+    setRemovalRedoHistory([]);
+    restoreDraftRef.current = null;
+    setRemovalShapeTool((prev) => (prev === 'restore' ? 'polygon' : prev));
     setRemovalIsProcessing(false);
     setRemovalStatusMsg('Chạm các điểm bao quanh hoặc tô vùng cần xóa');
     if (!session.hasImage) {
@@ -829,8 +843,10 @@ export function EditorPage() {
     setActiveCommunityRecipe(null);
     setRemovalStrokes([]);
     setRemovalBaseLayer(null);
-    setRemovalPatches([]);
-    setRemovalRedoPatches([]);
+    setRemovalHistory([]);
+    setRemovalRedoHistory([]);
+    restoreDraftRef.current = null;
+    setRemovalShapeTool((prev) => (prev === 'restore' ? 'polygon' : prev));
     resetEditorParams();
   };
 
@@ -1111,8 +1127,8 @@ export function EditorPage() {
   }, []);
 
   const applyRetouchStack = useCallback(
-    (base: RetouchLayerBuffer | null, patches: RetouchPatch[]) => {
-      const composited = compositeRetouchPatches(patches, base);
+    (base: RetouchLayerBuffer | null, entries: RetouchHistoryEntry[]) => {
+      const composited = compositeRetouchHistory(entries, base);
       nc41WebEngine.setEditorRetouchLayer(composited, null);
       // Force SAM 2.1 to re-encode against cleaned Layer 2 if user switches back to Subject
       subjectMaskClient.clearEmbedding();
@@ -1229,7 +1245,6 @@ export function EditorPage() {
         throw new Error('Vùng chọn chưa hợp lệ, hãy thử vẽ lại.');
       }
 
-      const trimmedPrompt = removalPrompt.trim();
       const { patch, inpaintMs } = await runObjectInpaint(
         captured.blob,
         maskBlob,
@@ -1237,21 +1252,21 @@ export function EditorPage() {
           mode: removalMode,
           dilatePx: removalMode === 'generative' ? 10 : 6,
           featherPx: 8,
-          ...(removalMode === 'generative' && trimmedPrompt
-            ? { prompt: trimmedPrompt }
-            : {}),
         }
       );
 
-      const nextPatches = [...removalPatches, patch];
-      setRemovalPatches(nextPatches);
-      setRemovalRedoPatches([]);
+      const nextHistory: RetouchHistoryEntry[] = [
+        ...removalHistory,
+        { kind: 'patch', patch },
+      ];
+      setRemovalHistory(nextHistory);
+      setRemovalRedoHistory([]);
       setRemovalStrokes([]);
       setDraftPolygonPoints([]);
       setPolygonHoverPoint(null);
-      applyRetouchStack(removalBaseLayer, nextPatches);
+      applyRetouchStack(removalBaseLayer, nextHistory);
       setRemovalStatusMsg(
-        `Đã xóa xong (${Math.round(inpaintMs)}ms) · Chọn tiếp để xóa thêm`
+        `Đã xóa xong (${Math.round(inpaintMs)}ms) · Chọn tiếp hoặc dùng Khôi phục`
       );
     } catch (err) {
       setRemovalStatusMsg(
@@ -1265,23 +1280,31 @@ export function EditorPage() {
   };
 
   const handleUndoRemovalPatch = () => {
-    if (removalPatches.length === 0 || removalIsProcessing) return;
-    const last = removalPatches[removalPatches.length - 1];
-    const nextPatches = removalPatches.slice(0, -1);
-    setRemovalPatches(nextPatches);
-    setRemovalRedoPatches((prev) => [last, ...prev]);
-    applyRetouchStack(removalBaseLayer, nextPatches);
-    setRemovalStatusMsg('Đã hoàn tác lần xóa gần nhất');
+    if (removalHistory.length === 0 || removalIsProcessing) return;
+    const last = removalHistory[removalHistory.length - 1];
+    const nextHistory = removalHistory.slice(0, -1);
+    setRemovalHistory(nextHistory);
+    setRemovalRedoHistory((prev) => [last, ...prev]);
+    applyRetouchStack(removalBaseLayer, nextHistory);
+    setRemovalStatusMsg(
+      last.kind === 'restore'
+        ? 'Đã hoàn tác nét khôi phục gần nhất'
+        : 'Đã hoàn tác lần xóa gần nhất'
+    );
   };
 
   const handleRedoRemovalPatch = () => {
-    if (removalRedoPatches.length === 0 || removalIsProcessing) return;
-    const next = removalRedoPatches[0];
-    const nextPatches = [...removalPatches, next];
-    setRemovalPatches(nextPatches);
-    setRemovalRedoPatches((prev) => prev.slice(1));
-    applyRetouchStack(removalBaseLayer, nextPatches);
-    setRemovalStatusMsg('Đã khôi phục lần xóa');
+    if (removalRedoHistory.length === 0 || removalIsProcessing) return;
+    const next = removalRedoHistory[0];
+    const nextHistory = [...removalHistory, next];
+    setRemovalHistory(nextHistory);
+    setRemovalRedoHistory((prev) => prev.slice(1));
+    applyRetouchStack(removalBaseLayer, nextHistory);
+    setRemovalStatusMsg(
+      next.kind === 'restore'
+        ? 'Đã làm lại nét khôi phục'
+        : 'Đã làm lại lần xóa'
+    );
   };
 
   const handleClearAllRemovalPatches = () => {
@@ -1290,13 +1313,15 @@ export function EditorPage() {
     setDraftPolygonPoints([]);
     setPolygonHoverPoint(null);
     setRemovalBaseLayer(null);
-    setRemovalPatches([]);
-    setRemovalRedoPatches([]);
+    setRemovalHistory([]);
+    setRemovalRedoHistory([]);
+    restoreDraftRef.current = null;
+    setRemovalShapeTool((prev) => (prev === 'restore' ? 'polygon' : prev));
     nc41WebEngine.setEditorRetouchLayer(null, null);
     subjectMaskClient.clearEmbedding();
     autoScanPhotoKeyRef.current = null;
     markEditorUnsaved();
-    setRemovalStatusMsg('Đã khôi phục vùng ảnh gốc');
+    setRemovalStatusMsg('Đã khôi phục toàn bộ ảnh gốc');
   };
 
   const clearLongPressTimer = () => {
@@ -1348,6 +1373,48 @@ export function EditorPage() {
             ...prev,
             { kind: 'brush', points: [hit.point], radiusNorm: hit.radiusNorm },
           ]);
+        }
+        return;
+      }
+      if (!removalIsProcessing && removalShapeTool === 'restore') {
+        const hit = clientPointToSourceUv(e.clientX, e.clientY);
+        const activeLayer = nc41WebEngine.getEditorRetouchLayer();
+        if (hit && activeLayer) {
+          const snapData = new Uint8Array(activeLayer.data);
+          const workData = new Uint8Array(activeLayer.data);
+          const changed = applyRestoreSegmentInPlace(
+            workData,
+            snapData,
+            activeLayer.width,
+            activeLayer.height,
+            hit.point,
+            hit.point,
+            hit.radiusNorm
+          );
+          restoreDraftRef.current = {
+            stroke: {
+              kind: 'brush',
+              points: [hit.point],
+              radiusNorm: hit.radiusNorm,
+            },
+            snapData,
+            workData,
+            width: activeLayer.width,
+            height: activeLayer.height,
+            changed,
+          };
+          setSubjectImageRect(hit.rect);
+          setPolygonHoverPoint(hit.point);
+          if (changed) {
+            nc41WebEngine.setEditorRetouchLayer(
+              {
+                width: activeLayer.width,
+                height: activeLayer.height,
+                data: workData,
+              },
+              null
+            );
+          }
         }
         return;
       }
@@ -1417,6 +1484,21 @@ export function EditorPage() {
       }
     } else if (pointersRef.current.size === 2 && !isCropMode) {
       isDrawingRemovalRef.current = false;
+      if (restoreDraftRef.current) {
+        const draft = restoreDraftRef.current;
+        restoreDraftRef.current = null;
+        if (draft.changed) {
+          const nextHistory: RetouchHistoryEntry[] = [
+            ...removalHistory,
+            { kind: 'restore', stroke: draft.stroke },
+          ];
+          setRemovalHistory(nextHistory);
+          setRemovalRedoHistory([]);
+          subjectMaskClient.clearEmbedding();
+          autoScanPhotoKeyRef.current = null;
+          markEditorUnsaved();
+        }
+      }
       endHoldCompare();
       g.lastTapAt = 0;
       const pts = Array.from(pointersRef.current.values());
@@ -1441,9 +1523,9 @@ export function EditorPage() {
     if (!pointersRef.current.has(e.pointerId)) {
       if (
         activeTool === 'REMOVE' &&
-        removalShapeTool === 'polygon' &&
-        draftPolygonPoints.length > 0 &&
-        !removalIsProcessing
+        !removalIsProcessing &&
+        ((removalShapeTool === 'polygon' && draftPolygonPoints.length > 0) ||
+          removalShapeTool === 'restore')
       ) {
         const hit = clientPointToSourceUv(e.clientX, e.clientY);
         setPolygonHoverPoint(hit ? hit.point : null);
@@ -1454,6 +1536,43 @@ export function EditorPage() {
 
     const g = gestureRef.current;
     if (activeTool === 'CROP') return;
+
+    if (
+      activeTool === 'REMOVE' &&
+      removalShapeTool === 'restore' &&
+      pointersRef.current.size === 1 &&
+      restoreDraftRef.current &&
+      !removalIsProcessing
+    ) {
+      const hit = clientPointToSourceUv(e.clientX, e.clientY);
+      if (hit) {
+        const draft = restoreDraftRef.current;
+        const prevPt = draft.stroke.points[draft.stroke.points.length - 1];
+        const segChanged = applyRestoreSegmentInPlace(
+          draft.workData,
+          draft.snapData,
+          draft.width,
+          draft.height,
+          prevPt,
+          hit.point,
+          draft.stroke.radiusNorm
+        );
+        draft.stroke.points.push(hit.point);
+        setPolygonHoverPoint(hit.point);
+        if (segChanged) {
+          draft.changed = true;
+          nc41WebEngine.setEditorRetouchLayer(
+            {
+              width: draft.width,
+              height: draft.height,
+              data: draft.workData,
+            },
+            null
+          );
+        }
+      }
+      return;
+    }
 
     if (
       activeTool === 'REMOVE' &&
@@ -1530,6 +1649,26 @@ export function EditorPage() {
 
     if (pointersRef.current.size === 0 && isDrawingRemovalRef.current) {
       isDrawingRemovalRef.current = false;
+      return;
+    }
+
+    if (pointersRef.current.size === 0 && restoreDraftRef.current) {
+      const draft = restoreDraftRef.current;
+      restoreDraftRef.current = null;
+      if (draft.changed) {
+        const nextHistory: RetouchHistoryEntry[] = [
+          ...removalHistory,
+          { kind: 'restore', stroke: draft.stroke },
+        ];
+        setRemovalHistory(nextHistory);
+        setRemovalRedoHistory([]);
+        subjectMaskClient.clearEmbedding();
+        autoScanPhotoKeyRef.current = null;
+        markEditorUnsaved();
+        setRemovalStatusMsg(
+          'Đã khôi phục vùng ảnh gốc · Hoàn tác nếu lỡ tay'
+        );
+      }
       return;
     }
 
@@ -1736,7 +1875,7 @@ export function EditorPage() {
   const activeToolMeta = activeTool
     ? TOOL_DOCK_ITEMS.find((t) => t.id === activeTool) ?? null
     : null;
-  const hasRemovalEdits = Boolean(removalBaseLayer) || removalPatches.length > 0;
+  const hasRemovalEdits = Boolean(removalBaseLayer) || removalHistory.length > 0;
   const activeToolModifiedCount = activeTool
     ? activeTool === 'REMOVE'
       ? hasRemovalEdits
@@ -1897,7 +2036,7 @@ export function EditorPage() {
           />
         )}
 
-        {/* Interactive Object Removal Overlay (Brush + Polygon Lasso) */}
+        {/* Interactive Object Removal Overlay (Brush + Polygon Lasso + Restore Brush) */}
         {session.hasImage && activeTool === 'REMOVE' && (
           <ObjectRemovalOverlay
             containerWidth={containerSize.width}
@@ -1909,7 +2048,14 @@ export function EditorPage() {
             strokes={removalStrokes}
             draftPolygonPoints={draftPolygonPoints}
             hoverPoint={
-              removalShapeTool === 'polygon' ? polygonHoverPoint : null
+              removalShapeTool === 'polygon' || removalShapeTool === 'restore'
+                ? polygonHoverPoint
+                : null
+            }
+            restoreBrushRadiusPx={
+              removalShapeTool === 'restore'
+                ? Math.max(4, removalBrushSize / 2)
+                : null
             }
           />
         )}
@@ -2106,23 +2252,28 @@ export function EditorPage() {
                 hasImage={session.hasImage}
                 mode={removalMode}
                 shapeTool={removalShapeTool}
-                prompt={removalPrompt}
                 brushSize={removalBrushSize}
                 pendingStrokesCount={removalStrokes.length}
                 draftPolygonPointsCount={draftPolygonPoints.length}
                 appliedCount={
-                  removalPatches.length + (removalBaseLayer ? 1 : 0)
+                  removalHistory.length + (removalBaseLayer ? 1 : 0)
                 }
-                canUndoPatch={removalPatches.length > 0}
-                canRedoPatch={removalRedoPatches.length > 0}
+                canUndoPatch={removalHistory.length > 0}
+                canRedoPatch={removalRedoHistory.length > 0}
                 isProcessing={removalIsProcessing}
                 statusMessage={removalStatusMsg}
                 onModeChange={setRemovalMode}
                 onShapeToolChange={(tool) => {
                   setRemovalShapeTool(tool);
                   setPolygonHoverPoint(null);
+                  setRemovalStatusMsg(
+                    tool === 'restore'
+                      ? 'Quét lên vùng muốn khôi phục lại ảnh gốc'
+                      : tool === 'polygon'
+                        ? 'Chạm các điểm bao quanh vật thể'
+                        : 'Tô lên vật thể rác cần xóa'
+                  );
                 }}
-                onPromptChange={setRemovalPrompt}
                 onBrushSizeChange={setRemovalBrushSize}
                 onClosePolygon={handleClosePolygonDraft}
                 onUndoDraftPoint={() =>
@@ -2136,7 +2287,9 @@ export function EditorPage() {
                   setRemovalStatusMsg(
                     removalShapeTool === 'polygon'
                       ? 'Chạm các điểm bao quanh vật thể'
-                      : 'Tô lên vật thể rác cần xóa'
+                      : removalShapeTool === 'restore'
+                        ? 'Quét lên vùng muốn khôi phục lại ảnh gốc'
+                        : 'Tô lên vật thể rác cần xóa'
                   );
                 }}
                 onUndoPatch={handleUndoRemovalPatch}

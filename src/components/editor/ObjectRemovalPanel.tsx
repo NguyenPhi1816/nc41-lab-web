@@ -2,6 +2,7 @@ import {
   Brush,
   Check,
   Eraser,
+  History,
   Loader2,
   Pentagon,
   Redo2,
@@ -15,13 +16,12 @@ import {
 import type { VisionInpaintMode } from '@/types/api';
 import { LightroomSlider } from './LightroomSlider';
 
-export type RemovalShapeTool = 'brush' | 'polygon';
+export type RemovalShapeTool = 'brush' | 'polygon' | 'restore';
 
 interface ObjectRemovalPanelProps {
   hasImage: boolean;
   mode: VisionInpaintMode;
   shapeTool: RemovalShapeTool;
-  prompt: string;
   brushSize: number;
   pendingStrokesCount: number;
   draftPolygonPointsCount: number;
@@ -32,7 +32,6 @@ interface ObjectRemovalPanelProps {
   statusMessage: string;
   onModeChange: (mode: VisionInpaintMode) => void;
   onShapeToolChange: (tool: RemovalShapeTool) => void;
-  onPromptChange: (prompt: string) => void;
   onBrushSizeChange: (size: number) => void;
   onClosePolygon: () => void;
   onUndoDraftPoint: () => void;
@@ -47,7 +46,6 @@ export function ObjectRemovalPanel({
   hasImage,
   mode,
   shapeTool,
-  prompt,
   brushSize,
   pendingStrokesCount,
   draftPolygonPointsCount,
@@ -58,7 +56,6 @@ export function ObjectRemovalPanel({
   statusMessage,
   onModeChange,
   onShapeToolChange,
-  onPromptChange,
   onBrushSizeChange,
   onClosePolygon,
   onUndoDraftPoint,
@@ -74,6 +71,7 @@ export function ObjectRemovalPanel({
     (pendingStrokesCount > 0 || draftPolygonPointsCount >= 3);
   const canClearSelection =
     !isProcessing && (pendingStrokesCount > 0 || draftPolygonPointsCount > 0);
+  const isRestoreTool = shapeTool === 'restore';
 
   return (
     <div className="flex flex-col gap-2 pb-1">
@@ -87,13 +85,13 @@ export function ObjectRemovalPanel({
       </div>
 
       {/* Model Mode + Shape Tool toggles */}
-      <div className="grid grid-cols-2 gap-1.5">
-        <div className="grid grid-cols-2 gap-0.5 rounded-xl bg-white/[0.04] p-0.5">
+      <div className="flex items-center gap-1.5">
+        <div className="grid shrink-0 grid-cols-2 gap-0.5 rounded-xl bg-white/[0.04] p-0.5">
           <button
             type="button"
             disabled={isProcessing}
             onClick={() => onModeChange('fast')}
-            className={`flex h-7 items-center justify-center gap-1 rounded-lg text-[11px] font-medium transition-all disabled:opacity-50 ${
+            className={`flex h-7 items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-medium transition-all disabled:opacity-50 ${
               mode === 'fast'
                 ? 'bg-white text-black'
                 : 'text-[#A8A8A8] hover:text-white'
@@ -107,7 +105,7 @@ export function ObjectRemovalPanel({
             type="button"
             disabled={isProcessing}
             onClick={() => onModeChange('generative')}
-            className={`flex h-7 items-center justify-center gap-1 rounded-lg text-[11px] font-medium transition-all disabled:opacity-50 ${
+            className={`flex h-7 items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-medium transition-all disabled:opacity-50 ${
               mode === 'generative'
                 ? 'bg-white text-black'
                 : 'text-[#A8A8A8] hover:text-white'
@@ -119,7 +117,7 @@ export function ObjectRemovalPanel({
           </button>
         </div>
 
-        <div className="grid grid-cols-2 gap-0.5 rounded-xl bg-white/[0.04] p-0.5">
+        <div className="grid flex-1 grid-cols-3 gap-0.5 rounded-xl bg-white/[0.04] p-0.5">
           <button
             type="button"
             disabled={isProcessing}
@@ -148,15 +146,29 @@ export function ObjectRemovalPanel({
             <Brush className="h-3 w-3 shrink-0" />
             <span>Cọ vẽ</span>
           </button>
+          <button
+            type="button"
+            disabled={isProcessing || appliedCount === 0}
+            onClick={() => onShapeToolChange('restore')}
+            className={`flex h-7 items-center justify-center gap-1 rounded-lg text-[11px] font-medium transition-all disabled:opacity-40 ${
+              shapeTool === 'restore'
+                ? 'bg-white text-black'
+                : 'text-[#A8A8A8] hover:text-white'
+            }`}
+            title="Quét khôi phục lại ảnh gốc ở vùng nhỏ"
+          >
+            <History className="h-3 w-3 shrink-0" />
+            <span>Khôi phục</span>
+          </button>
         </div>
       </div>
 
-      {/* Brush Slider OR Polygon Draft Actions */}
-      {shapeTool === 'brush' ? (
+      {/* Brush Slider (remove or restore) OR Polygon Draft Actions */}
+      {shapeTool === 'brush' || isRestoreTool ? (
         <div className="rounded-xl bg-white/[0.04] px-3 py-1.5">
           <LightroomSlider
             compact
-            label="Cỡ cọ"
+            label={isRestoreTool ? 'Cọ khôi phục' : 'Cỡ cọ'}
             value={brushSize}
             min={12}
             max={120}
@@ -203,25 +215,6 @@ export function ObjectRemovalPanel({
         </div>
       )}
 
-      {/* Optional Prompt Input (FLUX.1 Fill generative mode) */}
-      {mode === 'generative' && (
-        <input
-          type="text"
-          value={prompt}
-          maxLength={300}
-          disabled={isProcessing}
-          onChange={(e) => onPromptChange(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && canApply) {
-              e.preventDefault();
-              onApplyRemoval();
-            }
-          }}
-          placeholder="Prompt tùy chọn (vd: Xóa vật thể này, sunny road, no pole)"
-          className="h-8 w-full rounded-xl border border-white/10 bg-white/[0.05] px-3 text-xs text-white placeholder:text-[#787878] focus:border-white/35 focus:outline-none disabled:opacity-50"
-        />
-      )}
-
       <div className="flex items-center justify-between gap-1.5">
         <button
           type="button"
@@ -253,8 +246,8 @@ export function ObjectRemovalPanel({
           disabled={!canUndoPatch || isProcessing}
           onClick={onUndoPatch}
           className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/[0.06] text-[#9A9A9A] transition-all active:scale-90 disabled:opacity-35"
-          title="Hoàn tác lần xóa"
-          aria-label="Hoàn tác lần xóa"
+          title="Hoàn tác thao tác"
+          aria-label="Hoàn tác thao tác"
         >
           <Undo2 className="h-3.5 w-3.5" />
         </button>
@@ -264,8 +257,8 @@ export function ObjectRemovalPanel({
           disabled={!canRedoPatch || isProcessing}
           onClick={onRedoPatch}
           className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/[0.06] text-[#9A9A9A] transition-all active:scale-90 disabled:opacity-35"
-          title="Làm lại lần xóa"
-          aria-label="Làm lại lần xóa"
+          title="Làm lại thao tác"
+          aria-label="Làm lại thao tác"
         >
           <Redo2 className="h-3.5 w-3.5" />
         </button>

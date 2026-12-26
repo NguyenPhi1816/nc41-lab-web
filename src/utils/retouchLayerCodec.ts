@@ -1,8 +1,10 @@
 import type {
+  RetouchHistoryEntry,
   RetouchLayerBuffer,
   RetouchPatch,
 } from '@/engine/retouchLayer.types';
 import { base64ToPngBlob } from '@/utils/subjectMaskCodec';
+import type { RemovalStroke } from '@/utils/retouchMaskGeometry';
 
 export function retouchLayerStorageKey(photoId: string): string {
   return `retouch_layer_${photoId}.png`;
@@ -143,6 +145,147 @@ export function compositeRetouchPatches(
   }
 
   return { width, height, data: out };
+}
+
+function stampSoftEraseSegment(
+  out: Uint8Array,
+  snap: Uint8Array,
+  width: number,
+  height: number,
+  p0: { x: number; y: number },
+  p1: { x: number; y: number },
+  radiusPx: number
+): boolean {
+  const x0 = p0.x * width;
+  const y0 = p0.y * height;
+  const x1 = p1.x * width;
+  const y1 = p1.y * height;
+  const distSeg = Math.hypot(x1 - x0, y1 - y0);
+  const step = Math.max(1, radiusPx * 0.25);
+  const count = Math.max(1, Math.ceil(distSeg / step));
+  const inner = radiusPx * 0.45;
+  const featherSpan = Math.max(1e-4, radiusPx - inner);
+  const rSq = radiusPx * radiusPx;
+  let changed = false;
+
+  for (let s = 0; s <= count; s++) {
+    const u = count === 0 ? 0 : s / count;
+    const cx = x0 + (x1 - x0) * u;
+    const cy = y0 + (y1 - y0) * u;
+    const minX = Math.max(0, Math.floor(cx - radiusPx));
+    const maxX = Math.min(width - 1, Math.ceil(cx + radiusPx));
+    const minY = Math.max(0, Math.floor(cy - radiusPx));
+    const maxY = Math.min(height - 1, Math.ceil(cy + radiusPx));
+
+    for (let y = minY; y <= maxY; y++) {
+      const dy = y - cy;
+      const dySq = dy * dy;
+      const rowOffset = y * width;
+      for (let x = minX; x <= maxX; x++) {
+        const dx = x - cx;
+        const dSq = dx * dx + dySq;
+        if (dSq >= rSq) continue;
+
+        const alphaIdx = (rowOffset + x) * 4 + 3;
+        const snapA = snap[alphaIdx];
+        if (snapA === 0) continue;
+
+        const dist = Math.sqrt(dSq);
+        const t = dist <= inner ? 1 : (radiusPx - dist) / featherSpan;
+        const falloff = t * t * (3 - 2 * t);
+        const targetA = Math.round(snapA * (1 - falloff));
+        if (targetA < out[alphaIdx]) {
+          out[alphaIdx] = targetA;
+          changed = true;
+        }
+      }
+    }
+  }
+
+  return changed;
+}
+
+/**
+ * Applies a single restore-brush segment in place against a pre-stroke alpha snapshot
+ * so dragging repeatedly over the same spot keeps a smooth feathered edge.
+ */
+export function applyRestoreSegmentInPlace(
+  out: Uint8Array,
+  snap: Uint8Array,
+  width: number,
+  height: number,
+  p0: { x: number; y: number },
+  p1: { x: number; y: number },
+  radiusNorm: number
+): boolean {
+  if (width <= 0 || height <= 0 || radiusNorm <= 0) return false;
+  const radiusPx = Math.max(2, radiusNorm * Math.max(width, height));
+  return stampSoftEraseSegment(out, snap, width, height, p0, p1, radiusPx);
+}
+
+/**
+ * Softly erases alpha on a RetouchLayerBuffer along one srcUv brush stroke,
+ * revealing the original unretouched pixels underneath.
+ */
+export function eraseRetouchLayerWithStroke(
+  layer: RetouchLayerBuffer,
+  stroke: RemovalStroke
+): RetouchLayerBuffer {
+  if (stroke.points.length === 0 || stroke.radiusNorm <= 0) {
+    return layer;
+  }
+  const snap = layer.data;
+  const out = new Uint8Array(snap);
+  const radiusPx = Math.max(
+    2,
+    stroke.radiusNorm * Math.max(layer.width, layer.height)
+  );
+  if (stroke.points.length === 1) {
+    stampSoftEraseSegment(
+      out,
+      snap,
+      layer.width,
+      layer.height,
+      stroke.points[0],
+      stroke.points[0],
+      radiusPx
+    );
+  } else {
+    for (let i = 1; i < stroke.points.length; i++) {
+      stampSoftEraseSegment(
+        out,
+        snap,
+        layer.width,
+        layer.height,
+        stroke.points[i - 1],
+        stroke.points[i],
+        radiusPx
+      );
+    }
+  }
+  return { width: layer.width, height: layer.height, data: out };
+}
+
+/**
+ * Replays an ordered mix of AI removal patches and local restore strokes
+ * on top of an optional base retouch layer.
+ */
+export function compositeRetouchHistory(
+  entries: RetouchHistoryEntry[],
+  baseLayer: RetouchLayerBuffer | null = null
+): RetouchLayerBuffer | null {
+  if (entries.length === 0) {
+    return baseLayer;
+  }
+  let current = baseLayer;
+  for (const entry of entries) {
+    if (entry.kind === 'patch') {
+      current = compositeRetouchPatches([entry.patch], current);
+    } else if (current) {
+      current = eraseRetouchLayerWithStroke(current, entry.stroke);
+    }
+  }
+  return current;
 }
 
 export async function encodeRetouchLayerToPngBlob(
