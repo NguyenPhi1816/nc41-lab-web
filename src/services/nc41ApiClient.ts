@@ -27,6 +27,11 @@ import type {
   UpdatePhotoRequest,
   UploadSessionRequest,
   UploadSessionResponse,
+  VisionDecodeRequest,
+  VisionDecodeResponse,
+  VisionEncodeOptions,
+  VisionEncodeResponse,
+  VisionWarmupResponse,
 } from '@/types/api';
 import { PhotoSource, type CustomRecipe, type RecentEdit } from '@/types/darkroom';
 import {
@@ -445,7 +450,8 @@ async function apiRequest<T>(
     requireDriveToken || includeDriveTokenIfPresent || isDriveEndpoint;
 
   const headers: Record<string, string> = {};
-  if (body !== undefined) {
+  const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
+  if (body !== undefined && !isFormData) {
     headers['Content-Type'] = 'application/json';
   }
 
@@ -490,7 +496,12 @@ async function apiRequest<T>(
     method,
     credentials: 'include',
     headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    body:
+      body !== undefined
+        ? isFormData
+          ? body
+          : JSON.stringify(body)
+        : undefined,
     signal,
   });
 
@@ -1011,6 +1022,42 @@ export function filmParamsToApiParams(params: FilmParams): ApiPhotoParams {
     grainSize: params.grainSize,
     lutStrength: params.lutStrength,
     lutExpectsSrgb: params.lutExpectsSrgb,
+    ...(typeof params.subjectExposureEv === 'number' &&
+    Number.isFinite(params.subjectExposureEv)
+      ? {
+          subjectExposureEv: Math.max(-2, Math.min(2, params.subjectExposureEv)),
+        }
+      : {}),
+    ...(typeof params.backgroundExposureEv === 'number' &&
+    Number.isFinite(params.backgroundExposureEv)
+      ? {
+          backgroundExposureEv: Math.max(
+            -2,
+            Math.min(2, params.backgroundExposureEv)
+          ),
+        }
+      : {}),
+    ...(Array.isArray(params.subjectPoints) && params.subjectPoints.length > 0
+      ? {
+          subjectPoints: params.subjectPoints
+            .filter(
+              (pt) =>
+                pt &&
+                Number.isFinite(pt.x) &&
+                Number.isFinite(pt.y) &&
+                (pt.label === 0 || pt.label === 1)
+            )
+            .slice(0, 32)
+            .map((pt) => ({
+              x: Math.max(0, Math.min(1, pt.x)),
+              y: Math.max(0, Math.min(1, pt.y)),
+              label: pt.label,
+            })),
+        }
+      : {}),
+    ...(typeof params.subjectAutoMask === 'boolean'
+      ? { subjectAutoMask: params.subjectAutoMask }
+      : {}),
   };
 }
 
@@ -1218,6 +1265,45 @@ export function apiParamsToFilmParams(
     lutStrength: toNumber(raw.lutStrength as number | string | undefined, 1),
     lutExpectsSrgb:
       typeof raw.lutExpectsSrgb === 'boolean' ? raw.lutExpectsSrgb : true,
+    subjectExposureEv: Math.max(
+      -2,
+      Math.min(
+        2,
+        toNumber(raw.subjectExposureEv as number | string | undefined, 0)
+      )
+    ),
+    backgroundExposureEv: Math.max(
+      -2,
+      Math.min(
+        2,
+        toNumber(raw.backgroundExposureEv as number | string | undefined, 0)
+      )
+    ),
+    subjectPoints: Array.isArray(raw.subjectPoints)
+      ? raw.subjectPoints
+          .map((item) => {
+            if (!item || typeof item !== 'object') return null;
+            const rec = item as Record<string, unknown>;
+            const x = toNumber(rec.x as number | string | undefined, NaN);
+            const y = toNumber(rec.y as number | string | undefined, NaN);
+            const label = Number(rec.label);
+            if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+            if (label !== 0 && label !== 1) return null;
+            return {
+              x: Math.max(0, Math.min(1, x)),
+              y: Math.max(0, Math.min(1, y)),
+              label: label as 0 | 1,
+            };
+          })
+          .filter(
+            (pt): pt is { x: number; y: number; label: 0 | 1 } => pt !== null
+          )
+          .slice(0, 32)
+      : undefined,
+    subjectAutoMask:
+      typeof raw.subjectAutoMask === 'boolean'
+        ? raw.subjectAutoMask
+        : undefined,
     showOriginal: false,
   });
 }
@@ -1785,5 +1871,50 @@ export const nc41ApiClient = {
         auth: true,
       }
     );
+  },
+
+  // Vision (Modal.com BiRefNet + SAM 2.1 subject mask AI)
+  async warmupVision(signal?: AbortSignal): Promise<VisionWarmupResponse> {
+    return apiRequest<VisionWarmupResponse>('/vision/warmup', {
+      method: 'POST',
+      auth: false,
+      signal,
+    });
+  },
+
+  async encodeSubjectMask(
+    fileBlob: Blob,
+    options?: VisionEncodeOptions,
+    signal?: AbortSignal
+  ): Promise<VisionEncodeResponse> {
+    const formData = new FormData();
+    const ext =
+      fileBlob.type === 'image/png'
+        ? 'png'
+        : fileBlob.type === 'image/webp'
+          ? 'webp'
+          : 'jpg';
+    formData.append('file', fileBlob, `subject.${ext}`);
+    if (options && Object.keys(options).length > 0) {
+      formData.append('options', JSON.stringify(options));
+    }
+    return apiRequest<VisionEncodeResponse>('/vision/subject-mask/encode', {
+      method: 'POST',
+      auth: false,
+      body: formData,
+      signal,
+    });
+  },
+
+  async decodeSubjectMask(
+    payload: VisionDecodeRequest,
+    signal?: AbortSignal
+  ): Promise<VisionDecodeResponse> {
+    return apiRequest<VisionDecodeResponse>('/vision/subject-mask/decode', {
+      method: 'POST',
+      auth: false,
+      body: payload,
+      signal,
+    });
   },
 };

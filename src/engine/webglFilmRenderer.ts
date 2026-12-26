@@ -793,6 +793,143 @@ export class WebGLFilmRenderer {
     return ctx.getImageData(0, 0, tw, th);
   }
 
+  /**
+   * Renders the current oriented/cropped frame cleanly (uShowOriginal=1, no LUT,
+   * no subject exposure) into an offscreen FBO so AI segmentation always sees
+   * ungraded pixels independent of zoom, pan, or exposure adjustments.
+   */
+  async captureCleanSubjectBlob(
+    maxEdge = 1024
+  ): Promise<{ blob: Blob; width: number; height: number } | null> {
+    if (!this.imageTex || this.imageWidth <= 0 || this.imageHeight <= 0) {
+      return null;
+    }
+    const gl = this.gl;
+    const geom = computeFrameGeometry(
+      this.imageWidth,
+      this.imageHeight,
+      this.params,
+      false
+    );
+    const srcW = Math.max(1, geom.effWidth);
+    const srcH = Math.max(1, geom.effHeight);
+    const scale = Math.min(1, maxEdge / Math.max(srcW, srcH));
+    const tw = Math.max(1, Math.round(srcW * scale));
+    const th = Math.max(1, Math.round(srcH * scale));
+
+    const tex = gl.createTexture();
+    const fbo = gl.createFramebuffer();
+    if (!tex || !fbo) {
+      if (tex) gl.deleteTexture(tex);
+      if (fbo) gl.deleteFramebuffer(fbo);
+      return null;
+    }
+
+    const pixels = new Uint8Array(tw * th * 4);
+    try {
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA8,
+        tw,
+        th,
+        0,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        null
+      );
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(
+        gl.FRAMEBUFFER,
+        gl.COLOR_ATTACHMENT0,
+        gl.TEXTURE_2D,
+        tex,
+        0
+      );
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+        return null;
+      }
+
+      gl.viewport(0, 0, tw, th);
+      gl.useProgram(this.program);
+      gl.bindVertexArray(this.vao);
+
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.imageTex);
+      gl.uniform1i(this.uniforms.uImage, 0);
+
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_3D, this.lutTex);
+      gl.uniform1i(this.uniforms.uLutTex, 1);
+
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, this.subjectMaskTex);
+      gl.uniform1i(this.uniforms.uSubjectMaskTex, 2);
+      gl.uniform1i(this.uniforms.uHasSubjectMask, 0);
+      gl.uniform1f(this.uniforms.uSubjectExposureEv, 0);
+      gl.uniform1f(this.uniforms.uBackgroundExposureEv, 0);
+
+      gl.uniform2f(this.uniforms.uScale, 1, 1);
+      gl.uniform2f(this.uniforms.uOffset, 0, 0);
+      // Flip V so readPixels (bottom-up) outputs top-down image rows
+      gl.uniform1i(this.uniforms.uFlipY, 1);
+
+      bindFilmParamsUniforms(
+        gl,
+        this.uniforms,
+        { ...this.params, showOriginal: true },
+        this.imageWidth,
+        this.imageHeight,
+        this.lutSize,
+        false
+      );
+
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.pixelStorei(gl.PACK_ALIGNMENT, 1);
+      gl.readPixels(0, 0, tw, th, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    } finally {
+      gl.bindVertexArray(null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.deleteFramebuffer(fbo);
+      gl.deleteTexture(tex);
+    }
+
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = tw;
+    outCanvas.height = th;
+    try {
+      const ctx = outCanvas.getContext('2d');
+      if (!ctx) return null;
+      const imgData = ctx.createImageData(tw, th);
+      imgData.data.set(pixels);
+      ctx.putImageData(imgData, 0, 0);
+
+      const encode = (mime: string, quality: number) =>
+        new Promise<Blob | null>((resolve) => {
+          outCanvas.toBlob(
+            (b) => resolve(b && b.size > 0 ? b : null),
+            mime,
+            quality
+          );
+        });
+
+      const blob =
+        (await encode('image/webp', 0.88)) ?? (await encode('image/jpeg', 0.9));
+      if (!blob) return null;
+      return { blob, width: tw, height: th };
+    } finally {
+      outCanvas.width = 0;
+      outCanvas.height = 0;
+    }
+  }
+
   computeHistogram(bins = 48): HistogramData | null {
     if (!this.imageTex || this.imageWidth <= 0 || this.imageHeight <= 0) {
       return null;

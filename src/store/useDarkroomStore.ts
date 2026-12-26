@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 import { nc41WebEngine } from '@/engine/nc41WebEngine';
+import type { SubjectMaskBuffer } from '@/engine/subjectMask.types';
 import {
   loadGooglePickerApi,
   openGoogleDrivePicker,
@@ -41,6 +42,11 @@ import {
   getOfficialLutEntries,
 } from '@/utils/formatters';
 import { isRawFileName, RAW_UNSUPPORTED_MESSAGE } from '@/utils/rawFiles';
+import {
+  decodeMaskPngBlob,
+  encodeMaskToPngBlob,
+  subjectMaskStorageKey,
+} from '@/utils/subjectMaskCodec';
 import {
   buildExportFilename,
   downloadBlob,
@@ -1234,6 +1240,30 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         finalParams = baseWithWb;
       }
 
+      nc41WebEngine.setEditorSubjectMask(null, 0, 0, null);
+      let restoredMask: SubjectMaskBuffer | null = null;
+      if (options.existingRecent && !options.recipeToApply) {
+        const cachedMaskBlob = await webDarkroomStorage.loadBinaryFile(
+          subjectMaskStorageKey(options.recentId)
+        );
+        if (cachedMaskBlob) {
+          const decodedMask = await decodeMaskPngBlob(cachedMaskBlob);
+          if (decodedMask) {
+            restoredMask = {
+              data: decodedMask.mask,
+              width: decodedMask.width,
+              height: decodedMask.height,
+            };
+            nc41WebEngine.setEditorSubjectMask(
+              decodedMask.mask,
+              decodedMask.width,
+              decodedMask.height,
+              cachedMaskBlob
+            );
+          }
+        }
+      }
+
       nc41WebEngine.updateEditorParams(finalParams);
       nc41WebEngine.setEditorViewport(1, 0, 0);
 
@@ -1254,6 +1284,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
             params: finalParams,
             maxEdge: 540,
             halfSize: true,
+            subjectMask: restoredMask,
           });
           await webDarkroomStorage.saveBinaryFile(thumbnailKey, thumbBlob);
           renderedThumbBlob = thumbBlob;
@@ -1422,6 +1453,9 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         }
         await webDarkroomStorage.deleteBinaryFile(item.rawFileKey);
         await webDarkroomStorage.deleteBinaryFile(item.thumbnailKey);
+        await webDarkroomStorage.deleteBinaryFile(
+          subjectMaskStorageKey(item.id)
+        );
         viewerPreviewJobs.delete(item.id);
         deletedIds.add(item.id);
       }
@@ -2242,6 +2276,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         showOriginal: false,
       });
       if (snap.hasImage) {
+        nc41WebEngine.setEditorSubjectMask(null, 0, 0, null);
         nc41WebEngine.updateEditorParams(resetParams);
       }
       set((s) => ({
@@ -2301,6 +2336,24 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
       };
 
       const thumbnailKey = existing?.thumbnailKey ?? `thumb_${snap.recentId}.jpg`;
+      const maskKey = subjectMaskStorageKey(snap.recentId);
+      const activeMask = nc41WebEngine.getEditorSubjectMask();
+      if (activeMask) {
+        let maskPng = nc41WebEngine.getEditorSubjectMaskPng();
+        if (!maskPng) {
+          maskPng = await encodeMaskToPngBlob(
+            activeMask.data,
+            activeMask.width,
+            activeMask.height
+          );
+        }
+        if (maskPng) {
+          await webDarkroomStorage.saveBinaryFile(maskKey, maskPng);
+        }
+      } else {
+        await webDarkroomStorage.deleteBinaryFile(maskKey);
+      }
+
       let newThumbBlob: Blob | null = null;
 
       const fileBlob = await webDarkroomStorage.loadBinaryFile(snap.rawFileKey);
@@ -2313,6 +2366,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
             params: cleanParams,
             maxEdge: 540,
             halfSize: true,
+            subjectMask: activeMask,
           });
           await webDarkroomStorage.saveBinaryFile(thumbnailKey, newThumbBlob);
         } catch {
@@ -2512,6 +2566,32 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
       if (baseline.lutAssetPath !== snap.lutAssetPath) {
         await nc41WebEngine.setEditorLut(baseline.lutAssetPath);
       }
+
+      let revertedMask: SubjectMaskBuffer | null = null;
+      const savedMaskBlob = await webDarkroomStorage.loadBinaryFile(
+        subjectMaskStorageKey(snap.recentId)
+      );
+      if (savedMaskBlob) {
+        const decodedMask = await decodeMaskPngBlob(savedMaskBlob);
+        if (decodedMask) {
+          revertedMask = {
+            data: decodedMask.mask,
+            width: decodedMask.width,
+            height: decodedMask.height,
+          };
+          nc41WebEngine.setEditorSubjectMask(
+            decodedMask.mask,
+            decodedMask.width,
+            decodedMask.height,
+            savedMaskBlob
+          );
+        } else {
+          nc41WebEngine.setEditorSubjectMask(null, 0, 0, null);
+        }
+      } else {
+        nc41WebEngine.setEditorSubjectMask(null, 0, 0, null);
+      }
+
       nc41WebEngine.updateEditorParams(baseline.params);
 
       if (!baseline.hasSavedVersion) {
@@ -2530,6 +2610,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
               params: baseline.params,
               maxEdge: 540,
               halfSize: true,
+              subjectMask: revertedMask,
             });
             await webDarkroomStorage.saveBinaryFile(thumbnailKey, origThumb);
           } catch {
@@ -3038,12 +3119,31 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
           const fileBlob = await ensureLocalRawBlob(photo);
           if (!fileBlob) continue;
           const lut = resolveLutEntryForStock(photo.filmStock);
+          let photoMask: SubjectMaskBuffer | null = null;
+          if (photo.id === get().activeEditorSession.recentId) {
+            photoMask = nc41WebEngine.getEditorSubjectMask();
+          } else {
+            const cachedMaskBlob = await webDarkroomStorage.loadBinaryFile(
+              subjectMaskStorageKey(photo.id)
+            );
+            if (cachedMaskBlob) {
+              const decodedMask = await decodeMaskPngBlob(cachedMaskBlob);
+              if (decodedMask) {
+                photoMask = {
+                  data: decodedMask.mask,
+                  width: decodedMask.width,
+                  height: decodedMask.height,
+                };
+              }
+            }
+          }
           const jpegBlob = await nc41WebEngine.exportJpeg({
             file: fileBlob,
             fileName: photo.displayName,
             lutAssetPath: lut?.assetPath ?? null,
             params: { ...photo.params, showOriginal: false },
             quality: 1,
+            subjectMask: photoMask,
             onProgress: (stage, ratio) => {
               const localPct =
                 stage === 'decode' ? 0.1 + ratio * 0.15 : 0.25 + ratio * 0.75;
@@ -3114,12 +3214,31 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
           const fileBlob = await ensureLocalRawBlob(photo);
           if (!fileBlob) continue;
           const lut = resolveLutEntryForStock(photo.filmStock);
+          let photoMask: SubjectMaskBuffer | null = null;
+          if (photo.id === get().activeEditorSession.recentId) {
+            photoMask = nc41WebEngine.getEditorSubjectMask();
+          } else {
+            const cachedMaskBlob = await webDarkroomStorage.loadBinaryFile(
+              subjectMaskStorageKey(photo.id)
+            );
+            if (cachedMaskBlob) {
+              const decodedMask = await decodeMaskPngBlob(cachedMaskBlob);
+              if (decodedMask) {
+                photoMask = {
+                  data: decodedMask.mask,
+                  width: decodedMask.width,
+                  height: decodedMask.height,
+                };
+              }
+            }
+          }
           const jpegBlob = await nc41WebEngine.exportJpeg({
             file: fileBlob,
             fileName: photo.displayName,
             lutAssetPath: lut?.assetPath ?? null,
             params: { ...photo.params, showOriginal: false },
             quality: 1,
+            subjectMask: photoMask,
             onProgress: (stage, ratio) => {
               const localPct =
                 stage === 'decode' ? 0.1 + ratio * 0.15 : 0.25 + ratio * 0.75;

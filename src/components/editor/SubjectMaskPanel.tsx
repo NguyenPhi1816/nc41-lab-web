@@ -207,7 +207,7 @@ export function SubjectMaskPanel({
 
         <button
           type="button"
-          disabled={pointsCount === 0}
+          disabled={!maskResult && pointsCount === 0}
           onClick={onClearPoints}
           className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/[0.06] text-[#9A9A9A] transition-all active:scale-90 disabled:opacity-35"
           title="Chọn lại"

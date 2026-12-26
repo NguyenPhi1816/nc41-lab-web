@@ -1,23 +1,31 @@
 import type {
-  SubjectEncodeResult,
   SubjectMaskResult,
+  SubjectProgressEvent,
   SubjectPromptPoint,
-  SubjectWorkerProgressEvent,
-  SubjectWorkerRequest,
-  SubjectWorkerResponse,
 } from './subjectMask.types';
+import { ApiError, nc41ApiClient } from '@/services/nc41ApiClient';
+import { decodeMaskPngBase64 } from '@/utils/subjectMaskCodec';
 
-type ProgressListener = (event: SubjectWorkerProgressEvent) => void;
+type ProgressListener = (event: SubjectProgressEvent) => void;
 
-interface PendingEntry {
-  resolve: (msg: SubjectWorkerResponse) => void;
-  reject: (err: Error) => void;
+const WARMUP_COOLDOWN_MS = 60_000;
+
+export interface EncodeSubjectOptions {
+  restorePoints?: SubjectPromptPoint[];
+  useAutoMaskBase?: boolean;
+  preferWholeObject?: boolean;
+}
+
+export interface DecodeSubjectOptions {
+  preferWholeObject?: boolean;
+  useAutoMaskBase?: boolean;
+  fallbackImageBlob?: Blob | null;
 }
 
 class SubjectMaskClient {
-  private worker: Worker | null = null;
-  private nextId = 1;
-  private pending = new Map<number, PendingEntry>();
+  private activeEmbeddingId: string | null = null;
+  private lastEncodedBlob: Blob | null = null;
+  private lastWarmupAt = 0;
   private progressListeners = new Set<ProgressListener>();
 
   onProgress(listener: ProgressListener): () => void {
@@ -27,150 +35,112 @@ class SubjectMaskClient {
     };
   }
 
-  private getWorker(): Worker {
-    if (!this.worker) {
-      this.worker = new Worker(
-        new URL('./subjectMaskWorker.ts', import.meta.url),
-        { type: 'module' }
-      );
-
-      this.worker.onmessage = (event: MessageEvent<SubjectWorkerResponse>) => {
-        const msg = event.data;
-        if (msg.type === 'progress') {
-          for (const listener of this.progressListeners) {
-            listener(msg);
-          }
-          return;
-        }
-
-        const entry = this.pending.get(msg.id);
-        if (!entry) return;
-        this.pending.delete(msg.id);
-
-        if (msg.type === 'error') {
-          entry.reject(new Error(msg.error));
-        } else {
-          entry.resolve(msg);
-        }
-      };
-
-      this.worker.onerror = (err) => {
-        const error = new Error(
-          err.message || 'Worker phát hiện vật thể gặp sự cố'
-        );
-        for (const [, entry] of this.pending) {
-          entry.reject(error);
-        }
-        this.pending.clear();
-        this.worker?.terminate();
-        this.worker = null;
-      };
+  private emitProgress(event: SubjectProgressEvent): void {
+    for (const listener of this.progressListeners) {
+      listener(event);
     }
-    return this.worker;
   }
 
-  private send(
-    request: SubjectWorkerRequest,
-    transfer?: Transferable[],
-    timeoutMs = 35_000
-  ): Promise<SubjectWorkerResponse> {
-    const worker = this.getWorker();
-    return new Promise<SubjectWorkerResponse>((resolve, reject) => {
-      const timer = window.setTimeout(() => {
-        if (!this.pending.has(request.id)) return;
-        this.pending.delete(request.id);
-        this.worker?.terminate();
-        this.worker = null;
-        reject(
-          new Error(
-            'Thiết bị xử lý quá lâu hoặc không đủ bộ nhớ để chạy công cụ này.'
-          )
-        );
-      }, timeoutMs);
+  hasActiveEmbedding(): boolean {
+    return this.activeEmbeddingId !== null;
+  }
 
-      this.pending.set(request.id, {
-        resolve: (msg) => {
-          window.clearTimeout(timer);
-          resolve(msg);
-        },
-        reject: (err) => {
-          window.clearTimeout(timer);
-          reject(err);
-        },
-      });
-      if (transfer && transfer.length > 0) {
-        worker.postMessage(request, transfer);
-      } else {
-        worker.postMessage(request);
-      }
+  warmup(): void {
+    const now = Date.now();
+    if (now - this.lastWarmupAt < WARMUP_COOLDOWN_MS) {
+      return;
+    }
+    this.lastWarmupAt = now;
+    void nc41ApiClient.warmupVision().catch(() => {
+      // Allow retry sooner if warmup failed
+      this.lastWarmupAt = 0;
     });
   }
 
   async encodeImage(
-    imageData: ImageData
-  ): Promise<SubjectEncodeResult> {
-    const id = this.nextId++;
-    const rgbaCopy = new Uint8ClampedArray(imageData.data);
-    const buffer = rgbaCopy.buffer;
-    const response = await this.send(
-      {
-        type: 'encode',
-        id,
-        width: imageData.width,
-        height: imageData.height,
-        rgba: buffer,
-      },
-      [buffer],
-      45_000
-    );
-    if (response.type !== 'encode_ok') {
-      throw new Error('Phản hồi không hợp lệ khi phân tích ảnh');
-    }
+    imageBlob: Blob,
+    options?: EncodeSubjectOptions
+  ): Promise<SubjectMaskResult> {
+    this.emitProgress({
+      stage: 'encoding',
+      progress: null,
+      message: 'Đang tách chủ thể bằng AI…',
+    });
+
+    const response = await nc41ApiClient.encodeSubjectMask(imageBlob, {
+      restorePoints: options?.restorePoints,
+      useAutoMaskBase: options?.useAutoMaskBase ?? true,
+      preferWholeObject: options?.preferWholeObject ?? false,
+    });
+
+    const decoded = await decodeMaskPngBase64(response.maskPngBase64);
+    this.activeEmbeddingId = response.embeddingId;
+    this.lastEncodedBlob = imageBlob;
+
     return {
-      width: response.width,
-      height: response.height,
-      device: response.device,
-      encodeMs: response.encodeMs,
+      width: decoded.width,
+      height: decoded.height,
+      mask: decoded.mask,
+      score: Math.max(0, Math.min(1, response.score)),
+      bbox: response.bbox ?? decoded.bbox,
+      decodeMs: response.decodeMs || response.encodeMs,
+      pngBlob: decoded.pngBlob,
+      usedAutoMask: response.usedAutoMask,
     };
   }
 
   async decodePoints(
     points: SubjectPromptPoint[],
-    options?: { preferWholeObject?: boolean }
+    options?: DecodeSubjectOptions
   ): Promise<SubjectMaskResult> {
-    const id = this.nextId++;
-    const response = await this.send({
-      type: 'decode',
-      id,
-      points,
-      preferWholeObject: options?.preferWholeObject,
-    });
-    if (response.type !== 'decode_ok') {
-      throw new Error('Phản hồi không hợp lệ khi tách vật thể');
+    const fallbackBlob = options?.fallbackImageBlob ?? this.lastEncodedBlob;
+
+    if (!this.activeEmbeddingId) {
+      if (!fallbackBlob) {
+        throw new Error('Ảnh chưa được phân tích. Hãy thử lại.');
+      }
+      return this.encodeImage(fallbackBlob, {
+        restorePoints: points,
+        useAutoMaskBase: options?.useAutoMaskBase ?? false,
+        preferWholeObject: options?.preferWholeObject ?? false,
+      });
     }
-    return {
-      width: response.width,
-      height: response.height,
-      mask: new Uint8Array(response.mask),
-      score: response.score,
-      bbox: response.bbox,
-      decodeMs: response.decodeMs,
-    };
+
+    try {
+      const response = await nc41ApiClient.decodeSubjectMask({
+        embeddingId: this.activeEmbeddingId,
+        points,
+        preferWholeObject: options?.preferWholeObject ?? false,
+        useAutoMaskBase: options?.useAutoMaskBase ?? false,
+      });
+      const decoded = await decodeMaskPngBase64(response.maskPngBase64);
+      return {
+        width: decoded.width,
+        height: decoded.height,
+        mask: decoded.mask,
+        score: Math.max(0, Math.min(1, response.score)),
+        bbox: response.bbox ?? decoded.bbox,
+        decodeMs: response.decodeMs,
+        pngBlob: decoded.pngBlob,
+        usedAutoMask: response.usedAutoMask,
+      };
+    } catch (err) {
+      // Transparently re-encode if the Modal embedding TTL expired
+      if (err instanceof ApiError && err.status === 404 && fallbackBlob) {
+        this.activeEmbeddingId = null;
+        return this.encodeImage(fallbackBlob, {
+          restorePoints: points,
+          useAutoMaskBase: options?.useAutoMaskBase ?? false,
+          preferWholeObject: options?.preferWholeObject ?? false,
+        });
+      }
+      throw err;
+    }
   }
 
-  async clearEmbedding(): Promise<void> {
-    if (!this.worker) return;
-    const id = this.nextId++;
-    await this.send({ type: 'clear', id });
-  }
-
-  dispose(): void {
-    this.worker?.terminate();
-    this.worker = null;
-    for (const [, entry] of this.pending) {
-      entry.reject(new Error('Subject mask worker disposed'));
-    }
-    this.pending.clear();
+  clearEmbedding(): void {
+    this.activeEmbeddingId = null;
+    this.lastEncodedBlob = null;
   }
 }
 

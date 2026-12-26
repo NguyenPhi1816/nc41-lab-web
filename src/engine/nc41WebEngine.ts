@@ -8,6 +8,7 @@ import type {
 } from './nc41Engine.interface';
 import type { DecodedRawBuffer } from './rawDecoder.types';
 import { rawDecoderClient } from './rawDecoderClient';
+import type { SubjectMaskBuffer } from './subjectMask.types';
 import { WebGLFilmRenderer } from './webglFilmRenderer';
 import { exportJpegWithWebGL2 } from './webglOffscreenExporter';
 import {
@@ -26,6 +27,8 @@ class Nc41WebEngine implements INc41WebEngine {
   private activeDecoded: DecodedRawBuffer | null = null;
   private activeLut: ParsedCubeLut | null = null;
   private activeParams: FilmParams = { ...DEFAULT_FILM_PARAMS };
+  private activeSubjectMask: SubjectMaskBuffer | null = null;
+  private activeSubjectMaskPng: Blob | null = null;
 
   listOfficialLuts(): LutEntry[] {
     return getOfficialLutEntries();
@@ -39,6 +42,13 @@ class Nc41WebEngine implements INc41WebEngine {
     }
     if (this.activeLut) {
       this.renderer.setLut(this.activeLut);
+    }
+    if (this.activeSubjectMask) {
+      this.renderer.setSubjectMask(
+        this.activeSubjectMask.data,
+        this.activeSubjectMask.width,
+        this.activeSubjectMask.height
+      );
     }
     this.renderer.updateParams(this.activeParams);
   }
@@ -114,12 +124,35 @@ class Nc41WebEngine implements INc41WebEngine {
     return this.renderer?.captureDisplayImageData(maxEdge) ?? null;
   }
 
+  async captureEditorSubjectBlob(
+    maxEdge = 1024
+  ): Promise<{ blob: Blob; width: number; height: number } | null> {
+    return (await this.renderer?.captureCleanSubjectBlob(maxEdge)) ?? null;
+  }
+
   setEditorSubjectMask(
     mask: Uint8Array | null,
     width: number,
-    height: number
+    height: number,
+    pngBlob: Blob | null = null
   ): void {
-    this.renderer?.setSubjectMask(mask, width, height);
+    if (mask && width > 0 && height > 0 && mask.length >= width * height) {
+      this.activeSubjectMask = { data: mask, width, height };
+      this.activeSubjectMaskPng = pngBlob ?? null;
+      this.renderer?.setSubjectMask(mask, width, height);
+    } else {
+      this.activeSubjectMask = null;
+      this.activeSubjectMaskPng = null;
+      this.renderer?.setSubjectMask(null, 0, 0);
+    }
+  }
+
+  getEditorSubjectMask(): SubjectMaskBuffer | null {
+    return this.activeSubjectMask;
+  }
+
+  getEditorSubjectMaskPng(): Blob | null {
+    return this.activeSubjectMaskPng;
   }
 
   setEditorSubjectExposure(subjectEv: number, backgroundEv: number): void {
@@ -146,10 +179,15 @@ class Nc41WebEngine implements INc41WebEngine {
       ...options.params,
       inputIsSrgb: Boolean(decoded.info.isSrgbSource),
     };
+    const resolvedMask =
+      options.subjectMask !== undefined
+        ? options.subjectMask
+        : this.activeSubjectMask;
     return exportJpegWithWebGL2(decoded, lut, params, {
       quality: options.quality ?? 1,
       cropZoom: options.cropZoom,
       targetAspectRatio: options.targetAspectRatio,
+      subjectMask: resolvedMask,
       onTextureUploaded: () => {
         decoded = null;
         options.onProgress?.('encode', 0);
@@ -174,9 +212,14 @@ class Nc41WebEngine implements INc41WebEngine {
       ...options.params,
       inputIsSrgb: Boolean(decoded.info.isSrgbSource),
     };
+    const resolvedMask =
+      options.subjectMask !== undefined
+        ? options.subjectMask
+        : this.activeSubjectMask;
     return exportJpegWithWebGL2(decoded, lut, params, {
       quality: 0.85,
       maxEdge: options.maxEdge ?? 480,
+      subjectMask: resolvedMask,
     });
   }
 

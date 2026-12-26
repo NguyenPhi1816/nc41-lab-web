@@ -402,10 +402,11 @@ export interface FilmParams {
   showOriginal: boolean;
   // Stage 2: Independent Lightroom photo-editing adjustments
   lightroom: LightroomAdjustments;
-  // Stage 3: Subject / Background local exposure adjustments (mask recomputed client-side)
+  // Stage 3: Subject / Background local exposure adjustments
   subjectExposureEv?: number; // -2.0 .. +2.0 EV
   backgroundExposureEv?: number; // -2.0 .. +2.0 EV
   subjectPoints?: SavedSubjectPoint[];
+  subjectAutoMask?: boolean;
 }
 
 export const DEFAULT_FILM_PARAMS: FilmParams = {

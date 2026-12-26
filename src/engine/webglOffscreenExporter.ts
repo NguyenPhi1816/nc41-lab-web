@@ -1,6 +1,7 @@
 import type { ParsedCubeLut } from './cubeLutParser';
 import type { DecodedRawBuffer } from './rawDecoder.types';
 import { StreamingJpegEncoder } from './streamingJpegEncoder';
+import type { SubjectMaskBuffer } from './subjectMask.types';
 import {
   bindFilmParamsUniforms,
   computeFrameGeometry,
@@ -15,6 +16,8 @@ export interface OffscreenWebExportOptions {
   maxEdge?: number;
   cropZoom?: number;
   targetAspectRatio?: number;
+  /** Optional subject mask buffer [0..255] R8 aligned to the oriented/cropped frame */
+  subjectMask?: SubjectMaskBuffer | null;
   /** Called right after the source image is uploaded to GPU so callers can drop JS refs. */
   onTextureUploaded?: () => void;
   /** Called with normalized progress [0..1] while streaming JPEG strips. */
@@ -133,6 +136,7 @@ function disposeWebGLResources(
   resources: {
     imageTex?: WebGLTexture | null;
     lutTex?: WebGLTexture | null;
+    subjectMaskTex?: WebGLTexture | null;
     vao?: WebGLVertexArrayObject | null;
     vbo?: WebGLBuffer | null;
     program?: WebGLProgram | null;
@@ -140,6 +144,7 @@ function disposeWebGLResources(
 ): void {
   if (resources.imageTex) gl.deleteTexture(resources.imageTex);
   if (resources.lutTex) gl.deleteTexture(resources.lutTex);
+  if (resources.subjectMaskTex) gl.deleteTexture(resources.subjectMaskTex);
   if (resources.vao) gl.deleteVertexArray(resources.vao);
   if (resources.vbo) gl.deleteBuffer(resources.vbo);
   if (resources.program) gl.deleteProgram(resources.program);
@@ -222,6 +227,7 @@ export async function exportJpegWithWebGL2(
   const fitY = srcAspect > dstAspect ? 1 : dstAspect / srcAspect;
 
   let lutTex: WebGLTexture | null = null;
+  let subjectMaskTex: WebGLTexture | null = null;
 
   try {
     gl.bindTexture(gl.TEXTURE_2D, imageTex);
@@ -250,6 +256,55 @@ export async function exportJpegWithWebGL2(
       lutTex = uploadLut3DTexture(gl, null, lut);
     }
 
+    const maskOpt = options.subjectMask;
+    const hasSubjectMask = Boolean(
+      maskOpt &&
+        maskOpt.width > 0 &&
+        maskOpt.height > 0 &&
+        maskOpt.data.length >= maskOpt.width * maskOpt.height
+    );
+
+    subjectMaskTex = gl.createTexture();
+    if (subjectMaskTex) {
+      gl.bindTexture(gl.TEXTURE_2D, subjectMaskTex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      if (hasSubjectMask && maskOpt) {
+        const expectedLen = maskOpt.width * maskOpt.height;
+        const uploadData =
+          maskOpt.data.length === expectedLen
+            ? maskOpt.data
+            : maskOpt.data.subarray(0, expectedLen);
+        gl.texImage2D(
+          gl.TEXTURE_2D,
+          0,
+          gl.R8,
+          maskOpt.width,
+          maskOpt.height,
+          0,
+          gl.RED,
+          gl.UNSIGNED_BYTE,
+          uploadData
+        );
+      } else {
+        gl.texImage2D(
+          gl.TEXTURE_2D,
+          0,
+          gl.R8,
+          1,
+          1,
+          0,
+          gl.RED,
+          gl.UNSIGNED_BYTE,
+          new Uint8Array([0])
+        );
+      }
+      gl.bindTexture(gl.TEXTURE_2D, null);
+    }
+
     gl.useProgram(program);
     gl.bindVertexArray(vao);
 
@@ -260,6 +315,19 @@ export async function exportJpegWithWebGL2(
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_3D, lutTex);
     gl.uniform1i(uniforms.uLutTex, 1);
+
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, subjectMaskTex);
+    gl.uniform1i(uniforms.uSubjectMaskTex, 2);
+    gl.uniform1i(
+      uniforms.uHasSubjectMask,
+      hasSubjectMask && subjectMaskTex ? 1 : 0
+    );
+    gl.uniform1f(uniforms.uSubjectExposureEv, params.subjectExposureEv ?? 0);
+    gl.uniform1f(
+      uniforms.uBackgroundExposureEv,
+      params.backgroundExposureEv ?? 0
+    );
 
     gl.uniform2f(uniforms.uOffset, 0, 0);
     gl.uniform1i(uniforms.uFlipY, 0);
@@ -360,6 +428,13 @@ export async function exportJpegWithWebGL2(
     options.onProgress?.(1);
     return encoder.finish();
   } finally {
-    disposeWebGLResources(gl, canvas, { imageTex, lutTex, vao, vbo, program });
+    disposeWebGLResources(gl, canvas, {
+      imageTex,
+      lutTex,
+      subjectMaskTex,
+      vao,
+      vbo,
+      program,
+    });
   }
 }

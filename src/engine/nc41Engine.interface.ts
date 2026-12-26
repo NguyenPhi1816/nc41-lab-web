@@ -1,3 +1,4 @@
+import type { SubjectMaskBuffer } from './subjectMask.types';
 import type {
   CubeLutInfo,
   EditorViewport,
@@ -15,6 +16,8 @@ export interface WebExportOptions {
   quality?: number;
   cropZoom?: number;
   targetAspectRatio?: number;
+  /** Optional explicit mask buffer. Pass null to disable; omit to use active editor mask. */
+  subjectMask?: SubjectMaskBuffer | null;
   onProgress?: (stage: 'decode' | 'encode', ratio: number) => void;
 }
 
@@ -25,6 +28,8 @@ export interface WebThumbnailOptions {
   params?: Partial<FilmParams>;
   maxEdge?: number;
   halfSize?: boolean;
+  /** Optional explicit mask buffer. Pass null to disable; omit to use active editor mask. */
+  subjectMask?: SubjectMaskBuffer | null;
 }
 
 export interface WebImportProcessOptions {

@@ -54,6 +54,7 @@ import type {
 } from '@/engine/subjectMask.types';
 import { subjectMaskClient } from '@/engine/subjectMaskClient';
 import { mapCommunityRecipeToCustomRecipe } from '@/services/nc41ApiClient';
+import { webDarkroomStorage } from '@/storage/webDarkroomStorage';
 import { useDarkroomStore } from '@/store/useDarkroomStore';
 import type { ApiCommunityRecipe } from '@/types/api';
 import type { CustomRecipe } from '@/types/darkroom';
@@ -67,6 +68,11 @@ import {
   type LightroomAdjustments,
 } from '@/types/film';
 import { RAW_FILE_ACCEPT } from '@/utils/rawFiles';
+import {
+  computeMaskBbox,
+  computeSubjectGeometryKey,
+  subjectMaskStorageKey,
+} from '@/utils/subjectMaskCodec';
 
 interface EditorHistorySnapshot {
   filmStock: FilmStockId;
@@ -176,9 +182,11 @@ export function EditorPage() {
   const [subjectIsDecoding, setSubjectIsDecoding] = useState(false);
   const [subjectShowMask, setSubjectShowMask] = useState(true);
   const [subjectInvertMask, setSubjectInvertMask] = useState(false);
+  const [subjectUseAutoBase, setSubjectUseAutoBase] = useState(true);
   const [subjectImageRect, setSubjectImageRect] =
     useState<DisplayImageRect | null>(null);
   const autoScanPhotoKeyRef = useRef<string | null>(null);
+  const subjectGeometryKeyRef = useRef<string | null>(null);
 
   const [historyState, setHistoryState] = useState<{
     sessionId: string | null;
@@ -273,7 +281,7 @@ export function EditorPage() {
     }
   }, [activeTool, session.hasImage, session.zoomScale, setEditorViewport]);
 
-  // Listen to SlimSAM worker progress
+  // Listen to Modal vision client progress
   useEffect(() => {
     return subjectMaskClient.onProgress((ev) => {
       setSubjectStatus(ev.stage);
@@ -282,20 +290,90 @@ export function EditorPage() {
     });
   }, []);
 
-  // Reset subject detection mask state when active photo changes
+  // Warm up Modal GPU container when opening Subject tab
+  useEffect(() => {
+    if (activeTool === 'SUBJECT' && session.hasImage) {
+      subjectMaskClient.warmup();
+    }
+  }, [activeTool, session.hasImage]);
+
+  // Synchronize subject mask state when active photo changes (instant IndexedDB cache restore)
   useEffect(() => {
     autoScanPhotoKeyRef.current = null;
-    setSubjectStatus('idle');
-    setSubjectStatusMsg('Đang nhận diện chủ thể…');
-    setSubjectProgress(null);
-    setSubjectMask(null);
-    setSubjectPoints([]);
+    subjectMaskClient.clearEmbedding();
     setSubjectInvertMask(false);
-    setSubjectShowMask(true);
-    setSubjectImageRect(null);
-    nc41WebEngine.setEditorSubjectMask(null, 0, 0);
-    void subjectMaskClient.clearEmbedding();
+    setSubjectProgress(null);
+
+    if (!session.hasImage) {
+      subjectGeometryKeyRef.current = null;
+      setSubjectStatus('idle');
+      setSubjectStatusMsg('Đang nhận diện chủ thể…');
+      setSubjectMask(null);
+      setSubjectPoints([]);
+      setSubjectUseAutoBase(true);
+      setSubjectShowMask(true);
+      setSubjectImageRect(null);
+      nc41WebEngine.setEditorSubjectMask(null, 0, 0, null);
+      return;
+    }
+
+    const latestParams = useDarkroomStore.getState().activeEditorSession.params;
+    const restored = nc41WebEngine.getEditorSubjectMask();
+    subjectGeometryKeyRef.current = computeSubjectGeometryKey(latestParams);
+    setSubjectUseAutoBase(latestParams.subjectAutoMask !== false);
+
+    if (restored) {
+      setSubjectMask({
+        width: restored.width,
+        height: restored.height,
+        mask: restored.data,
+        score: 1,
+        bbox: computeMaskBbox(restored.data, restored.width, restored.height),
+        decodeMs: 0,
+        pngBlob: nc41WebEngine.getEditorSubjectMaskPng() ?? undefined,
+        usedAutoMask: latestParams.subjectAutoMask !== false,
+      });
+      setSubjectPoints(latestParams.subjectPoints ?? []);
+      setSubjectStatus('ready');
+      setSubjectProgress(100);
+      setSubjectShowMask(false);
+      setSubjectStatusMsg('Chạm thêm trên ảnh để tinh chỉnh vùng chọn');
+      setSubjectImageRect(nc41WebEngine.getEditorDisplayImageRect());
+      autoScanPhotoKeyRef.current = `${session.recentId ?? 'unsaved'}`;
+    } else {
+      setSubjectStatus('idle');
+      setSubjectStatusMsg('Đang nhận diện chủ thể…');
+      setSubjectMask(null);
+      setSubjectPoints([]);
+      setSubjectShowMask(true);
+      setSubjectImageRect(null);
+    }
   }, [session.recentId, session.hasImage]);
+
+  // Invalidate cached mask if crop/rotation/flip geometry changes
+  const currentSubjectGeometryKey = useMemo(
+    () => computeSubjectGeometryKey(session.params),
+    [session.params]
+  );
+
+  useEffect(() => {
+    if (!session.hasImage) return;
+    if (
+      subjectGeometryKeyRef.current !== null &&
+      subjectGeometryKeyRef.current !== currentSubjectGeometryKey
+    ) {
+      subjectGeometryKeyRef.current = currentSubjectGeometryKey;
+      if (subjectMask || nc41WebEngine.getEditorSubjectMask()) {
+        autoScanPhotoKeyRef.current = null;
+        subjectMaskClient.clearEmbedding();
+        setSubjectMask(null);
+        setSubjectPoints([]);
+        setSubjectStatus('idle');
+        setSubjectShowMask(true);
+        nc41WebEngine.setEditorSubjectMask(null, 0, 0, null);
+      }
+    }
+  }, [session.hasImage, currentSubjectGeometryKey, subjectMask]);
 
   // Sync displayed image rect when entering Subject tool or resizing
   useEffect(() => {
@@ -683,63 +761,80 @@ export function EditorPage() {
   const handleEncodeSubject = useCallback(
     async (options?: {
       restorePoints?: SubjectPromptPoint[];
+      useAutoMaskBase?: boolean;
       hideOverlayAfter?: boolean;
+      persistMaskCache?: boolean;
     }) => {
       if (!session.hasImage) return;
       try {
-        // Ensure full frame is captured at 1x zoom so the embedding covers the whole photo
+        // Ensure full frame is captured at 1x zoom
         if (useDarkroomStore.getState().activeEditorSession.zoomScale > 1.02) {
           setEditorViewport(1, 0, 0);
         }
         const rect = nc41WebEngine.getEditorDisplayImageRect();
-        const isMobileIos = /iP(hone|ad|od)/i.test(navigator.userAgent || '');
-        const imageData = nc41WebEngine.captureEditorDisplayImageData(
-          isMobileIos ? 640 : 1024
-        );
-        if (!rect || !imageData) {
+        const captured = await nc41WebEngine.captureEditorSubjectBlob(1024);
+        if (!captured) {
           setSubjectStatus('error');
-          setSubjectStatusMsg('Không thể chụp khung hình ảnh để phân tích.');
+          setSubjectStatusMsg('Không thể trích xuất khung hình để phân tích.');
           return;
         }
-        setSubjectImageRect(rect);
-        setSubjectPoints([]);
+        if (rect) {
+          setSubjectImageRect(rect);
+        }
+
+        const latestParams =
+          useDarkroomStore.getState().activeEditorSession.params;
+        const restorePts =
+          options?.restorePoints && options.restorePoints.length > 0
+            ? options.restorePoints
+            : undefined;
+        const useAutoBase = options?.useAutoMaskBase ?? true;
+
+        subjectGeometryKeyRef.current = computeSubjectGeometryKey(latestParams);
+        setSubjectPoints(restorePts ?? []);
+        setSubjectUseAutoBase(useAutoBase);
         setSubjectMask(null);
         setSubjectInvertMask(false);
         setSubjectShowMask(!options?.hideOverlayAfter);
-        setSubjectStatus('loading_model');
+        setSubjectStatus('encoding');
         setSubjectProgress(null);
-        setSubjectStatusMsg('Đang chuẩn bị công cụ chọn chủ thể…');
+        setSubjectStatusMsg('Đang tách chủ thể bằng AI…');
 
-        await subjectMaskClient.encodeImage(imageData);
+        const result = await subjectMaskClient.encodeImage(captured.blob, {
+          restorePoints: restorePts,
+          useAutoMaskBase: useAutoBase,
+          preferWholeObject: Boolean(restorePts && !useAutoBase),
+        });
 
-        const initialPoints: SubjectPromptPoint[] =
-          options?.restorePoints && options.restorePoints.length > 0
-            ? options.restorePoints
-            : [{ x: 0.5, y: 0.5, label: 1 }];
-        const isAutoDefault = !options?.restorePoints?.length;
+        setSubjectMask(result);
+        setSubjectPoints(restorePts ?? []);
+        nc41WebEngine.setEditorSubjectMask(
+          result.mask,
+          result.width,
+          result.height,
+          result.pngBlob ?? null
+        );
 
-        setSubjectStatusMsg('Đang tìm chủ thể trong ảnh…');
-        try {
-          const autoResult = await subjectMaskClient.decodePoints(
-            initialPoints,
-            { preferWholeObject: isAutoDefault }
+        const activeRecentId =
+          useDarkroomStore.getState().activeEditorSession.recentId;
+        if (options?.persistMaskCache && activeRecentId && result.pngBlob) {
+          await webDarkroomStorage.saveBinaryFile(
+            subjectMaskStorageKey(activeRecentId),
+            result.pngBlob
           );
-          setSubjectPoints(initialPoints);
-          setSubjectMask(autoResult);
-          nc41WebEngine.setEditorSubjectMask(
-            autoResult.mask,
-            autoResult.width,
-            autoResult.height
+        }
+
+        const paramsNow =
+          useDarkroomStore.getState().activeEditorSession.params;
+        if (paramsNow.subjectAutoMask !== useAutoBase && !options?.hideOverlayAfter) {
+          applyEditorParams(
+            {
+              ...paramsNow,
+              subjectAutoMask: useAutoBase,
+              subjectPoints: restorePts,
+            },
+            false
           );
-          if (isAutoDefault) {
-            const latest =
-              useDarkroomStore.getState().activeEditorSession.params;
-            applyEditorParams({ ...latest, subjectPoints: initialPoints }, false);
-          }
-        } catch {
-          setSubjectPoints([]);
-          setSubjectMask(null);
-          nc41WebEngine.setEditorSubjectMask(null, 0, 0);
         }
 
         setSubjectStatus('ready');
@@ -758,40 +853,50 @@ export function EditorPage() {
     [session.hasImage, setEditorViewport, applyEditorParams]
   );
 
-  // Auto-scan when opening the Subject tab, OR restore saved subject mask when reopening a photo
+  // Auto-scan when opening the Subject tab, OR restore missing cache mask when reopening a photo with saved edits
   useEffect(() => {
     if (!session.hasImage || subjectStatus !== 'idle') return;
+    if (nc41WebEngine.getEditorSubjectMask()) return;
+
     const savedPoints = session.params.subjectPoints;
+    const savedAutoBase = session.params.subjectAutoMask !== false;
     const hasSavedLocalExp =
       Math.abs(session.params.subjectExposureEv ?? 0) > 0.01 ||
       Math.abs(session.params.backgroundExposureEv ?? 0) > 0.01;
     const shouldRestore =
-      Boolean(savedPoints && savedPoints.length > 0) && hasSavedLocalExp;
+      hasSavedLocalExp &&
+      (savedAutoBase || Boolean(savedPoints && savedPoints.length > 0));
     if (activeTool !== 'SUBJECT' && !shouldRestore) return;
 
     const photoKey = `${session.recentId ?? 'unsaved'}`;
     if (autoScanPhotoKeyRef.current === photoKey) return;
     autoScanPhotoKeyRef.current = photoKey;
 
-    if (shouldRestore && savedPoints) {
-      // Delay briefly so the freshly attached WebGL2 canvas has rendered the decoded photo
+    if (shouldRestore) {
+      subjectMaskClient.warmup();
       const timer = window.setTimeout(() => {
         void handleEncodeSubject({
-          restorePoints: savedPoints,
+          restorePoints:
+            savedPoints && savedPoints.length > 0 ? savedPoints : undefined,
+          useAutoMaskBase: savedAutoBase,
           hideOverlayAfter: activeTool !== 'SUBJECT',
+          persistMaskCache: true,
         });
-      }, 150);
+      }, 120);
       return () => window.clearTimeout(timer);
     }
+
     void handleEncodeSubject({
       restorePoints:
         savedPoints && savedPoints.length > 0 ? savedPoints : undefined,
+      useAutoMaskBase: savedAutoBase,
     });
   }, [
     activeTool,
     session.hasImage,
     session.recentId,
     session.params.subjectPoints,
+    session.params.subjectAutoMask,
     session.params.subjectExposureEv,
     session.params.backgroundExposureEv,
     subjectStatus,
@@ -809,15 +914,33 @@ export function EditorPage() {
     setSubjectShowMask(true);
     setSubjectStatusMsg('Đang cập nhật vùng chọn…');
     try {
-      const result = await subjectMaskClient.decodePoints(nextPoints);
+      let fallbackBlob: Blob | null = null;
+      if (!subjectMaskClient.hasActiveEmbedding()) {
+        const captured = await nc41WebEngine.captureEditorSubjectBlob(1024);
+        fallbackBlob = captured?.blob ?? null;
+      }
+
+      const result = await subjectMaskClient.decodePoints(nextPoints, {
+        useAutoMaskBase: subjectUseAutoBase,
+        preferWholeObject: !subjectUseAutoBase && nextPoints.length === 1,
+        fallbackImageBlob: fallbackBlob,
+      });
       setSubjectMask(result);
       nc41WebEngine.setEditorSubjectMask(
         result.mask,
         result.width,
-        result.height
+        result.height,
+        result.pngBlob ?? null
       );
       const latest = useDarkroomStore.getState().activeEditorSession.params;
-      applyEditorParams({ ...latest, subjectPoints: nextPoints }, true);
+      applyEditorParams(
+        {
+          ...latest,
+          subjectPoints: nextPoints,
+          subjectAutoMask: subjectUseAutoBase,
+        },
+        true
+      );
       setSubjectStatusMsg(
         result.bbox
           ? 'Chạm thêm để chỉnh vùng chọn'
@@ -835,14 +958,17 @@ export function EditorPage() {
   const handleClearSubjectPoints = () => {
     setSubjectPoints([]);
     setSubjectMask(null);
+    setSubjectUseAutoBase(false);
+    setSubjectPointMode(1);
     setSubjectInvertMask(false);
     setSubjectShowMask(true);
-    nc41WebEngine.setEditorSubjectMask(null, 0, 0);
+    nc41WebEngine.setEditorSubjectMask(null, 0, 0, null);
     pushHistoryBeforeMutation();
     applyEditorParams(
       {
         ...session.params,
         subjectPoints: undefined,
+        subjectAutoMask: false,
       },
       true
     );
