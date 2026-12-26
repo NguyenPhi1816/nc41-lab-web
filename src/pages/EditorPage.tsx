@@ -1040,12 +1040,15 @@ export function EditorPage() {
         },
         true
       );
+      setSubjectStatus('ready');
+      setSubjectProgress(100);
       setSubjectStatusMsg(
         result.bbox
           ? 'Chạm thêm để chỉnh vùng chọn'
           : 'Thử chạm vào chỗ khác trên chủ thể'
       );
     } catch (err) {
+      setSubjectStatus('ready');
       setSubjectStatusMsg(
         err instanceof Error ? err.message : 'Chưa tách được vùng này'
       );

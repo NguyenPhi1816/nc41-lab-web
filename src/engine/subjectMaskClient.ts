@@ -14,6 +14,7 @@ export interface EncodeSubjectOptions {
   restorePoints?: SubjectPromptPoint[];
   useAutoMaskBase?: boolean;
   preferWholeObject?: boolean;
+  silentProgress?: boolean;
 }
 
 export interface DecodeSubjectOptions {
@@ -61,11 +62,13 @@ class SubjectMaskClient {
     imageBlob: Blob,
     options?: EncodeSubjectOptions
   ): Promise<SubjectMaskResult> {
-    this.emitProgress({
-      stage: 'encoding',
-      progress: null,
-      message: 'Đang tách chủ thể bằng AI…',
-    });
+    if (!options?.silentProgress) {
+      this.emitProgress({
+        stage: 'encoding',
+        progress: null,
+        message: 'Đang tách chủ thể bằng AI…',
+      });
+    }
 
     const response = await nc41ApiClient.encodeSubjectMask(imageBlob, {
       restorePoints: options?.restorePoints,
@@ -103,6 +106,7 @@ class SubjectMaskClient {
         restorePoints: points,
         useAutoMaskBase: options?.useAutoMaskBase ?? false,
         preferWholeObject: options?.preferWholeObject ?? false,
+        silentProgress: true,
       });
     }
 
@@ -132,6 +136,7 @@ class SubjectMaskClient {
           restorePoints: points,
           useAutoMaskBase: options?.useAutoMaskBase ?? false,
           preferWholeObject: options?.preferWholeObject ?? false,
+          silentProgress: true,
         });
       }
       throw err;
