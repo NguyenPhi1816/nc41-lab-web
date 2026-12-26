@@ -40,7 +40,10 @@ import {
 } from '@/components/editor/editorToolUtils';
 import { HistogramOverlay } from '@/components/editor/HistogramOverlay';
 import { ObjectRemovalOverlay } from '@/components/editor/ObjectRemovalOverlay';
-import { ObjectRemovalPanel } from '@/components/editor/ObjectRemovalPanel';
+import {
+  ObjectRemovalPanel,
+  type RemovalShapeTool,
+} from '@/components/editor/ObjectRemovalPanel';
 import {
   SubjectMaskOverlay,
   type DisplayImageRect,
@@ -49,7 +52,10 @@ import {
   SubjectMaskPanel,
   type SubjectPanelStatus,
 } from '@/components/editor/SubjectMaskPanel';
-import { runObjectInpaint } from '@/engine/inpaintClient';
+import {
+  runObjectInpaint,
+  warmupGenerativeInpaint,
+} from '@/engine/inpaintClient';
 import { nc41WebEngine } from '@/engine/nc41WebEngine';
 import type {
   RetouchLayerBuffer,
@@ -81,6 +87,7 @@ import { compositeRetouchPatches } from '@/utils/retouchLayerCodec';
 import {
   frameUvToSourceUv,
   renderStrokesToMaskPngBlob,
+  sourceUvToFrameUv,
   type RemovalStroke,
 } from '@/utils/retouchMaskGeometry';
 import {
@@ -205,8 +212,21 @@ export function EditorPage() {
   const subjectGeometryKeyRef = useRef<string | null>(null);
 
   // Layer 2 Object Removal (Retouch) state — stored in uncropped srcUv space
+  const [removalMode, setRemovalMode] = useState<'fast' | 'generative'>(
+    'generative'
+  );
+  const [removalShapeTool, setRemovalShapeTool] =
+    useState<RemovalShapeTool>('polygon');
+  const [removalPrompt, setRemovalPrompt] = useState('');
   const [removalBrushSize, setRemovalBrushSize] = useState(40);
   const [removalStrokes, setRemovalStrokes] = useState<RemovalStroke[]>([]);
+  const [draftPolygonPoints, setDraftPolygonPoints] = useState<
+    Array<{ x: number; y: number }>
+  >([]);
+  const [polygonHoverPoint, setPolygonHoverPoint] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
   const [removalBaseLayer, setRemovalBaseLayer] =
     useState<RetouchLayerBuffer | null>(null);
   const [removalPatches, setRemovalPatches] = useState<RetouchPatch[]>([]);
@@ -218,6 +238,7 @@ export function EditorPage() {
     'Tô lên vật thể rác cần xóa'
   );
   const isDrawingRemovalRef = useRef(false);
+  const fluxWarmupAtRef = useRef<number>(0);
 
   const [historyState, setHistoryState] = useState<{
     sessionId: string | null;
@@ -322,22 +343,38 @@ export function EditorPage() {
   }, []);
 
   // Warm up Modal GPU container when opening Subject or Remove tab
+  // Subject tab only ever warms up the T4 service; FLUX.1 Fill (L40S) only
+  // wakes up when the user is on the Remove tab in generative mode.
   useEffect(() => {
-    if (
-      (activeTool === 'SUBJECT' || activeTool === 'REMOVE') &&
-      session.hasImage
-    ) {
+    if (!session.hasImage) return;
+    if (activeTool === 'SUBJECT') {
       subjectMaskClient.warmup();
+      return;
     }
-  }, [activeTool, session.hasImage]);
+    if (activeTool === 'REMOVE') {
+      if (removalMode === 'generative') {
+        const now = Date.now();
+        if (now - fluxWarmupAtRef.current > 60_000) {
+          fluxWarmupAtRef.current = now;
+          void warmupGenerativeInpaint().catch(() => {
+            fluxWarmupAtRef.current = 0;
+          });
+        }
+      } else {
+        subjectMaskClient.warmup();
+      }
+    }
+  }, [activeTool, removalMode, session.hasImage]);
 
   // Synchronize Layer 2 retouch state when active photo changes
   useEffect(() => {
     setRemovalStrokes([]);
+    setDraftPolygonPoints([]);
+    setPolygonHoverPoint(null);
     setRemovalPatches([]);
     setRemovalRedoPatches([]);
     setRemovalIsProcessing(false);
-    setRemovalStatusMsg('Tô lên vật thể rác cần xóa');
+    setRemovalStatusMsg('Chạm các điểm bao quanh hoặc tô vùng cần xóa');
     if (!session.hasImage) {
       setRemovalBaseLayer(null);
       nc41WebEngine.setEditorRetouchLayer(null, null);
@@ -1136,12 +1173,42 @@ export function EditorPage() {
     [removalBrushSize]
   );
 
+  const handleClosePolygonDraft = useCallback(() => {
+    setDraftPolygonPoints((prev) => {
+      if (prev.length < 3) return prev;
+      setRemovalStrokes((s) => [
+        ...s,
+        { kind: 'polygon', points: prev, radiusNorm: 0 },
+      ]);
+      setRemovalStatusMsg('Đã khép vùng đa giác · Bấm Xóa vật thể');
+      return [];
+    });
+    setPolygonHoverPoint(null);
+  }, []);
+
   const handleApplyRemoval = async () => {
-    if (!session.hasImage || removalStrokes.length === 0 || removalIsProcessing) {
+    const strokesToApply: RemovalStroke[] =
+      draftPolygonPoints.length >= 3
+        ? [
+            ...removalStrokes,
+            { kind: 'polygon', points: draftPolygonPoints, radiusNorm: 0 },
+          ]
+        : removalStrokes;
+
+    if (!session.hasImage || strokesToApply.length === 0 || removalIsProcessing) {
       return;
     }
+    if (draftPolygonPoints.length >= 3) {
+      setRemovalStrokes(strokesToApply);
+      setDraftPolygonPoints([]);
+      setPolygonHoverPoint(null);
+    }
     setRemovalIsProcessing(true);
-    setRemovalStatusMsg('Đang xóa và tái tạo vùng ảnh…');
+    setRemovalStatusMsg(
+      removalMode === 'generative'
+        ? 'Đang tái tạo bằng FLUX.1 Fill… (lần đầu có thể chờ 30–60s)'
+        : 'Đang xóa và tái tạo vùng ảnh…'
+    );
     try {
       const captured = await nc41WebEngine.captureEditorCleanSourceBlob(
         1536,
@@ -1151,20 +1218,25 @@ export function EditorPage() {
         throw new Error('Không thể trích xuất ảnh gốc sạch để xử lý.');
       }
       const maskBlob = await renderStrokesToMaskPngBlob(
-        removalStrokes,
+        strokesToApply,
         captured.width,
         captured.height
       );
       if (!maskBlob) {
-        throw new Error('Vùng tô chưa hợp lệ, hãy thử tô lại.');
+        throw new Error('Vùng chọn chưa hợp lệ, hãy thử vẽ lại.');
       }
 
+      const trimmedPrompt = removalPrompt.trim();
       const { patch, inpaintMs } = await runObjectInpaint(
         captured.blob,
         maskBlob,
         {
-          dilatePx: 6,
+          mode: removalMode,
+          dilatePx: removalMode === 'generative' ? 10 : 6,
           featherPx: 8,
+          ...(removalMode === 'generative' && trimmedPrompt
+            ? { prompt: trimmedPrompt }
+            : {}),
         }
       );
 
@@ -1172,9 +1244,11 @@ export function EditorPage() {
       setRemovalPatches(nextPatches);
       setRemovalRedoPatches([]);
       setRemovalStrokes([]);
+      setDraftPolygonPoints([]);
+      setPolygonHoverPoint(null);
       applyRetouchStack(removalBaseLayer, nextPatches);
       setRemovalStatusMsg(
-        `Đã xóa xong (${Math.round(inpaintMs)}ms) · Tô tiếp để xóa thêm`
+        `Đã xóa xong (${Math.round(inpaintMs)}ms) · Chọn tiếp để xóa thêm`
       );
     } catch (err) {
       setRemovalStatusMsg(
@@ -1210,6 +1284,8 @@ export function EditorPage() {
   const handleClearAllRemovalPatches = () => {
     if (removalIsProcessing) return;
     setRemovalStrokes([]);
+    setDraftPolygonPoints([]);
+    setPolygonHoverPoint(null);
     setRemovalBaseLayer(null);
     setRemovalPatches([]);
     setRemovalRedoPatches([]);
@@ -1260,18 +1336,18 @@ export function EditorPage() {
 
     if (pointersRef.current.size === 1 && isRemoveMode) {
       clearLongPressTimer();
-      if (!removalIsProcessing) {
+      if (!removalIsProcessing && removalShapeTool === 'brush') {
         const hit = clientPointToSourceUv(e.clientX, e.clientY);
         if (hit) {
           isDrawingRemovalRef.current = true;
           setSubjectImageRect(hit.rect);
           setRemovalStrokes((prev) => [
             ...prev,
-            { points: [hit.point], radiusNorm: hit.radiusNorm },
+            { kind: 'brush', points: [hit.point], radiusNorm: hit.radiusNorm },
           ]);
         }
+        return;
       }
-      return;
     }
 
     if (pointersRef.current.size === 1) {
@@ -1321,7 +1397,10 @@ export function EditorPage() {
       g.pinching = false;
 
       clearLongPressTimer();
-      if (!isSubjectSelectReady) {
+      if (
+        !isSubjectSelectReady &&
+        !(isRemoveMode && removalShapeTool === 'polygon')
+      ) {
         longPressTimerRef.current = window.setTimeout(() => {
           if (!g.moved && pointersRef.current.size === 1) {
             g.holdingCompare = true;
@@ -1355,7 +1434,19 @@ export function EditorPage() {
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!session.hasImage || !pointersRef.current.has(e.pointerId)) return;
+    if (!session.hasImage) return;
+    if (!pointersRef.current.has(e.pointerId)) {
+      if (
+        activeTool === 'REMOVE' &&
+        removalShapeTool === 'polygon' &&
+        draftPolygonPoints.length > 0 &&
+        !removalIsProcessing
+      ) {
+        const hit = clientPointToSourceUv(e.clientX, e.clientY);
+        setPolygonHoverPoint(hit ? hit.point : null);
+      }
+      return;
+    }
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     const g = gestureRef.current;
@@ -1363,6 +1454,7 @@ export function EditorPage() {
 
     if (
       activeTool === 'REMOVE' &&
+      removalShapeTool === 'brush' &&
       pointersRef.current.size === 1 &&
       isDrawingRemovalRef.current &&
       !removalIsProcessing
@@ -1465,6 +1557,55 @@ export function EditorPage() {
       if (session.hasImage && g.viewportChanged) {
         g.viewportChanged = false;
         setEditorViewport(g.liveZoom, g.livePanX, g.livePanY);
+      }
+
+      if (
+        wasTap &&
+        activeTool === 'REMOVE' &&
+        removalShapeTool === 'polygon' &&
+        !removalIsProcessing
+      ) {
+        const hit = clientPointToSourceUv(e.clientX, e.clientY);
+        if (hit) {
+          setSubjectImageRect(hit.rect);
+          const container = containerRef.current;
+          const geom = computeFrameGeometry(
+            session.imageWidth,
+            session.imageHeight,
+            params,
+            false
+          );
+          const flipH = Boolean(lr.flipH);
+          const flipV = Boolean(lr.flipV);
+
+          // Close polygon if user taps near the first vertex (with >= 3 vertices)
+          if (draftPolygonPoints.length >= 3 && container) {
+            const firstFrame = sourceUvToFrameUv(
+              draftPolygonPoints[0].x,
+              draftPolygonPoints[0].y,
+              geom,
+              flipH,
+              flipV
+            );
+            const bounds = container.getBoundingClientRect();
+            const firstClientX =
+              bounds.left +
+              (hit.rect.x + firstFrame.x * hit.rect.w) * bounds.width;
+            const firstClientY =
+              bounds.top +
+              (hit.rect.y + firstFrame.y * hit.rect.h) * bounds.height;
+            if (
+              Math.hypot(e.clientX - firstClientX, e.clientY - firstClientY) <=
+              22
+            ) {
+              handleClosePolygonDraft();
+              return;
+            }
+          }
+
+          setDraftPolygonPoints((prev) => [...prev, hit.point]);
+        }
+        return;
       }
 
       if (
@@ -1753,7 +1894,7 @@ export function EditorPage() {
           />
         )}
 
-        {/* Interactive Object Removal Brush Overlay (Remove mode only) */}
+        {/* Interactive Object Removal Overlay (Brush + Polygon Lasso) */}
         {session.hasImage && activeTool === 'REMOVE' && (
           <ObjectRemovalOverlay
             containerWidth={containerSize.width}
@@ -1763,6 +1904,10 @@ export function EditorPage() {
             imageRect={subjectImageRect}
             params={params}
             strokes={removalStrokes}
+            draftPolygonPoints={draftPolygonPoints}
+            hoverPoint={
+              removalShapeTool === 'polygon' ? polygonHoverPoint : null
+            }
           />
         )}
 
@@ -1956,8 +2101,12 @@ export function EditorPage() {
             ) : activeTool === 'REMOVE' ? (
               <ObjectRemovalPanel
                 hasImage={session.hasImage}
+                mode={removalMode}
+                shapeTool={removalShapeTool}
+                prompt={removalPrompt}
                 brushSize={removalBrushSize}
                 pendingStrokesCount={removalStrokes.length}
+                draftPolygonPointsCount={draftPolygonPoints.length}
                 appliedCount={
                   removalPatches.length + (removalBaseLayer ? 1 : 0)
                 }
@@ -1965,11 +2114,27 @@ export function EditorPage() {
                 canRedoPatch={removalRedoPatches.length > 0}
                 isProcessing={removalIsProcessing}
                 statusMessage={removalStatusMsg}
+                onModeChange={setRemovalMode}
+                onShapeToolChange={(tool) => {
+                  setRemovalShapeTool(tool);
+                  setPolygonHoverPoint(null);
+                }}
+                onPromptChange={setRemovalPrompt}
                 onBrushSizeChange={setRemovalBrushSize}
+                onClosePolygon={handleClosePolygonDraft}
+                onUndoDraftPoint={() =>
+                  setDraftPolygonPoints((prev) => prev.slice(0, -1))
+                }
                 onApplyRemoval={() => void handleApplyRemoval()}
                 onClearStrokes={() => {
                   setRemovalStrokes([]);
-                  setRemovalStatusMsg('Tô lên vật thể rác cần xóa');
+                  setDraftPolygonPoints([]);
+                  setPolygonHoverPoint(null);
+                  setRemovalStatusMsg(
+                    removalShapeTool === 'polygon'
+                      ? 'Chạm các điểm bao quanh vật thể'
+                      : 'Tô lên vật thể rác cần xóa'
+                  );
                 }}
                 onUndoPatch={handleUndoRemovalPatch}
                 onRedoPatch={handleRedoRemovalPatch}

@@ -19,6 +19,8 @@ interface ObjectRemovalOverlayProps {
   imageRect: DisplayImageRect | null;
   params: FilmParams;
   strokes: RemovalStroke[];
+  draftPolygonPoints?: Array<{ x: number; y: number }>;
+  hoverPoint?: { x: number; y: number } | null;
 }
 
 export function ObjectRemovalOverlay({
@@ -29,6 +31,8 @@ export function ObjectRemovalOverlay({
   imageRect,
   params,
   strokes,
+  draftPolygonPoints = [],
+  hoverPoint = null,
 }: ObjectRemovalOverlayProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -52,7 +56,7 @@ export function ObjectRemovalOverlay({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
 
-    if (strokes.length === 0) return;
+    if (strokes.length === 0 && draftPolygonPoints.length === 0) return;
 
     const geom = computeFrameGeometry(imageWidth, imageHeight, params, false);
     const lr = params.lightroom ?? createDefaultLightroomAdjustments();
@@ -62,52 +66,116 @@ export function ObjectRemovalOverlay({
     const frameScale =
       geom.effWidth > 0 ? width / Math.max(1, geom.effWidth) : 1;
 
-    ctx.strokeStyle = 'rgba(244, 63, 94, 0.55)';
-    ctx.fillStyle = 'rgba(244, 63, 94, 0.55)';
+    const project = (pt: { x: number; y: number }) => {
+      const mapped = sourceUvToFrameUv(pt.x, pt.y, geom, flipH, flipV);
+      return { x: mapped.x * width, y: mapped.y * height };
+    };
+
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
     for (const stroke of strokes) {
       if (stroke.points.length === 0) continue;
+
+      if (stroke.kind === 'polygon' && stroke.points.length >= 3) {
+        ctx.save();
+        ctx.beginPath();
+        const first = project(stroke.points[0]);
+        ctx.moveTo(first.x, first.y);
+        for (let i = 1; i < stroke.points.length; i++) {
+          const p = project(stroke.points[i]);
+          ctx.lineTo(p.x, p.y);
+        }
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(244, 63, 94, 0.42)';
+        ctx.fill();
+        ctx.setLineDash([5, 4]);
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+        ctx.stroke();
+        ctx.restore();
+        continue;
+      }
+
+      ctx.strokeStyle = 'rgba(244, 63, 94, 0.55)';
+      ctx.fillStyle = 'rgba(244, 63, 94, 0.55)';
       const radiusPx = Math.max(
         3,
         stroke.radiusNorm * srcLongest * Math.max(frameScale, 0.01)
       );
 
       if (stroke.points.length === 1) {
-        const mapped = sourceUvToFrameUv(
-          stroke.points[0].x,
-          stroke.points[0].y,
-          geom,
-          flipH,
-          flipV
-        );
+        const p = project(stroke.points[0]);
         ctx.beginPath();
-        ctx.arc(mapped.x * width, mapped.y * height, radiusPx, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, radiusPx, 0, Math.PI * 2);
         ctx.fill();
       } else {
         ctx.lineWidth = radiusPx * 2;
         ctx.beginPath();
-        const first = sourceUvToFrameUv(
-          stroke.points[0].x,
-          stroke.points[0].y,
-          geom,
-          flipH,
-          flipV
-        );
-        ctx.moveTo(first.x * width, first.y * height);
+        const first = project(stroke.points[0]);
+        ctx.moveTo(first.x, first.y);
         for (let i = 1; i < stroke.points.length; i++) {
-          const mapped = sourceUvToFrameUv(
-            stroke.points[i].x,
-            stroke.points[i].y,
-            geom,
-            flipH,
-            flipV
-          );
-          ctx.lineTo(mapped.x * width, mapped.y * height);
+          const p = project(stroke.points[i]);
+          ctx.lineTo(p.x, p.y);
         }
         ctx.stroke();
       }
+    }
+
+    // Draw active polygonal lasso draft
+    if (draftPolygonPoints.length > 0) {
+      const projected = draftPolygonPoints.map(project);
+      const previewEnd = hoverPoint ? project(hoverPoint) : null;
+
+      ctx.save();
+      if (projected.length >= 3) {
+        ctx.beginPath();
+        ctx.moveTo(projected[0].x, projected[0].y);
+        for (let i = 1; i < projected.length; i++) {
+          ctx.lineTo(projected[i].x, projected[i].y);
+        }
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(244, 63, 94, 0.22)';
+        ctx.fill();
+      }
+
+      // Main polyline
+      ctx.beginPath();
+      ctx.moveTo(projected[0].x, projected[0].y);
+      for (let i = 1; i < projected.length; i++) {
+        ctx.lineTo(projected[i].x, projected[i].y);
+      }
+      ctx.setLineDash([5, 4]);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+      ctx.stroke();
+
+      // Rubber-band line to cursor
+      if (previewEnd) {
+        const last = projected[projected.length - 1];
+        ctx.beginPath();
+        ctx.moveTo(last.x, last.y);
+        ctx.lineTo(previewEnd.x, previewEnd.y);
+        ctx.setLineDash([3, 4]);
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+        ctx.stroke();
+      }
+
+      // Vertex handles (highlight first point when polygon can be closed)
+      ctx.setLineDash([]);
+      for (let i = 0; i < projected.length; i++) {
+        const p = projected[i];
+        const isFirstClosable = i === 0 && projected.length >= 3;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, isFirstClosable ? 6 : 4, 0, Math.PI * 2);
+        ctx.fillStyle = isFirstClosable ? '#F43F5E' : '#FFFFFF';
+        ctx.fill();
+        ctx.lineWidth = isFirstClosable ? 2 : 1.5;
+        ctx.strokeStyle = isFirstClosable ? '#FFFFFF' : '#F43F5E';
+        ctx.stroke();
+      }
+      ctx.restore();
     }
   }, [
     containerWidth,
@@ -117,6 +185,8 @@ export function ObjectRemovalOverlay({
     imageRect,
     params,
     strokes,
+    draftPolygonPoints,
+    hoverPoint,
   ]);
 
   if (

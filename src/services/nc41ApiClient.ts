@@ -1884,6 +1884,14 @@ export const nc41ApiClient = {
     });
   },
 
+  async warmupFluxFill(signal?: AbortSignal): Promise<VisionWarmupResponse> {
+    return apiRequest<VisionWarmupResponse>('/vision/inpaint/warmup', {
+      method: 'POST',
+      auth: false,
+      signal,
+    });
+  },
+
   async encodeSubjectMask(
     fileBlob: Blob,
     options?: VisionEncodeOptions,

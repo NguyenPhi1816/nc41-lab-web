@@ -512,9 +512,13 @@ export interface VisionDecodeResponse {
   usedAutoMask: boolean;
 }
 
+export type VisionInpaintMode = 'fast' | 'generative';
+
 export interface VisionInpaintOptions {
+  mode?: VisionInpaintMode;
   dilatePx?: number;
   featherPx?: number;
+  prompt?: string;
 }
 
 export interface VisionInpaintResponse {

@@ -1,9 +1,11 @@
 import type { ComputedFrameGeometry } from '@/engine/webglFilmRenderer';
 
 export interface RemovalStroke {
+  /** 'brush' draws thick rounded strokes; 'polygon' fills a closed polygonal lasso shape. */
+  kind?: 'brush' | 'polygon';
   /** Points normalized to uncropped, unrotated source image UV [0..1]. */
   points: Array<{ x: number; y: number }>;
-  /** Brush radius normalized to the source image's longest edge. */
+  /** Brush radius normalized to the source image's longest edge (0 for polygons). */
   radiusNorm: number;
 }
 
@@ -128,6 +130,23 @@ export async function renderStrokesToMaskPngBlob(
     const longest = Math.max(width, height);
     for (const stroke of strokes) {
       if (stroke.points.length === 0) continue;
+      if (stroke.kind === 'polygon' && stroke.points.length >= 3) {
+        ctx.beginPath();
+        ctx.moveTo(
+          stroke.points[0].x * width,
+          stroke.points[0].y * height
+        );
+        for (let i = 1; i < stroke.points.length; i++) {
+          ctx.lineTo(
+            stroke.points[i].x * width,
+            stroke.points[i].y * height
+          );
+        }
+        ctx.closePath();
+        ctx.fill();
+        continue;
+      }
+
       const radiusPx = Math.max(2, stroke.radiusNorm * longest);
       if (stroke.points.length === 1) {
         const pt = stroke.points[0];
