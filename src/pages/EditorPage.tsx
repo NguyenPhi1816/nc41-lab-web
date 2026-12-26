@@ -1401,11 +1401,12 @@ export function EditorPage() {
       {/* 2. Uncluttered Photo Canvas */}
       <div
         ref={containerRef}
+        onContextMenu={(e) => e.preventDefault()}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUpOrCancel}
         onPointerCancel={onPointerUpOrCancel}
-        className={`relative min-h-0 flex-1 touch-none overflow-hidden bg-black ${
+        className={`relative min-h-0 flex-1 touch-none select-none overflow-hidden bg-black ${
           session.hasImage && activeTool !== 'CROP' && session.zoomScale > 1.02
             ? 'cursor-grab active:cursor-grabbing'
             : session.hasImage &&

@@ -24,6 +24,27 @@
     font-family: var(--font-ui);
     overscroll-behavior: none;
     -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  /* Keep text selection enabled inside editable inputs */
+  input,
+  textarea,
+  [contenteditable]:not([contenteditable="false"]) {
+    -webkit-touch-callout: default;
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
+  /* Prevent dragging and long-press callouts on images and canvas */
+  img,
+  canvas {
+    -webkit-user-drag: none;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
   }
 
   /* Minimal mobile-style overlay scrollbars across the entire app */
