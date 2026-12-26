@@ -3,6 +3,7 @@ import {
   Check,
   Crop,
   Download,
+  Eraser,
   FolderOpen,
   HardDrive,
   ImagePlus,
@@ -38,6 +39,8 @@ import {
   type EditorToolTab,
 } from '@/components/editor/editorToolUtils';
 import { HistogramOverlay } from '@/components/editor/HistogramOverlay';
+import { ObjectRemovalOverlay } from '@/components/editor/ObjectRemovalOverlay';
+import { ObjectRemovalPanel } from '@/components/editor/ObjectRemovalPanel';
 import {
   SubjectMaskOverlay,
   type DisplayImageRect,
@@ -46,13 +49,19 @@ import {
   SubjectMaskPanel,
   type SubjectPanelStatus,
 } from '@/components/editor/SubjectMaskPanel';
+import { runObjectInpaint } from '@/engine/inpaintClient';
 import { nc41WebEngine } from '@/engine/nc41WebEngine';
+import type {
+  RetouchLayerBuffer,
+  RetouchPatch,
+} from '@/engine/retouchLayer.types';
 import type {
   SubjectMaskResult,
   SubjectPointLabel,
   SubjectPromptPoint,
 } from '@/engine/subjectMask.types';
 import { subjectMaskClient } from '@/engine/subjectMaskClient';
+import { computeFrameGeometry } from '@/engine/webglFilmRenderer';
 import { mapCommunityRecipeToCustomRecipe } from '@/services/nc41ApiClient';
 import { webDarkroomStorage } from '@/storage/webDarkroomStorage';
 import { useDarkroomStore } from '@/store/useDarkroomStore';
@@ -68,6 +77,12 @@ import {
   type LightroomAdjustments,
 } from '@/types/film';
 import { RAW_FILE_ACCEPT } from '@/utils/rawFiles';
+import { compositeRetouchPatches } from '@/utils/retouchLayerCodec';
+import {
+  frameUvToSourceUv,
+  renderStrokesToMaskPngBlob,
+  type RemovalStroke,
+} from '@/utils/retouchMaskGeometry';
 import {
   computeMaskBbox,
   computeSubjectGeometryKey,
@@ -95,6 +110,7 @@ const TOOL_DOCK_ITEMS: {
   { id: 'EFFECTS', label: 'Hiệu ứng', panelTitle: 'Hiệu ứng', icon: Sparkles },
   { id: 'DETAIL', label: 'Chi tiết', panelTitle: 'Chi tiết', icon: Triangle },
   { id: 'SUBJECT', label: 'Chủ thể', panelTitle: 'Chủ thể', icon: Scan },
+  { id: 'REMOVE', label: 'Xóa', panelTitle: 'Xóa vật thể', icon: Eraser },
   { id: 'CROP', label: 'Cắt', panelTitle: 'Cắt & Xoay', icon: Crop },
 ];
 
@@ -187,6 +203,21 @@ export function EditorPage() {
     useState<DisplayImageRect | null>(null);
   const autoScanPhotoKeyRef = useRef<string | null>(null);
   const subjectGeometryKeyRef = useRef<string | null>(null);
+
+  // Layer 2 Object Removal (Retouch) state — stored in uncropped srcUv space
+  const [removalBrushSize, setRemovalBrushSize] = useState(40);
+  const [removalStrokes, setRemovalStrokes] = useState<RemovalStroke[]>([]);
+  const [removalBaseLayer, setRemovalBaseLayer] =
+    useState<RetouchLayerBuffer | null>(null);
+  const [removalPatches, setRemovalPatches] = useState<RetouchPatch[]>([]);
+  const [removalRedoPatches, setRemovalRedoPatches] = useState<RetouchPatch[]>(
+    []
+  );
+  const [removalIsProcessing, setRemovalIsProcessing] = useState(false);
+  const [removalStatusMsg, setRemovalStatusMsg] = useState(
+    'Tô lên vật thể rác cần xóa'
+  );
+  const isDrawingRemovalRef = useRef(false);
 
   const [historyState, setHistoryState] = useState<{
     sessionId: string | null;
@@ -290,12 +321,30 @@ export function EditorPage() {
     });
   }, []);
 
-  // Warm up Modal GPU container when opening Subject tab
+  // Warm up Modal GPU container when opening Subject or Remove tab
   useEffect(() => {
-    if (activeTool === 'SUBJECT' && session.hasImage) {
+    if (
+      (activeTool === 'SUBJECT' || activeTool === 'REMOVE') &&
+      session.hasImage
+    ) {
       subjectMaskClient.warmup();
     }
   }, [activeTool, session.hasImage]);
+
+  // Synchronize Layer 2 retouch state when active photo changes
+  useEffect(() => {
+    setRemovalStrokes([]);
+    setRemovalPatches([]);
+    setRemovalRedoPatches([]);
+    setRemovalIsProcessing(false);
+    setRemovalStatusMsg('Tô lên vật thể rác cần xóa');
+    if (!session.hasImage) {
+      setRemovalBaseLayer(null);
+      nc41WebEngine.setEditorRetouchLayer(null, null);
+      return;
+    }
+    setRemovalBaseLayer(nc41WebEngine.getEditorRetouchLayer());
+  }, [session.recentId, session.hasImage]);
 
   // Synchronize subject mask state when active photo changes (instant IndexedDB cache restore)
   useEffect(() => {
@@ -375,9 +424,14 @@ export function EditorPage() {
     }
   }, [session.hasImage, currentSubjectGeometryKey, subjectMask]);
 
-  // Sync displayed image rect when entering Subject tool or resizing
+  // Sync displayed image rect when entering Subject/Remove tool or resizing
   useEffect(() => {
-    if (activeTool !== 'SUBJECT' || !session.hasImage) return;
+    if (
+      (activeTool !== 'SUBJECT' && activeTool !== 'REMOVE') ||
+      !session.hasImage
+    ) {
+      return;
+    }
     const raf = window.requestAnimationFrame(() => {
       setSubjectImageRect(nc41WebEngine.getEditorDisplayImageRect());
     });
@@ -736,11 +790,19 @@ export function EditorPage() {
   const handleResetAll = () => {
     pushHistoryBeforeMutation();
     setActiveCommunityRecipe(null);
+    setRemovalStrokes([]);
+    setRemovalBaseLayer(null);
+    setRemovalPatches([]);
+    setRemovalRedoPatches([]);
     resetEditorParams();
   };
 
   const handleResetActiveTool = () => {
     if (!activeTool || activeTool === 'PRESETS') {
+      return;
+    }
+    if (activeTool === 'REMOVE') {
+      handleClearAllRemovalPatches();
       return;
     }
     if (activeTool === 'SUBJECT') {
@@ -999,6 +1061,165 @@ export function EditorPage() {
     applyEditorParams({ ...session.params, backgroundExposureEv: ev }, true);
   };
 
+  const markEditorUnsaved = useCallback(() => {
+    useDarkroomStore.setState((s) => ({
+      activeEditorSession: {
+        ...s.activeEditorSession,
+        hasUnsavedThumbChanges: true,
+      },
+    }));
+  }, []);
+
+  const applyRetouchStack = useCallback(
+    (base: RetouchLayerBuffer | null, patches: RetouchPatch[]) => {
+      const composited = compositeRetouchPatches(patches, base);
+      nc41WebEngine.setEditorRetouchLayer(composited, null);
+      // Force SAM 2.1 to re-encode against cleaned Layer 2 if user switches back to Subject
+      subjectMaskClient.clearEmbedding();
+      autoScanPhotoKeyRef.current = null;
+      markEditorUnsaved();
+    },
+    [markEditorUnsaved]
+  );
+
+  const clientPointToSourceUv = useCallback(
+    (clientX: number, clientY: number) => {
+      const container = containerRef.current;
+      const rect = nc41WebEngine.getEditorDisplayImageRect();
+      const current = useDarkroomStore.getState().activeEditorSession;
+      if (
+        !container ||
+        !rect ||
+        rect.w <= 0 ||
+        rect.h <= 0 ||
+        current.imageWidth <= 0 ||
+        current.imageHeight <= 0
+      ) {
+        return null;
+      }
+      const bounds = container.getBoundingClientRect();
+      const imgLeft = bounds.left + rect.x * bounds.width;
+      const imgTop = bounds.top + rect.y * bounds.height;
+      const imgW = rect.w * bounds.width;
+      const imgH = rect.h * bounds.height;
+      const fx = (clientX - imgLeft) / imgW;
+      const fy = (clientY - imgTop) / imgH;
+      if (fx < 0 || fx > 1 || fy < 0 || fy > 1) return null;
+
+      const geom = computeFrameGeometry(
+        current.imageWidth,
+        current.imageHeight,
+        current.params,
+        false
+      );
+      const curLr = getLightroom(current.params);
+      const srcPt = frameUvToSourceUv(
+        fx,
+        fy,
+        geom,
+        Boolean(curLr.flipH),
+        Boolean(curLr.flipV)
+      );
+      const srcLongest = Math.max(current.imageWidth, current.imageHeight);
+      const frameScale = geom.effWidth > 0 ? imgW / geom.effWidth : 1;
+      const radiusNorm =
+        removalBrushSize / 2 / Math.max(1, srcLongest * Math.max(frameScale, 0.01));
+      return {
+        point: {
+          x: Math.max(0, Math.min(1, srcPt.x)),
+          y: Math.max(0, Math.min(1, srcPt.y)),
+        },
+        radiusNorm,
+        rect,
+      };
+    },
+    [removalBrushSize]
+  );
+
+  const handleApplyRemoval = async () => {
+    if (!session.hasImage || removalStrokes.length === 0 || removalIsProcessing) {
+      return;
+    }
+    setRemovalIsProcessing(true);
+    setRemovalStatusMsg('Đang xóa và tái tạo vùng ảnh…');
+    try {
+      const captured = await nc41WebEngine.captureEditorCleanSourceBlob(
+        1536,
+        true
+      );
+      if (!captured) {
+        throw new Error('Không thể trích xuất ảnh gốc sạch để xử lý.');
+      }
+      const maskBlob = await renderStrokesToMaskPngBlob(
+        removalStrokes,
+        captured.width,
+        captured.height
+      );
+      if (!maskBlob) {
+        throw new Error('Vùng tô chưa hợp lệ, hãy thử tô lại.');
+      }
+
+      const { patch, inpaintMs } = await runObjectInpaint(
+        captured.blob,
+        maskBlob,
+        {
+          dilatePx: 6,
+          featherPx: 8,
+        }
+      );
+
+      const nextPatches = [...removalPatches, patch];
+      setRemovalPatches(nextPatches);
+      setRemovalRedoPatches([]);
+      setRemovalStrokes([]);
+      applyRetouchStack(removalBaseLayer, nextPatches);
+      setRemovalStatusMsg(
+        `Đã xóa xong (${Math.round(inpaintMs)}ms) · Tô tiếp để xóa thêm`
+      );
+    } catch (err) {
+      setRemovalStatusMsg(
+        err instanceof Error
+          ? err.message
+          : 'Không thể xóa vật thể, vui lòng thử lại.'
+      );
+    } finally {
+      setRemovalIsProcessing(false);
+    }
+  };
+
+  const handleUndoRemovalPatch = () => {
+    if (removalPatches.length === 0 || removalIsProcessing) return;
+    const last = removalPatches[removalPatches.length - 1];
+    const nextPatches = removalPatches.slice(0, -1);
+    setRemovalPatches(nextPatches);
+    setRemovalRedoPatches((prev) => [last, ...prev]);
+    applyRetouchStack(removalBaseLayer, nextPatches);
+    setRemovalStatusMsg('Đã hoàn tác lần xóa gần nhất');
+  };
+
+  const handleRedoRemovalPatch = () => {
+    if (removalRedoPatches.length === 0 || removalIsProcessing) return;
+    const next = removalRedoPatches[0];
+    const nextPatches = [...removalPatches, next];
+    setRemovalPatches(nextPatches);
+    setRemovalRedoPatches((prev) => prev.slice(1));
+    applyRetouchStack(removalBaseLayer, nextPatches);
+    setRemovalStatusMsg('Đã khôi phục lần xóa');
+  };
+
+  const handleClearAllRemovalPatches = () => {
+    if (removalIsProcessing) return;
+    setRemovalStrokes([]);
+    setRemovalBaseLayer(null);
+    setRemovalPatches([]);
+    setRemovalRedoPatches([]);
+    nc41WebEngine.setEditorRetouchLayer(null, null);
+    subjectMaskClient.clearEmbedding();
+    autoScanPhotoKeyRef.current = null;
+    markEditorUnsaved();
+    setRemovalStatusMsg('Đã khôi phục vùng ảnh gốc');
+  };
+
   const clearLongPressTimer = () => {
     if (longPressTimerRef.current !== null) {
       window.clearTimeout(longPressTimerRef.current);
@@ -1026,6 +1247,7 @@ export function EditorPage() {
 
     const g = gestureRef.current;
     const isCropMode = activeTool === 'CROP';
+    const isRemoveMode = activeTool === 'REMOVE';
     const isSubjectSelectReady =
       activeTool === 'SUBJECT' && subjectStatus === 'ready';
 
@@ -1035,6 +1257,22 @@ export function EditorPage() {
     }
 
     const currentViewport = useDarkroomStore.getState().activeEditorSession;
+
+    if (pointersRef.current.size === 1 && isRemoveMode) {
+      clearLongPressTimer();
+      if (!removalIsProcessing) {
+        const hit = clientPointToSourceUv(e.clientX, e.clientY);
+        if (hit) {
+          isDrawingRemovalRef.current = true;
+          setSubjectImageRect(hit.rect);
+          setRemovalStrokes((prev) => [
+            ...prev,
+            { points: [hit.point], radiusNorm: hit.radiusNorm },
+          ]);
+        }
+      }
+      return;
+    }
 
     if (pointersRef.current.size === 1) {
       const now = Date.now();
@@ -1096,6 +1334,7 @@ export function EditorPage() {
         }, 260);
       }
     } else if (pointersRef.current.size === 2 && !isCropMode) {
+      isDrawingRemovalRef.current = false;
       endHoldCompare();
       g.lastTapAt = 0;
       const pts = Array.from(pointersRef.current.values());
@@ -1122,6 +1361,27 @@ export function EditorPage() {
     const g = gestureRef.current;
     if (activeTool === 'CROP') return;
 
+    if (
+      activeTool === 'REMOVE' &&
+      pointersRef.current.size === 1 &&
+      isDrawingRemovalRef.current &&
+      !removalIsProcessing
+    ) {
+      const hit = clientPointToSourceUv(e.clientX, e.clientY);
+      if (hit) {
+        setRemovalStrokes((prev) => {
+          if (prev.length === 0) return prev;
+          const last = prev[prev.length - 1];
+          const updated: RemovalStroke = {
+            ...last,
+            points: [...last.points, hit.point],
+          };
+          return [...prev.slice(0, -1), updated];
+        });
+      }
+      return;
+    }
+
     if (pointersRef.current.size === 2 && g.pinching) {
       const pts = Array.from(pointersRef.current.values());
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
@@ -1139,7 +1399,7 @@ export function EditorPage() {
       g.livePanX = clamped.panX;
       g.livePanY = clamped.panY;
       g.viewportChanged = true;
-      if (activeTool === 'SUBJECT') {
+      if (activeTool === 'SUBJECT' || activeTool === 'REMOVE') {
         setSubjectImageRect(nc41WebEngine.getEditorDisplayImageRect());
       }
     } else if (pointersRef.current.size === 1 && !g.pinching) {
@@ -1162,7 +1422,7 @@ export function EditorPage() {
         g.livePanX = clamped.panX;
         g.livePanY = clamped.panY;
         g.viewportChanged = true;
-        if (activeTool === 'SUBJECT') {
+        if (activeTool === 'SUBJECT' || activeTool === 'REMOVE') {
           setSubjectImageRect(nc41WebEngine.getEditorDisplayImageRect());
         }
       }
@@ -1172,6 +1432,11 @@ export function EditorPage() {
   const onPointerUpOrCancel = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!pointersRef.current.has(e.pointerId)) return;
     pointersRef.current.delete(e.pointerId);
+
+    if (pointersRef.current.size === 0 && isDrawingRemovalRef.current) {
+      isDrawingRemovalRef.current = false;
+      return;
+    }
 
     const g = gestureRef.current;
 
@@ -1276,7 +1541,7 @@ export function EditorPage() {
       g.liveZoom = clamped.zoom;
       g.livePanX = clamped.panX;
       g.livePanY = clamped.panY;
-      if (activeTool === 'SUBJECT') {
+      if (activeTool === 'SUBJECT' || activeTool === 'REMOVE') {
         setSubjectImageRect(nc41WebEngine.getEditorDisplayImageRect());
       }
 
@@ -1327,8 +1592,13 @@ export function EditorPage() {
   const activeToolMeta = activeTool
     ? TOOL_DOCK_ITEMS.find((t) => t.id === activeTool) ?? null
     : null;
+  const hasRemovalEdits = Boolean(removalBaseLayer) || removalPatches.length > 0;
   const activeToolModifiedCount = activeTool
-    ? getToolModifiedCount(activeTool, params)
+    ? activeTool === 'REMOVE'
+      ? hasRemovalEdits
+        ? 1
+        : 0
+      : getToolModifiedCount(activeTool, params)
     : 0;
 
   return (
@@ -1407,15 +1677,19 @@ export function EditorPage() {
         onPointerUp={onPointerUpOrCancel}
         onPointerCancel={onPointerUpOrCancel}
         className={`relative min-h-0 flex-1 touch-none select-none overflow-hidden bg-black ${
-          session.hasImage && activeTool !== 'CROP' && session.zoomScale > 1.02
-            ? 'cursor-grab active:cursor-grabbing'
-            : session.hasImage &&
-                activeTool === 'SUBJECT' &&
-                subjectStatus === 'ready'
-              ? subjectIsDecoding
-                ? 'cursor-wait'
-                : 'cursor-crosshair'
-              : ''
+          session.hasImage &&
+          activeTool === 'REMOVE' &&
+          !removalIsProcessing
+            ? 'cursor-crosshair'
+            : session.hasImage && activeTool !== 'CROP' && session.zoomScale > 1.02
+              ? 'cursor-grab active:cursor-grabbing'
+              : session.hasImage &&
+                  activeTool === 'SUBJECT' &&
+                  subjectStatus === 'ready'
+                ? subjectIsDecoding
+                  ? 'cursor-wait'
+                  : 'cursor-crosshair'
+                : ''
         }`}
       >
         <canvas ref={canvasRef} className="block h-full w-full" />
@@ -1476,6 +1750,19 @@ export function EditorPage() {
             points={subjectPoints}
             showMask={subjectShowMask}
             invertMask={subjectInvertMask}
+          />
+        )}
+
+        {/* Interactive Object Removal Brush Overlay (Remove mode only) */}
+        {session.hasImage && activeTool === 'REMOVE' && (
+          <ObjectRemovalOverlay
+            containerWidth={containerSize.width}
+            containerHeight={containerSize.height}
+            imageWidth={session.imageWidth}
+            imageHeight={session.imageHeight}
+            imageRect={subjectImageRect}
+            params={params}
+            strokes={removalStrokes}
           />
         )}
 
@@ -1666,6 +1953,28 @@ export function EditorPage() {
                 onBackgroundExposurePreview={handleBackgroundExposurePreview}
                 onBackgroundExposureCommit={handleBackgroundExposureCommit}
               />
+            ) : activeTool === 'REMOVE' ? (
+              <ObjectRemovalPanel
+                hasImage={session.hasImage}
+                brushSize={removalBrushSize}
+                pendingStrokesCount={removalStrokes.length}
+                appliedCount={
+                  removalPatches.length + (removalBaseLayer ? 1 : 0)
+                }
+                canUndoPatch={removalPatches.length > 0}
+                canRedoPatch={removalRedoPatches.length > 0}
+                isProcessing={removalIsProcessing}
+                statusMessage={removalStatusMsg}
+                onBrushSizeChange={setRemovalBrushSize}
+                onApplyRemoval={() => void handleApplyRemoval()}
+                onClearStrokes={() => {
+                  setRemovalStrokes([]);
+                  setRemovalStatusMsg('Tô lên vật thể rác cần xóa');
+                }}
+                onUndoPatch={handleUndoRemovalPatch}
+                onRedoPatch={handleRedoRemovalPatch}
+                onClearAllPatches={handleClearAllRemovalPatches}
+              />
             ) : (
               <EditorAdjustmentPanels
                 tool={activeTool}
@@ -1685,12 +1994,17 @@ export function EditorPage() {
       {/* 4. Minimal Frosted Mobile Bottom Dock */}
       <nav
         aria-label="Công cụ chỉnh ảnh"
-        className="grid shrink-0 grid-cols-7 border-t border-white/[0.06] bg-[#0A0A0A]/95 px-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur-xl"
+        className="grid shrink-0 grid-cols-8 border-t border-white/[0.06] bg-[#0A0A0A]/95 px-1 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur-xl"
       >
         {TOOL_DOCK_ITEMS.map((item) => {
           const Icon = item.icon;
           const isActive = activeTool === item.id;
-          const modCount = getToolModifiedCount(item.id, params);
+          const modCount =
+            item.id === 'REMOVE'
+              ? hasRemovalEdits
+                ? 1
+                : 0
+              : getToolModifiedCount(item.id, params);
 
           return (
             <button
@@ -1704,7 +2018,7 @@ export function EditorPage() {
               }`}
             >
               <div
-                className={`relative flex items-center justify-center rounded-full px-3 py-1 transition-colors ${
+                className={`relative flex items-center justify-center rounded-full px-2 py-1 transition-colors ${
                   isActive ? 'bg-white/12' : 'bg-transparent'
                 }`}
               >

@@ -31,6 +31,8 @@ import type {
   VisionDecodeResponse,
   VisionEncodeOptions,
   VisionEncodeResponse,
+  VisionInpaintOptions,
+  VisionInpaintResponse,
   VisionWarmupResponse,
 } from '@/types/api';
 import { PhotoSource, type CustomRecipe, type RecentEdit } from '@/types/darkroom';
@@ -1914,6 +1916,32 @@ export const nc41ApiClient = {
       method: 'POST',
       auth: false,
       body: payload,
+      signal,
+    });
+  },
+
+  async inpaintObject(
+    imageBlob: Blob,
+    maskBlob: Blob,
+    options?: VisionInpaintOptions,
+    signal?: AbortSignal
+  ): Promise<VisionInpaintResponse> {
+    const formData = new FormData();
+    const imgExt =
+      imageBlob.type === 'image/png'
+        ? 'png'
+        : imageBlob.type === 'image/webp'
+          ? 'webp'
+          : 'jpg';
+    formData.append('image', imageBlob, `source.${imgExt}`);
+    formData.append('mask', maskBlob, 'mask.png');
+    if (options && Object.keys(options).length > 0) {
+      formData.append('options', JSON.stringify(options));
+    }
+    return apiRequest<VisionInpaintResponse>('/vision/inpaint', {
+      method: 'POST',
+      auth: false,
+      body: formData,
       signal,
     });
   },

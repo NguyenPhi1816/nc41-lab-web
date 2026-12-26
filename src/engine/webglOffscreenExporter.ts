@@ -1,5 +1,6 @@
 import type { ParsedCubeLut } from './cubeLutParser';
 import type { DecodedRawBuffer } from './rawDecoder.types';
+import type { RetouchLayerBuffer } from './retouchLayer.types';
 import { StreamingJpegEncoder } from './streamingJpegEncoder';
 import type { SubjectMaskBuffer } from './subjectMask.types';
 import {
@@ -18,6 +19,8 @@ export interface OffscreenWebExportOptions {
   targetAspectRatio?: number;
   /** Optional subject mask buffer [0..255] R8 aligned to the oriented/cropped frame */
   subjectMask?: SubjectMaskBuffer | null;
+  /** Optional Layer 2 straight RGBA8 sRGB retouch overlay aligned to srcUv space */
+  retouchLayer?: RetouchLayerBuffer | null;
   /** Called right after the source image is uploaded to GPU so callers can drop JS refs. */
   onTextureUploaded?: () => void;
   /** Called with normalized progress [0..1] while streaming JPEG strips. */
@@ -137,6 +140,7 @@ function disposeWebGLResources(
     imageTex?: WebGLTexture | null;
     lutTex?: WebGLTexture | null;
     subjectMaskTex?: WebGLTexture | null;
+    retouchTex?: WebGLTexture | null;
     vao?: WebGLVertexArrayObject | null;
     vbo?: WebGLBuffer | null;
     program?: WebGLProgram | null;
@@ -145,6 +149,7 @@ function disposeWebGLResources(
   if (resources.imageTex) gl.deleteTexture(resources.imageTex);
   if (resources.lutTex) gl.deleteTexture(resources.lutTex);
   if (resources.subjectMaskTex) gl.deleteTexture(resources.subjectMaskTex);
+  if (resources.retouchTex) gl.deleteTexture(resources.retouchTex);
   if (resources.vao) gl.deleteVertexArray(resources.vao);
   if (resources.vbo) gl.deleteBuffer(resources.vbo);
   if (resources.program) gl.deleteProgram(resources.program);
@@ -228,6 +233,7 @@ export async function exportJpegWithWebGL2(
 
   let lutTex: WebGLTexture | null = null;
   let subjectMaskTex: WebGLTexture | null = null;
+  let retouchTex: WebGLTexture | null = null;
 
   try {
     gl.bindTexture(gl.TEXTURE_2D, imageTex);
@@ -305,6 +311,56 @@ export async function exportJpegWithWebGL2(
       gl.bindTexture(gl.TEXTURE_2D, null);
     }
 
+    const retouchOpt = options.retouchLayer;
+    const hasRetouchLayer = Boolean(
+      retouchOpt &&
+        retouchOpt.width > 0 &&
+        retouchOpt.height > 0 &&
+        retouchOpt.data.length >= retouchOpt.width * retouchOpt.height * 4
+    );
+
+    retouchTex = gl.createTexture();
+    if (retouchTex) {
+      gl.bindTexture(gl.TEXTURE_2D, retouchTex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      if (hasRetouchLayer && retouchOpt) {
+        const expectedLen = retouchOpt.width * retouchOpt.height * 4;
+        const uploadData =
+          retouchOpt.data.length === expectedLen
+            ? retouchOpt.data
+            : retouchOpt.data.subarray(0, expectedLen);
+        gl.texImage2D(
+          gl.TEXTURE_2D,
+          0,
+          gl.RGBA8,
+          retouchOpt.width,
+          retouchOpt.height,
+          0,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          uploadData
+        );
+      } else {
+        gl.texImage2D(
+          gl.TEXTURE_2D,
+          0,
+          gl.RGBA8,
+          1,
+          1,
+          0,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          new Uint8Array([0, 0, 0, 0])
+        );
+      }
+      gl.bindTexture(gl.TEXTURE_2D, null);
+    }
+
     gl.useProgram(program);
     gl.bindVertexArray(vao);
 
@@ -328,6 +384,15 @@ export async function exportJpegWithWebGL2(
       uniforms.uBackgroundExposureEv,
       params.backgroundExposureEv ?? 0
     );
+
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, retouchTex);
+    gl.uniform1i(uniforms.uRetouchTex, 3);
+    gl.uniform1i(
+      uniforms.uHasRetouch,
+      hasRetouchLayer && retouchTex ? 1 : 0
+    );
+    gl.uniform1i(uniforms.uApplyRetouchOnOriginal, 0);
 
     gl.uniform2f(uniforms.uOffset, 0, 0);
     gl.uniform1i(uniforms.uFlipY, 0);
@@ -432,6 +497,7 @@ export async function exportJpegWithWebGL2(
       imageTex,
       lutTex,
       subjectMaskTex,
+      retouchTex,
       vao,
       vbo,
       program,

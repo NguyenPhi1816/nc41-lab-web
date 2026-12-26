@@ -512,3 +512,19 @@ export interface VisionDecodeResponse {
   usedAutoMask: boolean;
 }
 
+export interface VisionInpaintOptions {
+  dilatePx?: number;
+  featherPx?: number;
+}
+
+export interface VisionInpaintResponse {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  imageWidth: number;
+  imageHeight: number;
+  patchPngBase64: string;
+  inpaintMs: number;
+}
+

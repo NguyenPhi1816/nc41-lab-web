@@ -53,6 +53,7 @@ export class BatchWebGLPreviewSession {
   private readonly vao: WebGLVertexArrayObject;
   private readonly vbo: WebGLBuffer;
   private readonly imageTex: WebGLTexture;
+  private readonly retouchTex: WebGLTexture | null;
   private readonly decoded: DecodedRawBuffer;
   private readonly outW: number;
   private readonly outH: number;
@@ -124,6 +125,30 @@ export class BatchWebGLPreviewSession {
       decoded.halfBuffer
     );
 
+    const retouchDummy = gl.createTexture();
+    if (retouchDummy) {
+      gl.bindTexture(gl.TEXTURE_2D, retouchDummy);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA8,
+        1,
+        1,
+        0,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        new Uint8Array([0, 0, 0, 0])
+      );
+      gl.bindTexture(gl.TEXTURE_2D, null);
+    }
+    this.retouchTex = retouchDummy;
+
     this.program = program;
     this.uniforms = uniforms;
     this.vao = vao;
@@ -188,6 +213,12 @@ export class BatchWebGLPreviewSession {
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_3D, lut?.tex ?? null);
     gl.uniform1i(uniforms.uLutTex, 1);
+
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, this.retouchTex);
+    gl.uniform1i(uniforms.uRetouchTex, 3);
+    gl.uniform1i(uniforms.uHasRetouch, 0);
+    gl.uniform1i(uniforms.uApplyRetouchOnOriginal, 0);
 
     gl.uniform2f(uniforms.uScale, 1, 1);
     gl.uniform2f(uniforms.uOffset, 0, 0);
@@ -288,6 +319,7 @@ export class BatchWebGLPreviewSession {
     this.disposed = true;
     const { gl } = this;
     gl.deleteTexture(this.imageTex);
+    if (this.retouchTex) gl.deleteTexture(this.retouchTex);
     for (const entry of this.lutCache.values()) {
       if (entry.tex) gl.deleteTexture(entry.tex);
     }

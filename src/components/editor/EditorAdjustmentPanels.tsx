@@ -21,7 +21,7 @@ import {
 import { formatSignedInt } from '@/utils/formatters';
 
 interface EditorAdjustmentPanelsProps {
-  tool: Exclude<EditorToolTab, 'PRESETS'>;
+  tool: Exclude<EditorToolTab, 'PRESETS' | 'SUBJECT' | 'REMOVE'>;
   lr: LightroomAdjustments;
   hasImage: boolean;
   imageWidth?: number;

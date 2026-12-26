@@ -8,6 +8,7 @@ import type {
 } from './nc41Engine.interface';
 import type { DecodedRawBuffer } from './rawDecoder.types';
 import { rawDecoderClient } from './rawDecoderClient';
+import type { RetouchLayerBuffer } from './retouchLayer.types';
 import type { SubjectMaskBuffer } from './subjectMask.types';
 import { WebGLFilmRenderer } from './webglFilmRenderer';
 import { exportJpegWithWebGL2 } from './webglOffscreenExporter';
@@ -29,6 +30,8 @@ class Nc41WebEngine implements INc41WebEngine {
   private activeParams: FilmParams = { ...DEFAULT_FILM_PARAMS };
   private activeSubjectMask: SubjectMaskBuffer | null = null;
   private activeSubjectMaskPng: Blob | null = null;
+  private activeRetouchLayer: RetouchLayerBuffer | null = null;
+  private activeRetouchLayerPng: Blob | null = null;
 
   listOfficialLuts(): LutEntry[] {
     return getOfficialLutEntries();
@@ -49,6 +52,9 @@ class Nc41WebEngine implements INc41WebEngine {
         this.activeSubjectMask.width,
         this.activeSubjectMask.height
       );
+    }
+    if (this.activeRetouchLayer) {
+      this.renderer.setRetouchLayer(this.activeRetouchLayer);
     }
     this.renderer.updateParams(this.activeParams);
   }
@@ -130,6 +136,44 @@ class Nc41WebEngine implements INc41WebEngine {
     return (await this.renderer?.captureCleanSubjectBlob(maxEdge)) ?? null;
   }
 
+  async captureEditorCleanSourceBlob(
+    maxEdge = 1536,
+    includeRetouch = true
+  ): Promise<{ blob: Blob; width: number; height: number } | null> {
+    return (
+      (await this.renderer?.captureCleanSourceBlob(maxEdge, includeRetouch)) ??
+      null
+    );
+  }
+
+  setEditorRetouchLayer(
+    layer: RetouchLayerBuffer | null,
+    pngBlob: Blob | null = null
+  ): void {
+    if (
+      layer &&
+      layer.width > 0 &&
+      layer.height > 0 &&
+      layer.data.length >= layer.width * layer.height * 4
+    ) {
+      this.activeRetouchLayer = layer;
+      this.activeRetouchLayerPng = pngBlob ?? null;
+      this.renderer?.setRetouchLayer(layer);
+    } else {
+      this.activeRetouchLayer = null;
+      this.activeRetouchLayerPng = null;
+      this.renderer?.setRetouchLayer(null);
+    }
+  }
+
+  getEditorRetouchLayer(): RetouchLayerBuffer | null {
+    return this.activeRetouchLayer;
+  }
+
+  getEditorRetouchLayerPng(): Blob | null {
+    return this.activeRetouchLayerPng;
+  }
+
   setEditorSubjectMask(
     mask: Uint8Array | null,
     width: number,
@@ -183,11 +227,16 @@ class Nc41WebEngine implements INc41WebEngine {
       options.subjectMask !== undefined
         ? options.subjectMask
         : this.activeSubjectMask;
+    const resolvedRetouch =
+      options.retouchLayer !== undefined
+        ? options.retouchLayer
+        : this.activeRetouchLayer;
     return exportJpegWithWebGL2(decoded, lut, params, {
       quality: options.quality ?? 1,
       cropZoom: options.cropZoom,
       targetAspectRatio: options.targetAspectRatio,
       subjectMask: resolvedMask,
+      retouchLayer: resolvedRetouch,
       onTextureUploaded: () => {
         decoded = null;
         options.onProgress?.('encode', 0);
@@ -216,10 +265,15 @@ class Nc41WebEngine implements INc41WebEngine {
       options.subjectMask !== undefined
         ? options.subjectMask
         : this.activeSubjectMask;
+    const resolvedRetouch =
+      options.retouchLayer !== undefined
+        ? options.retouchLayer
+        : this.activeRetouchLayer;
     return exportJpegWithWebGL2(decoded, lut, params, {
       quality: 0.85,
       maxEdge: options.maxEdge ?? 480,
       subjectMask: resolvedMask,
+      retouchLayer: resolvedRetouch,
     });
   }
 

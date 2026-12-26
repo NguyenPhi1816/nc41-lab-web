@@ -14,8 +14,9 @@ export type EditorToolTab =
   | 'COLOR'
   | 'EFFECTS'
   | 'DETAIL'
-  | 'CROP'
-  | 'SUBJECT';
+  | 'SUBJECT'
+  | 'REMOVE'
+  | 'CROP';
 
 export function getLightroom(params: FilmParams): LightroomAdjustments {
   return params.lightroom ?? createDefaultLightroomAdjustments();
@@ -108,11 +109,13 @@ export function getToolModifiedCount(
       if (Math.abs(params.backgroundExposureEv ?? 0) > 0.01) c++;
       return c;
     }
+    case 'REMOVE':
+      return 0;
   }
 }
 
 export function getLightroomResetPatchForTool(
-  tool: Exclude<EditorToolTab, 'PRESETS' | 'SUBJECT'>
+  tool: Exclude<EditorToolTab, 'PRESETS' | 'SUBJECT' | 'REMOVE'>
 ): Partial<LightroomAdjustments> {
   switch (tool) {
     case 'LIGHT':

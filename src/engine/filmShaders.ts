@@ -21,6 +21,9 @@ in vec2 vTexCoord;
 out vec4 fragColor;
 
 uniform sampler2D uImage;
+uniform sampler2D uRetouchTex;
+uniform int uHasRetouch;
+uniform int uApplyRetouchOnOriginal;
 uniform sampler3D uLutTex;
 uniform vec2 uTexelSize;
 
@@ -211,14 +214,29 @@ vec3 hslToRgb(vec3 hsl) {
 }
 
 // =========================================================================
+// Base Image + Layer 2 Retouch (straight RGBA8 sRGB -> linear RGBA16F)
+// =========================================================================
+
+vec3 sampleBaseLinear(vec2 uv) {
+    vec3 base = texture(uImage, uv).rgb;
+    if (uHasRetouch == 1) {
+        vec4 patch = texture(uRetouchTex, uv);
+        if (patch.a > 0.001) {
+            base = mix(base, srgbToLinear(patch.rgb), patch.a);
+        }
+    }
+    return base;
+}
+
+// =========================================================================
 // Stage 1 Helpers: Fujifilm Recipe Pipeline
 // =========================================================================
 
 vec3 sampleNeutralLinear(vec2 uv) {
     if (uInputIsSrgb != 0) {
-        return clamp(texture(uImage, uv).rgb, 0.0, 1.0);
+        return clamp(sampleBaseLinear(uv), 0.0, 1.0);
     }
-    return max(texture(uImage, uv).rgb, vec3(0.0));
+    return max(sampleBaseLinear(uv), vec3(0.0));
 }
 
 vec3 applyRecipeExposureAndWb(vec3 lin) {
@@ -280,7 +298,7 @@ vec3 applyDynamicRange(vec3 lin) {
 }
 
 vec3 sampleRecipeLinearWithNr(vec2 uv) {
-    vec3 center = applyDynamicRange(applyRecipeExposureAndWb(texture(uImage, uv).rgb));
+    vec3 center = applyDynamicRange(applyRecipeExposureAndWb(sampleBaseLinear(uv)));
     if (uNoiseReduction <= -3.5) {
         return center;
     }
@@ -299,7 +317,7 @@ vec3 sampleRecipeLinearWithNr(vec2 uv) {
     );
 
     for (int i = 0; i < 8; i++) {
-        vec3 s = applyDynamicRange(applyRecipeExposureAndWb(texture(uImage, uv + offsets[i] * uTexelSize).rgb));
+        vec3 s = applyDynamicRange(applyRecipeExposureAndWb(sampleBaseLinear(uv + offsets[i] * uTexelSize)));
         float diff = abs(getLuma(s) - centerLuma);
         float rangeW = exp(-(diff * diff) / (2.0 * sigmaRange * sigmaRange));
         float spatialW = (abs(offsets[i].x) + abs(offsets[i].y) > 1.5) ? 0.5 : 0.85;
@@ -396,14 +414,14 @@ vec3 applyRecipeClarity(vec3 baseColor, vec2 uv) {
         vec2( 0.707, -0.707), vec2(-0.707, -0.707)
     );
 
-    vec3 centerSrgb = linearToSrgb(applyDynamicRange(applyRecipeExposureAndWb(texture(uImage, uv).rgb)));
+    vec3 centerSrgb = linearToSrgb(applyDynamicRange(applyRecipeExposureAndWb(sampleBaseLinear(uv))));
     float centerL = getLuma(centerSrgb);
 
     vec3 blurAccum = vec3(0.0);
     float wSum = 0.0;
     for (int i = 0; i < 8; i++) {
-        vec3 s1 = linearToSrgb(applyDynamicRange(applyRecipeExposureAndWb(texture(uImage, uv + dirs[i] * rInner).rgb)));
-        vec3 s2 = linearToSrgb(applyDynamicRange(applyRecipeExposureAndWb(texture(uImage, uv + dirs[i] * rOuter).rgb)));
+        vec3 s1 = linearToSrgb(applyDynamicRange(applyRecipeExposureAndWb(sampleBaseLinear(uv + dirs[i] * rInner))));
+        vec3 s2 = linearToSrgb(applyDynamicRange(applyRecipeExposureAndWb(sampleBaseLinear(uv + dirs[i] * rOuter))));
         blurAccum += s1 * 1.0 + s2 * 0.65;
         wSum += 1.65;
     }
@@ -430,11 +448,11 @@ vec3 applyRecipeClarity(vec3 baseColor, vec2 uv) {
 vec3 applyRecipeSharpness(vec3 baseColor, vec2 uv) {
     if (abs(uSharpness) < 0.05) return baseColor;
 
-    float cL = getLuma(linearToSrgb(applyRecipeExposureAndWb(texture(uImage, uv).rgb)));
-    float nL = getLuma(linearToSrgb(applyRecipeExposureAndWb(texture(uImage, uv + vec2(0.0, -uTexelSize.y)).rgb)));
-    float sL = getLuma(linearToSrgb(applyRecipeExposureAndWb(texture(uImage, uv + vec2(0.0,  uTexelSize.y)).rgb)));
-    float eL = getLuma(linearToSrgb(applyRecipeExposureAndWb(texture(uImage, uv + vec2( uTexelSize.x, 0.0)).rgb)));
-    float wL = getLuma(linearToSrgb(applyRecipeExposureAndWb(texture(uImage, uv + vec2(-uTexelSize.x, 0.0)).rgb)));
+    float cL = getLuma(linearToSrgb(applyRecipeExposureAndWb(sampleBaseLinear(uv))));
+    float nL = getLuma(linearToSrgb(applyRecipeExposureAndWb(sampleBaseLinear(uv + vec2(0.0, -uTexelSize.y)))));
+    float sL = getLuma(linearToSrgb(applyRecipeExposureAndWb(sampleBaseLinear(uv + vec2(0.0,  uTexelSize.y)))));
+    float eL = getLuma(linearToSrgb(applyRecipeExposureAndWb(sampleBaseLinear(uv + vec2( uTexelSize.x, 0.0)))));
+    float wL = getLuma(linearToSrgb(applyRecipeExposureAndWb(sampleBaseLinear(uv + vec2(-uTexelSize.x, 0.0)))));
 
     float blurL = (nL + sL + eL + wL) * 0.25;
     float detail = cL - blurL;
@@ -850,7 +868,15 @@ void main() {
     vec2 srcUv = transformFrameUvToSource(vTexCoord);
 
     if (uShowOriginal == 1) {
-        fragColor = vec4(linearToSrgb(sampleNeutralLinear(srcUv)), 1.0);
+        vec3 orig = (uApplyRetouchOnOriginal == 1)
+            ? sampleBaseLinear(srcUv)
+            : texture(uImage, srcUv).rgb;
+        if (uInputIsSrgb != 0) {
+            orig = clamp(orig, 0.0, 1.0);
+        } else {
+            orig = max(orig, vec3(0.0));
+        }
+        fragColor = vec4(linearToSrgb(orig), 1.0);
         return;
     }
 

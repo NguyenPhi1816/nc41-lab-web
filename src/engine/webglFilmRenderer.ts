@@ -2,6 +2,7 @@ import type { ParsedCubeLut } from './cubeLutParser';
 import { FRAGMENT_SHADER, VERTEX_SHADER } from './filmShaders';
 import { floatToHalf } from './halfFloat';
 import type { DecodedRawBuffer } from './rawDecoder.types';
+import type { RetouchLayerBuffer } from './retouchLayer.types';
 import {
   CropAspectRatio,
   DEFAULT_FILM_PARAMS,
@@ -24,6 +25,9 @@ export interface FilmShaderUniforms {
   uOffset: WebGLUniformLocation | null;
   uFlipY: WebGLUniformLocation | null;
   uImage: WebGLUniformLocation | null;
+  uRetouchTex: WebGLUniformLocation | null;
+  uHasRetouch: WebGLUniformLocation | null;
+  uApplyRetouchOnOriginal: WebGLUniformLocation | null;
   uLutTex: WebGLUniformLocation | null;
   uTexelSize: WebGLUniformLocation | null;
   uRecipeEnabled: WebGLUniformLocation | null;
@@ -216,6 +220,9 @@ export function createFilmProgram(gl: WebGL2RenderingContext): {
     uOffset: loc('uOffset'),
     uFlipY: loc('uFlipY'),
     uImage: loc('uImage'),
+    uRetouchTex: loc('uRetouchTex'),
+    uHasRetouch: loc('uHasRetouch'),
+    uApplyRetouchOnOriginal: loc('uApplyRetouchOnOriginal'),
     uLutTex: loc('uLutTex'),
     uTexelSize: loc('uTexelSize'),
     uRecipeEnabled: loc('uRecipeEnabled'),
@@ -456,6 +463,8 @@ export class WebGLFilmRenderer {
   private vao: WebGLVertexArrayObject;
   private vbo: WebGLBuffer;
   private imageTex: WebGLTexture | null = null;
+  private retouchTex: WebGLTexture | null = null;
+  private hasRetouchLayer = false;
   private lutTex: WebGLTexture | null = null;
   private subjectMaskTex: WebGLTexture | null = null;
   private hasSubjectMask = false;
@@ -518,6 +527,31 @@ export class WebGLFilmRenderer {
       );
       gl.bindTexture(gl.TEXTURE_2D, null);
       this.subjectMaskTex = dummy;
+    }
+
+    // 1x1 dummy RGBA8 texture so uRetouchTex is always bound to its own unit in WebGL2
+    const retouchDummy = gl.createTexture();
+    if (retouchDummy) {
+      gl.bindTexture(gl.TEXTURE_2D, retouchDummy);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA8,
+        1,
+        1,
+        0,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        new Uint8Array([0, 0, 0, 0])
+      );
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      this.retouchTex = retouchDummy;
     }
 
     this.resize(canvas.width || 1, canvas.height || 1);
@@ -625,6 +659,56 @@ export class WebGLFilmRenderer {
     this.scheduleRender();
   }
 
+  /**
+   * Uploads Layer 2 (straight non-premultiplied RGBA8 sRGB retouch overlay aligned
+   * to uncropped, unrotated srcUv space). Pass null to clear object-removal edits.
+   */
+  setRetouchLayer(layer: RetouchLayerBuffer | null): void {
+    const gl = this.gl;
+    if (
+      !layer ||
+      layer.width <= 0 ||
+      layer.height <= 0 ||
+      layer.data.length < layer.width * layer.height * 4
+    ) {
+      this.hasRetouchLayer = false;
+      this.scheduleRender();
+      return;
+    }
+    if (!this.retouchTex) {
+      this.retouchTex = gl.createTexture();
+    }
+    if (!this.retouchTex) return;
+
+    const expectedLen = layer.width * layer.height * 4;
+    const uploadData =
+      layer.data.length === expectedLen
+        ? layer.data
+        : layer.data.subarray(0, expectedLen);
+
+    gl.bindTexture(gl.TEXTURE_2D, this.retouchTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA8,
+      layer.width,
+      layer.height,
+      0,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      uploadData
+    );
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    this.hasRetouchLayer = true;
+    this.scheduleRender();
+  }
+
   setCropPreviewMode(enabled: boolean): void {
     if (this.cropPreviewMode === enabled) return;
     this.cropPreviewMode = enabled;
@@ -707,6 +791,12 @@ export class WebGLFilmRenderer {
       this.uniforms.uBackgroundExposureEv,
       this.backgroundExposureEv
     );
+
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, this.retouchTex);
+    gl.uniform1i(this.uniforms.uRetouchTex, 3);
+    gl.uniform1i(this.uniforms.uHasRetouch, this.hasRetouchLayer ? 1 : 0);
+    gl.uniform1i(this.uniforms.uApplyRetouchOnOriginal, 0);
 
     gl.uniform2f(this.uniforms.uScale, scaleX, scaleY);
     gl.uniform2f(this.uniforms.uOffset, offsetX, offsetY);
@@ -875,6 +965,12 @@ export class WebGLFilmRenderer {
       gl.uniform1f(this.uniforms.uSubjectExposureEv, 0);
       gl.uniform1f(this.uniforms.uBackgroundExposureEv, 0);
 
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, this.retouchTex);
+      gl.uniform1i(this.uniforms.uRetouchTex, 3);
+      gl.uniform1i(this.uniforms.uHasRetouch, this.hasRetouchLayer ? 1 : 0);
+      gl.uniform1i(this.uniforms.uApplyRetouchOnOriginal, 1);
+
       gl.uniform2f(this.uniforms.uScale, 1, 1);
       gl.uniform2f(this.uniforms.uOffset, 0, 0);
       // Flip V so readPixels (bottom-up) outputs top-down image rows
@@ -922,6 +1018,154 @@ export class WebGLFilmRenderer {
 
       const blob =
         (await encode('image/webp', 0.88)) ?? (await encode('image/jpeg', 0.9));
+      if (!blob) return null;
+      return { blob, width: tw, height: th };
+    } finally {
+      outCanvas.width = 0;
+      outCanvas.height = 0;
+    }
+  }
+
+  /**
+   * Renders the uncropped, unrotated source frame (srcUv space) cleanly
+   * (uShowOriginal=1, no LUT/exposure/grain), optionally including existing
+   * Layer 2 retouch edits so multi-pass object removal sees prior cleanups.
+   */
+  async captureCleanSourceBlob(
+    maxEdge = 1536,
+    includeRetouch = true
+  ): Promise<{ blob: Blob; width: number; height: number } | null> {
+    if (!this.imageTex || this.imageWidth <= 0 || this.imageHeight <= 0) {
+      return null;
+    }
+    const gl = this.gl;
+    const srcW = Math.max(1, this.imageWidth);
+    const srcH = Math.max(1, this.imageHeight);
+    const scale = Math.min(1, maxEdge / Math.max(srcW, srcH));
+    const tw = Math.max(1, Math.round(srcW * scale));
+    const th = Math.max(1, Math.round(srcH * scale));
+
+    const tex = gl.createTexture();
+    const fbo = gl.createFramebuffer();
+    if (!tex || !fbo) {
+      if (tex) gl.deleteTexture(tex);
+      if (fbo) gl.deleteFramebuffer(fbo);
+      return null;
+    }
+
+    const pixels = new Uint8Array(tw * th * 4);
+    try {
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA8,
+        tw,
+        th,
+        0,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        null
+      );
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(
+        gl.FRAMEBUFFER,
+        gl.COLOR_ATTACHMENT0,
+        gl.TEXTURE_2D,
+        tex,
+        0
+      );
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+        return null;
+      }
+
+      gl.viewport(0, 0, tw, th);
+      gl.useProgram(this.program);
+      gl.bindVertexArray(this.vao);
+
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.imageTex);
+      gl.uniform1i(this.uniforms.uImage, 0);
+
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_3D, this.lutTex);
+      gl.uniform1i(this.uniforms.uLutTex, 1);
+
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, this.subjectMaskTex);
+      gl.uniform1i(this.uniforms.uSubjectMaskTex, 2);
+      gl.uniform1i(this.uniforms.uHasSubjectMask, 0);
+      gl.uniform1f(this.uniforms.uSubjectExposureEv, 0);
+      gl.uniform1f(this.uniforms.uBackgroundExposureEv, 0);
+
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, this.retouchTex);
+      gl.uniform1i(this.uniforms.uRetouchTex, 3);
+      gl.uniform1i(
+        this.uniforms.uHasRetouch,
+        includeRetouch && this.hasRetouchLayer ? 1 : 0
+      );
+      gl.uniform1i(
+        this.uniforms.uApplyRetouchOnOriginal,
+        includeRetouch && this.hasRetouchLayer ? 1 : 0
+      );
+
+      gl.uniform2f(this.uniforms.uScale, 1, 1);
+      gl.uniform2f(this.uniforms.uOffset, 0, 0);
+      gl.uniform1i(this.uniforms.uFlipY, 1);
+
+      const identityLr = createDefaultLightroomAdjustments();
+      bindFilmParamsUniforms(
+        gl,
+        this.uniforms,
+        {
+          ...this.params,
+          showOriginal: true,
+          lightroom: identityLr,
+        },
+        this.imageWidth,
+        this.imageHeight,
+        this.lutSize,
+        true
+      );
+
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.pixelStorei(gl.PACK_ALIGNMENT, 1);
+      gl.readPixels(0, 0, tw, th, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    } finally {
+      gl.bindVertexArray(null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.deleteFramebuffer(fbo);
+      gl.deleteTexture(tex);
+    }
+
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = tw;
+    outCanvas.height = th;
+    try {
+      const ctx = outCanvas.getContext('2d');
+      if (!ctx) return null;
+      const imgData = ctx.createImageData(tw, th);
+      imgData.data.set(pixels);
+      ctx.putImageData(imgData, 0, 0);
+
+      const encode = (mime: string, quality: number) =>
+        new Promise<Blob | null>((resolve) => {
+          outCanvas.toBlob(
+            (b) => resolve(b && b.size > 0 ? b : null),
+            mime,
+            quality
+          );
+        });
+
+      const blob =
+        (await encode('image/webp', 0.92)) ?? (await encode('image/jpeg', 0.92));
       if (!blob) return null;
       return { blob, width: tw, height: th };
     } finally {
@@ -998,6 +1242,12 @@ export class WebGLFilmRenderer {
       this.backgroundExposureEv
     );
 
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, this.retouchTex);
+    gl.uniform1i(this.uniforms.uRetouchTex, 3);
+    gl.uniform1i(this.uniforms.uHasRetouch, this.hasRetouchLayer ? 1 : 0);
+    gl.uniform1i(this.uniforms.uApplyRetouchOnOriginal, 0);
+
     gl.uniform2f(this.uniforms.uScale, 1, 1);
     gl.uniform2f(this.uniforms.uOffset, 0, 0);
     gl.uniform1i(this.uniforms.uFlipY, 0);
@@ -1057,6 +1307,7 @@ export class WebGLFilmRenderer {
     }
     const gl = this.gl;
     if (this.imageTex) gl.deleteTexture(this.imageTex);
+    if (this.retouchTex) gl.deleteTexture(this.retouchTex);
     if (this.lutTex) gl.deleteTexture(this.lutTex);
     if (this.subjectMaskTex) gl.deleteTexture(this.subjectMaskTex);
     if (this.histTex) gl.deleteTexture(this.histTex);

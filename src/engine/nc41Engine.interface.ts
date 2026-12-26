@@ -1,3 +1,4 @@
+import type { RetouchLayerBuffer } from './retouchLayer.types';
 import type { SubjectMaskBuffer } from './subjectMask.types';
 import type {
   CubeLutInfo,
@@ -18,6 +19,8 @@ export interface WebExportOptions {
   targetAspectRatio?: number;
   /** Optional explicit mask buffer. Pass null to disable; omit to use active editor mask. */
   subjectMask?: SubjectMaskBuffer | null;
+  /** Optional explicit Layer 2 retouch buffer. Pass null to disable; omit to use active editor layer. */
+  retouchLayer?: RetouchLayerBuffer | null;
   onProgress?: (stage: 'decode' | 'encode', ratio: number) => void;
 }
 
@@ -30,6 +33,8 @@ export interface WebThumbnailOptions {
   halfSize?: boolean;
   /** Optional explicit mask buffer. Pass null to disable; omit to use active editor mask. */
   subjectMask?: SubjectMaskBuffer | null;
+  /** Optional explicit Layer 2 retouch buffer. Pass null to disable; omit to use active editor layer. */
+  retouchLayer?: RetouchLayerBuffer | null;
 }
 
 export interface WebImportProcessOptions {

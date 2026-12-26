@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 import { nc41WebEngine } from '@/engine/nc41WebEngine';
+import type { RetouchLayerBuffer } from '@/engine/retouchLayer.types';
 import type { SubjectMaskBuffer } from '@/engine/subjectMask.types';
 import {
   loadGooglePickerApi,
@@ -42,6 +43,11 @@ import {
   getOfficialLutEntries,
 } from '@/utils/formatters';
 import { isRawFileName, RAW_UNSUPPORTED_MESSAGE } from '@/utils/rawFiles';
+import {
+  decodeRetouchLayerPngBlob,
+  encodeRetouchLayerToPngBlob,
+  retouchLayerStorageKey,
+} from '@/utils/retouchLayerCodec';
 import {
   decodeMaskPngBlob,
   encodeMaskToPngBlob,
@@ -1241,7 +1247,9 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
       }
 
       nc41WebEngine.setEditorSubjectMask(null, 0, 0, null);
+      nc41WebEngine.setEditorRetouchLayer(null, null);
       let restoredMask: SubjectMaskBuffer | null = null;
+      let restoredRetouch: RetouchLayerBuffer | null = null;
       if (options.existingRecent && !options.recipeToApply) {
         const cachedMaskBlob = await webDarkroomStorage.loadBinaryFile(
           subjectMaskStorageKey(options.recentId)
@@ -1259,6 +1267,20 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
               decodedMask.width,
               decodedMask.height,
               cachedMaskBlob
+            );
+          }
+        }
+        const cachedRetouchBlob = await webDarkroomStorage.loadBinaryFile(
+          retouchLayerStorageKey(options.recentId)
+        );
+        if (cachedRetouchBlob) {
+          const decodedRetouch =
+            await decodeRetouchLayerPngBlob(cachedRetouchBlob);
+          if (decodedRetouch) {
+            restoredRetouch = decodedRetouch;
+            nc41WebEngine.setEditorRetouchLayer(
+              decodedRetouch,
+              cachedRetouchBlob
             );
           }
         }
@@ -1285,6 +1307,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
             maxEdge: 540,
             halfSize: true,
             subjectMask: restoredMask,
+            retouchLayer: restoredRetouch,
           });
           await webDarkroomStorage.saveBinaryFile(thumbnailKey, thumbBlob);
           renderedThumbBlob = thumbBlob;
@@ -1455,6 +1478,9 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         await webDarkroomStorage.deleteBinaryFile(item.thumbnailKey);
         await webDarkroomStorage.deleteBinaryFile(
           subjectMaskStorageKey(item.id)
+        );
+        await webDarkroomStorage.deleteBinaryFile(
+          retouchLayerStorageKey(item.id)
         );
         viewerPreviewJobs.delete(item.id);
         deletedIds.add(item.id);
@@ -2277,6 +2303,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
       });
       if (snap.hasImage) {
         nc41WebEngine.setEditorSubjectMask(null, 0, 0, null);
+        nc41WebEngine.setEditorRetouchLayer(null, null);
         nc41WebEngine.updateEditorParams(resetParams);
       }
       set((s) => ({
@@ -2354,6 +2381,20 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         await webDarkroomStorage.deleteBinaryFile(maskKey);
       }
 
+      const retouchKey = retouchLayerStorageKey(snap.recentId);
+      const activeRetouch = nc41WebEngine.getEditorRetouchLayer();
+      if (activeRetouch) {
+        let retouchPng = nc41WebEngine.getEditorRetouchLayerPng();
+        if (!retouchPng) {
+          retouchPng = await encodeRetouchLayerToPngBlob(activeRetouch);
+        }
+        if (retouchPng) {
+          await webDarkroomStorage.saveBinaryFile(retouchKey, retouchPng);
+        }
+      } else {
+        await webDarkroomStorage.deleteBinaryFile(retouchKey);
+      }
+
       let newThumbBlob: Blob | null = null;
 
       const fileBlob = await webDarkroomStorage.loadBinaryFile(snap.rawFileKey);
@@ -2367,6 +2408,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
             maxEdge: 540,
             halfSize: true,
             subjectMask: activeMask,
+            retouchLayer: activeRetouch,
           });
           await webDarkroomStorage.saveBinaryFile(thumbnailKey, newThumbBlob);
         } catch {
@@ -2592,6 +2634,23 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         nc41WebEngine.setEditorSubjectMask(null, 0, 0, null);
       }
 
+      let revertedRetouch: RetouchLayerBuffer | null = null;
+      const savedRetouchBlob = await webDarkroomStorage.loadBinaryFile(
+        retouchLayerStorageKey(snap.recentId)
+      );
+      if (savedRetouchBlob) {
+        const decodedRetouch =
+          await decodeRetouchLayerPngBlob(savedRetouchBlob);
+        if (decodedRetouch) {
+          revertedRetouch = decodedRetouch;
+          nc41WebEngine.setEditorRetouchLayer(decodedRetouch, savedRetouchBlob);
+        } else {
+          nc41WebEngine.setEditorRetouchLayer(null, null);
+        }
+      } else {
+        nc41WebEngine.setEditorRetouchLayer(null, null);
+      }
+
       nc41WebEngine.updateEditorParams(baseline.params);
 
       if (!baseline.hasSavedVersion) {
@@ -2611,6 +2670,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
               maxEdge: 540,
               halfSize: true,
               subjectMask: revertedMask,
+              retouchLayer: revertedRetouch,
             });
             await webDarkroomStorage.saveBinaryFile(thumbnailKey, origThumb);
           } catch {
