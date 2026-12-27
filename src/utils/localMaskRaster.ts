@@ -3,6 +3,7 @@ import {
   getActiveLocalMasks,
   MAX_LOCAL_MASKS,
   type BrushMaskComponent,
+  type BrushStroke,
   type ColorRangeComponent,
   type LinearGradientComponent,
   type LocalMaskComponent,
@@ -167,68 +168,193 @@ function rasterizeRadialComponent(
   return out;
 }
 
+const BRUSH_TIP_SIZE = 128;
+const brushTipCache = new Map<string, HTMLCanvasElement>();
+let reusableBrushCanvas: HTMLCanvasElement | null = null;
+let reusableStrokeCanvas: HTMLCanvasElement | null = null;
+
+function getScratchCanvas(
+  existing: HTMLCanvasElement | null,
+  width: number,
+  height: number
+): HTMLCanvasElement {
+  const c = existing ?? document.createElement('canvas');
+  if (c.width !== width) c.width = width;
+  if (c.height !== height) c.height = height;
+  return c;
+}
+
+/**
+ * Returns a cached 128x128 white soft-edged radial brush tip sprite for a
+ * given feather value (quantized to 5% steps). Using drawImage() with cached
+ * sprites is dramatically faster than per-dab gradients or full-image blur.
+ */
+export function getBrushTipSprite(
+  feather: number,
+  colorRgb = '255,255,255'
+): HTMLCanvasElement {
+  const q = Math.round(clamp(feather, 0, 100) / 5) * 5;
+  const key = `${colorRgb}:${q}`;
+  const cached = brushTipCache.get(key);
+  if (cached) return cached;
+
+  const c = document.createElement('canvas');
+  c.width = BRUSH_TIP_SIZE;
+  c.height = BRUSH_TIP_SIZE;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    const half = BRUSH_TIP_SIZE * 0.5;
+    const f = q / 100;
+    const innerR = half * (1 - f * 0.92);
+    const midR = innerR + (half - innerR) * 0.5;
+    const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
+    if (f <= 0.01) {
+      grad.addColorStop(0, `rgba(${colorRgb},1)`);
+      grad.addColorStop(0.95, `rgba(${colorRgb},1)`);
+      grad.addColorStop(1, `rgba(${colorRgb},0)`);
+    } else {
+      grad.addColorStop(0, `rgba(${colorRgb},1)`);
+      grad.addColorStop(clamp(innerR / half, 0, 0.98), `rgba(${colorRgb},1)`);
+      grad.addColorStop(clamp(midR / half, 0, 0.99), `rgba(${colorRgb},0.48)`);
+      grad.addColorStop(1, `rgba(${colorRgb},0)`);
+    }
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, BRUSH_TIP_SIZE, BRUSH_TIP_SIZE);
+  }
+  brushTipCache.set(key, c);
+  return c;
+}
+
+/**
+ * Normalizes a BrushMaskComponent into its ordered array of strokes,
+ * supporting both grouped `strokes` and legacy single-stroke `points`.
+ */
+export function getBrushStrokes(comp: BrushMaskComponent): BrushStroke[] {
+  if (Array.isArray(comp.strokes) && comp.strokes.length > 0) {
+    return comp.strokes;
+  }
+  if (Array.isArray(comp.points) && comp.points.length > 0) {
+    return [
+      {
+        points: comp.points,
+        radiusNorm: comp.radiusNorm,
+        feather: comp.feather,
+        flow: comp.flow,
+      },
+    ];
+  }
+  return [];
+}
+
+export function stampBrushStroke(
+  ctx: CanvasRenderingContext2D,
+  stroke: BrushStroke,
+  width: number,
+  height: number,
+  colorRgb = '255,255,255'
+): void {
+  const pts = stroke.points;
+  if (pts.length === 0) return;
+
+  const longest = Math.max(width, height);
+  const radiusPx = Math.max(2, stroke.radiusNorm * longest);
+  const diameter = radiusPx * 2;
+  const step = Math.max(1.5, radiusPx * 0.24);
+  const tip = getBrushTipSprite(stroke.feather, colorRgb);
+
+  if (pts.length === 1) {
+    ctx.drawImage(
+      tip,
+      pts[0].x * width - radiusPx,
+      pts[0].y * height - radiusPx,
+      diameter,
+      diameter
+    );
+    return;
+  }
+
+  let prevX = pts[0].x * width;
+  let prevY = pts[0].y * height;
+  ctx.drawImage(tip, prevX - radiusPx, prevY - radiusPx, diameter, diameter);
+
+  for (let i = 1; i < pts.length; i++) {
+    const curX = pts[i].x * width;
+    const curY = pts[i].y * height;
+    const dx = curX - prevX;
+    const dy = curY - prevY;
+    const dist = Math.hypot(dx, dy);
+    if (dist < step * 0.5) continue;
+
+    const steps = Math.max(1, Math.ceil(dist / step));
+    const invSteps = 1 / steps;
+    for (let s = 1; s <= steps; s++) {
+      const t = s * invSteps;
+      const x = prevX + dx * t;
+      const y = prevY + dy * t;
+      ctx.drawImage(tip, x - radiusPx, y - radiusPx, diameter, diameter);
+    }
+    prevX = curX;
+    prevY = curY;
+  }
+}
+
 function rasterizeBrushComponent(
   comp: BrushMaskComponent,
   width: number,
   height: number
 ): Uint8Array {
   const len = width * height;
-  if (comp.points.length === 0 || len === 0) return new Uint8Array(len);
+  const strokes = getBrushStrokes(comp);
+  if (strokes.length === 0 || len === 0) return new Uint8Array(len);
 
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  reusableBrushCanvas = getScratchCanvas(reusableBrushCanvas, width, height);
+  const ctx = reusableBrushCanvas.getContext('2d', {
+    willReadFrequently: true,
+  });
   if (!ctx) return new Uint8Array(len);
 
-  try {
-    ctx.fillStyle = '#000000';
-    ctx.fillRect(0, 0, width, height);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;
+  ctx.clearRect(0, 0, width, height);
 
-    const longest = Math.max(width, height);
-    const radiusPx = Math.max(1.5, comp.radiusNorm * longest);
-    const flowAlpha = clamp(comp.flow / 100, 0.05, 1);
-    const featherNorm = clamp(comp.feather / 100, 0, 1);
+  for (const stroke of strokes) {
+    if (stroke.points.length === 0) continue;
+    const flowAlpha = clamp(stroke.flow / 100, 0.05, 1);
+    const isErase = stroke.op === 'subtract';
+    const prevOp: GlobalCompositeOperation = ctx.globalCompositeOperation;
+    ctx.globalCompositeOperation = isErase ? 'destination-out' : 'source-over';
 
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = `rgba(255, 255, 255, ${flowAlpha.toFixed(3)})`;
-    ctx.fillStyle = `rgba(255, 255, 255, ${flowAlpha.toFixed(3)})`;
-
-    if (comp.points.length === 1) {
-      const p = comp.points[0];
-      ctx.beginPath();
-      ctx.arc(p.x * width, p.y * height, radiusPx, 0, Math.PI * 2);
-      ctx.fill();
+    if (flowAlpha >= 0.99) {
+      ctx.globalAlpha = 1;
+      stampBrushStroke(ctx, stroke, width, height);
     } else {
-      ctx.lineWidth = radiusPx * 2;
-      ctx.beginPath();
-      ctx.moveTo(comp.points[0].x * width, comp.points[0].y * height);
-      for (let i = 1; i < comp.points.length; i++) {
-        ctx.lineTo(comp.points[i].x * width, comp.points[i].y * height);
+      // Composite low-flow stroke uniformly so overlapping dabs don't double-darken
+      reusableStrokeCanvas = getScratchCanvas(
+        reusableStrokeCanvas,
+        width,
+        height
+      );
+      const sCtx = reusableStrokeCanvas.getContext('2d');
+      if (sCtx) {
+        sCtx.globalCompositeOperation = 'source-over';
+        sCtx.globalAlpha = 1;
+        sCtx.clearRect(0, 0, width, height);
+        stampBrushStroke(sCtx, stroke, width, height);
+        ctx.globalAlpha = flowAlpha;
+        ctx.drawImage(reusableStrokeCanvas, 0, 0);
+        ctx.globalAlpha = 1;
       }
-      ctx.stroke();
     }
-
-    const rgba = ctx.getImageData(0, 0, width, height).data;
-    const hard = new Uint8Array(len);
-    for (let i = 0; i < len; i++) {
-      hard[i] = rgba[i * 4];
-    }
-
-    // Scale feather relative to brush radius so small brushes stay controlled
-    const brushFeatherAmount = clamp(
-      featherNorm * (radiusPx / Math.max(1, longest * 0.035)) * 45,
-      0,
-      100
-    );
-    return brushFeatherAmount >= 0.5
-      ? applyFeatherToMask(hard, width, height, brushFeatherAmount)
-      : hard;
-  } finally {
-    canvas.width = 0;
-    canvas.height = 0;
+    ctx.globalCompositeOperation = prevOp;
   }
+
+  // Read alpha channel directly (cleared canvas has alpha=0 outside strokes)
+  const rgba = ctx.getImageData(0, 0, width, height).data;
+  const out = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    out[i] = rgba[i * 4 + 3];
+  }
+  return out;
 }
 
 function rasterizePolygonComponent(
@@ -532,23 +658,47 @@ export function sanitizeLocalMasks(raw: unknown): LocalMaskLayer[] {
             rotation: num(c.rotation, 0, -Math.PI * 2, Math.PI * 2),
             feather: num(c.feather, 50, 0, 100),
           });
-        } else if (c.type === 'brush' && Array.isArray(c.points)) {
-          const pts = c.points
-            .map((p) => {
-              if (!p || typeof p !== 'object') return null;
-              const pr = p as Record<string, unknown>;
-              const x = Number(pr.x);
-              const y = Number(pr.y);
-              if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-              return { x: clamp(x, 0, 1), y: clamp(y, 0, 1) };
-            })
-            .filter((p): p is { x: number; y: number } => p !== null);
-          if (pts.length > 0) {
+        } else if (c.type === 'brush') {
+          const sanitizePts = (rawPts: unknown) =>
+            Array.isArray(rawPts)
+              ? rawPts
+                  .map((p) => {
+                    if (!p || typeof p !== 'object') return null;
+                    const pr = p as Record<string, unknown>;
+                    const x = Number(pr.x);
+                    const y = Number(pr.y);
+                    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+                    return { x: clamp(x, 0, 1), y: clamp(y, 0, 1) };
+                  })
+                  .filter((p): p is { x: number; y: number } => p !== null)
+              : [];
+
+          const parsedStrokes: BrushStroke[] = [];
+          if (Array.isArray(c.strokes)) {
+            for (const sRaw of c.strokes.slice(0, 200)) {
+              if (!sRaw || typeof sRaw !== 'object') continue;
+              const sr = sRaw as Record<string, unknown>;
+              const sPts = sanitizePts(sr.points);
+              if (sPts.length > 0) {
+                parsedStrokes.push({
+                  ...(sr.op === 'subtract' ? { op: 'subtract' as const } : {}),
+                  points: sPts,
+                  radiusNorm: num(sr.radiusNorm, 0.05, 0.003, 0.5),
+                  feather: num(sr.feather, 50, 0, 100),
+                  flow: num(sr.flow, 100, 5, 100),
+                });
+              }
+            }
+          }
+
+          const legacyPts = sanitizePts(c.points);
+          if (parsedStrokes.length > 0 || legacyPts.length > 0) {
             components.push({
               id: cid,
               type: 'brush',
               op,
-              points: pts,
+              ...(parsedStrokes.length > 0 ? { strokes: parsedStrokes } : {}),
+              points: legacyPts,
               radiusNorm: num(c.radiusNorm, 0.05, 0.003, 0.5),
               feather: num(c.feather, 50, 0, 100),
               flow: num(c.flow, 100, 5, 100),

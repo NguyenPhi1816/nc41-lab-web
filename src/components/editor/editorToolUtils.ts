@@ -23,10 +23,15 @@ export type EditorToolTab =
   | 'REMOVE'
   | 'CROP';
 
-export type EditorToolGroupId = 'FILTERS' | 'ADJUST' | 'RETOUCH' | 'CROP';
+export type EditorToolGroupId =
+  | 'FILTERS'
+  | 'ADJUST'
+  | 'MASK'
+  | 'REMOVE'
+  | 'CROP';
 
 export type AdjustSubToolTab = 'LIGHT' | 'COLOR' | 'EFFECTS' | 'DETAIL';
-export type RetouchSubToolTab = 'SUBJECT' | 'REMOVE';
+export type MaskEditorSubTab = 'LIGHT' | 'COLOR' | 'EFFECTS' | 'MASK';
 
 export const ADJUST_SUB_TOOLS: readonly {
   id: AdjustSubToolTab;
@@ -38,12 +43,13 @@ export const ADJUST_SUB_TOOLS: readonly {
   { id: 'DETAIL', label: 'Chi tiết' },
 ];
 
-export const RETOUCH_SUB_TOOLS: readonly {
-  id: RetouchSubToolTab;
+export const MASK_SUB_TABS: readonly {
+  id: Exclude<MaskEditorSubTab, 'MASK'>;
   label: string;
 }[] = [
-  { id: 'SUBJECT', label: 'Mask' },
-  { id: 'REMOVE', label: 'Xóa vật thể' },
+  { id: 'LIGHT', label: 'Ánh sáng' },
+  { id: 'COLOR', label: 'Màu sắc' },
+  { id: 'EFFECTS', label: 'Hiệu ứng' },
 ];
 
 export function getGroupForTool(tool: EditorToolTab): EditorToolGroupId {
@@ -56,8 +62,9 @@ export function getGroupForTool(tool: EditorToolTab): EditorToolGroupId {
     case 'DETAIL':
       return 'ADJUST';
     case 'SUBJECT':
+      return 'MASK';
     case 'REMOVE':
-      return 'RETOUCH';
+      return 'REMOVE';
     case 'CROP':
       return 'CROP';
   }
@@ -78,10 +85,10 @@ export function getGroupModifiedCount(
         getToolModifiedCount('EFFECTS', params) +
         getToolModifiedCount('DETAIL', params)
       );
-    case 'RETOUCH':
-      return (
-        getToolModifiedCount('SUBJECT', params) + (hasRemovalEdits ? 1 : 0)
-      );
+    case 'MASK':
+      return getToolModifiedCount('SUBJECT', params);
+    case 'REMOVE':
+      return hasRemovalEdits ? 1 : 0;
     case 'CROP':
       return getToolModifiedCount('CROP', params);
   }

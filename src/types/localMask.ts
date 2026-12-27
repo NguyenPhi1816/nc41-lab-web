@@ -44,10 +44,25 @@ export interface RadialGradientComponent {
   feather: number;
 }
 
+export interface BrushStroke {
+  /** 'add' paints mask (Tô), 'subtract' erases mask (Xóa) */
+  op?: LocalMaskOperation;
+  points: MaskPoint[];
+  /** Brush radius normalized to the source image's longest edge */
+  radiusNorm: number;
+  /** Edge softness [0..100] */
+  feather: number;
+  /** Stroke opacity / flow [5..100] */
+  flow: number;
+}
+
 export interface BrushMaskComponent {
   id: string;
   type: 'brush';
   op: LocalMaskOperation;
+  /** Grouped brush strokes belonging to this single Brush component (Lightroom-style) */
+  strokes?: BrushStroke[];
+  /** Legacy single-stroke fields retained for backward compatibility */
   points: MaskPoint[];
   /** Brush radius normalized to the source image's longest edge */
   radiusNorm: number;

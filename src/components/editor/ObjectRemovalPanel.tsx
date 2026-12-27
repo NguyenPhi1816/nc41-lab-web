@@ -1,12 +1,10 @@
 import {
   Brush,
-  Check,
   Eraser,
   Loader2,
   Pentagon,
   RotateCcw,
   Trash2,
-  Undo2,
 } from 'lucide-react';
 
 import { LightroomSlider } from './LightroomSlider';
@@ -24,8 +22,6 @@ interface ObjectRemovalPanelProps {
   statusMessage: string;
   onShapeToolChange: (tool: RemovalShapeTool) => void;
   onBrushSizeChange: (size: number) => void;
-  onClosePolygon: () => void;
-  onUndoDraftPoint: () => void;
   onApplyRemoval: () => void;
   onClearStrokes: () => void;
   onClearAllPatches: () => void;
@@ -42,8 +38,6 @@ export function ObjectRemovalPanel({
   statusMessage,
   onShapeToolChange,
   onBrushSizeChange,
-  onClosePolygon,
-  onUndoDraftPoint,
   onApplyRemoval,
   onClearStrokes,
   onClearAllPatches,
@@ -98,8 +92,7 @@ export function ObjectRemovalPanel({
         </button>
       </div>
 
-      {/* Brush Slider OR Polygon Draft Actions */}
-      {shapeTool === 'brush' ? (
+      {shapeTool === 'brush' && (
         <div className="rounded-2xl bg-white/[0.04] px-3 py-1">
           <LightroomSlider
             compact
@@ -114,41 +107,9 @@ export function ObjectRemovalPanel({
             onCommit={onBrushSizeChange}
           />
         </div>
-      ) : (
-        draftPolygonPointsCount > 0 && (
-          <div className="flex min-h-[44px] items-center justify-between gap-2 rounded-2xl bg-white/[0.04] px-3 py-1.5">
-            <span className="text-xs text-[#A8A8A8]">
-              {draftPolygonPointsCount < 3
-                ? `Đã chọn ${draftPolygonPointsCount} điểm (tối thiểu 3)`
-                : `${draftPolygonPointsCount} điểm · chạm điểm đầu để đóng`}
-            </span>
-            <div className="flex shrink-0 items-center gap-1.5">
-              <button
-                type="button"
-                disabled={isProcessing}
-                onClick={onUndoDraftPoint}
-                className="flex h-9 items-center gap-1 rounded-lg bg-white/[0.1] px-2.5 text-xs text-[#E5E5E5] active:scale-95 disabled:opacity-40"
-              >
-                <Undo2 className="h-3.5 w-3.5" />
-                <span>Lùi</span>
-              </button>
-              {draftPolygonPointsCount >= 3 && (
-                <button
-                  type="button"
-                  disabled={isProcessing}
-                  onClick={onClosePolygon}
-                  className="flex h-9 items-center gap-1 rounded-lg bg-[#F43F5E] px-3 text-xs font-medium text-white active:scale-95 disabled:opacity-40"
-                >
-                  <Check className="h-3.5 w-3.5" />
-                  <span>Xong</span>
-                </button>
-              )}
-            </div>
-          </div>
-        )
       )}
 
-      {/* Clean Primary Action Row (Undo/Redo now live contextually in the Top Bar) */}
+      {/* Clean Primary Action Row */}
       <div className="flex items-center gap-2">
         <button
           type="button"

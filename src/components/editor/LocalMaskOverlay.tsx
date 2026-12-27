@@ -41,6 +41,8 @@ interface LocalMaskOverlayProps {
   maskWidth: number;
   maskHeight: number;
   activeComponent: LocalMaskComponent | null;
+  brushDraftCanvasRef?: React.RefObject<HTMLCanvasElement | null>;
+  showBrushDraft?: boolean;
   draftPolygonPoints?: MaskPoint[];
   hoverPoint?: MaskPoint | null;
   activeHandle?: ActiveMaskHandle | null;
@@ -59,6 +61,8 @@ export function LocalMaskOverlay({
   maskWidth,
   maskHeight,
   activeComponent,
+  brushDraftCanvasRef,
+  showBrushDraft = false,
   draftPolygonPoints = [],
   hoverPoint = null,
   activeHandle = null,
@@ -551,7 +555,15 @@ export function LocalMaskOverlay({
       >
         <canvas
           ref={maskCanvasRef}
-          className="pointer-events-none h-full w-full"
+          className={`pointer-events-none h-full w-full ${
+            showBrushDraft ? 'invisible' : ''
+          }`}
+        />
+        <canvas
+          ref={brushDraftCanvasRef}
+          className={`pointer-events-none absolute inset-0 h-full w-full opacity-50 ${
+            showBrushDraft ? '' : 'hidden'
+          }`}
         />
         <canvas
           ref={guideCanvasRef}
