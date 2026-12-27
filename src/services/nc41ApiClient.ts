@@ -642,6 +642,7 @@ export async function uploadBlobToDriveSession(
   return new Promise<{ id: string }>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('PUT', uploadUrl, true);
+    xhr.timeout = 45_000;
     xhr.setRequestHeader(
       'Content-Type',
       mimeType || blob.type || 'application/octet-stream'
@@ -703,6 +704,14 @@ export async function uploadBlobToDriveSession(
     xhr.onerror = () => {
       reject(
         new Error('Lỗi mạng khi tải file lên Google Drive. Vui lòng thử lại.')
+      );
+    };
+
+    xhr.ontimeout = () => {
+      reject(
+        new Error(
+          'Quá thời gian chờ khi tải file lên Google Drive. Vui lòng thử lại.'
+        )
       );
     };
 

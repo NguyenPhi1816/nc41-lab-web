@@ -2619,11 +2619,13 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
                       stage: isReplacing
                         ? `Đang tải thumbnail mới lên Drive (${pct}%)`
                         : `Đang tải thumbnail lên Drive (${pct}%)`,
-                      percent: 25 + Math.round(pct * 0.6),
+                      percent: 25 + Math.round(pct * 0.3),
                     },
                   });
                 }
               );
+
+              const layerWarnings: string[] = [];
 
               const retouchPatch: {
                 retouchDriveFileId?: string | null;
@@ -2631,22 +2633,46 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
                 retouchSizeBytes?: number;
               } = {};
               if (retouchPngToSync) {
-                const retouchMime = retouchPngToSync.type || 'image/png';
-                const retouchSession = await nc41ApiClient.createUploadSession({
-                  purpose: 'retouch',
-                  fileName: `retouch_${existing.id}_${Date.now()}.png`,
-                  mimeType: retouchMime,
-                  fileSizeBytes: retouchPngToSync.size,
-                });
-                const uploadedRetouch =
-                  await nc41ApiClient.uploadBlobToDriveSession(
-                    retouchSession.uploadUrl,
-                    retouchPngToSync,
-                    retouchSession.mimeType || retouchMime
-                  );
-                retouchPatch.retouchDriveFileId = uploadedRetouch.id;
-                retouchPatch.retouchMimeType = retouchMime;
-                retouchPatch.retouchSizeBytes = retouchPngToSync.size;
+                try {
+                  set({
+                    uploadProgress: {
+                      active: true,
+                      stage: 'Đang tải lớp xóa vật thể lên Drive (0%)',
+                      percent: 55,
+                    },
+                  });
+                  const retouchMime = retouchPngToSync.type || 'image/png';
+                  const retouchSession =
+                    await nc41ApiClient.createUploadSession({
+                      purpose: 'retouch',
+                      fileName: `retouch_${existing.id}_${Date.now()}.png`,
+                      mimeType: retouchMime,
+                      fileSizeBytes: retouchPngToSync.size,
+                    });
+                  const uploadedRetouch =
+                    await nc41ApiClient.uploadBlobToDriveSession(
+                      retouchSession.uploadUrl,
+                      retouchPngToSync,
+                      retouchSession.mimeType || retouchMime,
+                      (pct) => {
+                        set({
+                          uploadProgress: {
+                            active: true,
+                            stage: `Đang tải lớp xóa vật thể lên Drive (${pct}%)`,
+                            percent: 55 + Math.round(pct * 0.2),
+                          },
+                        });
+                      }
+                    );
+                  retouchPatch.retouchDriveFileId = uploadedRetouch.id;
+                  retouchPatch.retouchMimeType = retouchMime;
+                  retouchPatch.retouchSizeBytes = retouchPngToSync.size;
+                } catch (retouchErr) {
+                  if (retouchErr instanceof ApiError && retouchErr.isDriveAuthError) {
+                    throw retouchErr;
+                  }
+                  layerWarnings.push('lớp xóa vật thể');
+                }
               } else if (existing.retouchDriveFileId) {
                 retouchPatch.retouchDriveFileId = null;
                 retouchPatch.retouchMimeType = null;
@@ -2659,29 +2685,60 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
                 subjectMaskSizeBytes?: number;
               } = {};
               if (maskPngToSync) {
-                const maskMime = maskPngToSync.type || 'image/png';
-                const maskSession = await nc41ApiClient.createUploadSession({
-                  purpose: 'subject_mask',
-                  fileName: `subject_mask_${existing.id}_${Date.now()}.png`,
-                  mimeType: maskMime,
-                  fileSizeBytes: maskPngToSync.size,
-                });
-                const uploadedMask =
-                  await nc41ApiClient.uploadBlobToDriveSession(
-                    maskSession.uploadUrl,
-                    maskPngToSync,
-                    maskSession.mimeType || maskMime
-                  );
-                subjectMaskPatch.subjectMaskDriveFileId = uploadedMask.id;
-                subjectMaskPatch.subjectMaskMimeType = maskMime;
-                subjectMaskPatch.subjectMaskSizeBytes = maskPngToSync.size;
+                try {
+                  set({
+                    uploadProgress: {
+                      active: true,
+                      stage: 'Đang tải mặt nạ chủ thể lên Drive (0%)',
+                      percent: 75,
+                    },
+                  });
+                  const maskMime = maskPngToSync.type || 'image/png';
+                  const maskSession = await nc41ApiClient.createUploadSession({
+                    purpose: 'subject_mask',
+                    fileName: `subject_mask_${existing.id}_${Date.now()}.png`,
+                    mimeType: maskMime,
+                    fileSizeBytes: maskPngToSync.size,
+                  });
+                  const uploadedMask =
+                    await nc41ApiClient.uploadBlobToDriveSession(
+                      maskSession.uploadUrl,
+                      maskPngToSync,
+                      maskSession.mimeType || maskMime,
+                      (pct) => {
+                        set({
+                          uploadProgress: {
+                            active: true,
+                            stage: `Đang tải mặt nạ chủ thể lên Drive (${pct}%)`,
+                            percent: 75 + Math.round(pct * 0.15),
+                          },
+                        });
+                      }
+                    );
+                  subjectMaskPatch.subjectMaskDriveFileId = uploadedMask.id;
+                  subjectMaskPatch.subjectMaskMimeType = maskMime;
+                  subjectMaskPatch.subjectMaskSizeBytes = maskPngToSync.size;
+                } catch (maskErr) {
+                  if (maskErr instanceof ApiError && maskErr.isDriveAuthError) {
+                    throw maskErr;
+                  }
+                  layerWarnings.push('mặt nạ chủ thể');
+                }
               } else if (existing.subjectMaskDriveFileId) {
                 subjectMaskPatch.subjectMaskDriveFileId = null;
                 subjectMaskPatch.subjectMaskMimeType = null;
                 subjectMaskPatch.subjectMaskSizeBytes = 0;
               }
 
-              const updated = await nc41ApiClient.updatePhoto(existing.id, {
+              set({
+                uploadProgress: {
+                  active: true,
+                  stage: 'Đang lưu thông tin chỉnh sửa...',
+                  percent: 92,
+                },
+              });
+
+              const baseUpdatePayload = {
                 filmStock: snap.filmStock,
                 params: filmParamsToApiParams(cleanParams),
                 activeRecipeId: snap.activeRecipeId,
@@ -2689,10 +2746,30 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
                 thumbnailMimeType: thumbMime,
                 thumbnailSizeBytes: newThumbBlob.size,
                 ...(isReplacing ? { confirmReplaceThumbnail: true } : {}),
-                ...retouchPatch,
-                ...subjectMaskPatch,
-                ...(apiEditHistory !== null ? { editHistory: apiEditHistory } : {}),
-              });
+              };
+
+              let updated;
+              try {
+                updated = await nc41ApiClient.updatePhoto(existing.id, {
+                  ...baseUpdatePayload,
+                  ...retouchPatch,
+                  ...subjectMaskPatch,
+                  ...(apiEditHistory !== null
+                    ? { editHistory: apiEditHistory }
+                    : {}),
+                });
+              } catch (patchErr) {
+                // Backward-compatibility if backend hasn't been migrated/restarted yet
+                if (patchErr instanceof ApiError && patchErr.status === 400) {
+                  updated = await nc41ApiClient.updatePhoto(
+                    existing.id,
+                    baseUpdatePayload
+                  );
+                  layerWarnings.push('metadata đồng bộ mới (hãy migrate/khởi động lại backend)');
+                } else {
+                  throw patchErr;
+                }
+              }
 
               const existingLocal =
                 get().recentEdits.find((e) => e.id === existing.id) ?? existing;
@@ -2702,12 +2779,22 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
                 ...get().recentEdits.filter((e) => e.id !== mapped.id),
               ].sort((a, b) => b.updatedAt - a.updatedAt);
 
-              set({ recentEdits: nextList });
+              set({
+                recentEdits: nextList,
+                uploadProgress: {
+                  active: true,
+                  stage: 'Hoàn tất',
+                  percent: 100,
+                },
+              });
               await webDarkroomStorage.saveRecentEdits(nextList);
               void useAuthStore.getState().refreshDriveQuota();
-              syncedToast = isReplacing
-                ? 'Đã lưu tiến độ và cập nhật thumbnail trên Google Drive'
-                : 'Đã lưu tiến độ chỉnh sửa';
+              syncedToast =
+                layerWarnings.length > 0
+                  ? `Đã lưu thumbnail & thông số (chưa đồng bộ: ${layerWarnings.join(', ')})`
+                  : isReplacing
+                    ? 'Đã lưu tiến độ và cập nhật đầy đủ trên Google Drive'
+                    : 'Đã lưu tiến độ chỉnh sửa';
             } catch (err) {
               try {
                 const updatedMeta = await nc41ApiClient.updatePhoto(
