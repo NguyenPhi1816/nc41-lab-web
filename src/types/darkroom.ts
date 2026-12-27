@@ -38,6 +38,18 @@ export const PhotoSource = {
 } as const;
 export type PhotoSource = (typeof PhotoSource)[keyof typeof PhotoSource];
 
+export interface EditorHistorySnapshot {
+  filmStock: FilmStockId;
+  params: FilmParams;
+  activeRecipeId: string | null;
+  activeCommunityRecipe: { id: string; name: string } | null;
+}
+
+export interface PhotoEditHistory {
+  past: EditorHistorySnapshot[];
+  future: EditorHistorySnapshot[];
+}
+
 export interface RecentEdit {
   id: string;
   rawFileKey: string;
@@ -64,5 +76,10 @@ export interface RecentEdit {
   retouchMimeType?: string | null;
   retouchSizeBytes?: number | null;
   retouchContentPath?: string | null;
+  subjectMaskDriveFileId?: string | null;
+  subjectMaskMimeType?: string | null;
+  subjectMaskSizeBytes?: number | null;
+  subjectMaskContentPath?: string | null;
+  editHistory?: PhotoEditHistory | null;
   syncedToCloud?: boolean;
 }

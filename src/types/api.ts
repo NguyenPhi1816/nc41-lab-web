@@ -86,7 +86,11 @@ export interface DriveQuotaResponse {
   nc41UsedBytes: number | string;
 }
 
-export type UploadPurpose = 'original' | 'thumbnail' | 'retouch';
+export type UploadPurpose =
+  | 'original'
+  | 'thumbnail'
+  | 'retouch'
+  | 'subject_mask';
 
 export interface UploadSessionRequest {
   purpose: UploadPurpose;
@@ -199,6 +203,18 @@ export interface ApiPhotoParams {
   subjectAutoMask?: boolean;
 }
 
+export interface ApiEditHistorySnapshot {
+  filmStock: FilmStockId;
+  params: ApiPhotoParams;
+  activeRecipeId: string | null;
+  activeCommunityRecipe: { id: string; name: string } | null;
+}
+
+export interface ApiPhotoEditHistory {
+  past: ApiEditHistorySnapshot[];
+  future: ApiEditHistorySnapshot[];
+}
+
 export interface ApiPhotoEdit {
   id: string;
   userId: string;
@@ -222,6 +238,11 @@ export interface ApiPhotoEdit {
   retouchMimeType?: string | null;
   retouchSizeBytes?: number | string | null;
   retouchContentPath?: string | null;
+  subjectMaskDriveFileId?: string | null;
+  subjectMaskMimeType?: string | null;
+  subjectMaskSizeBytes?: number | string | null;
+  subjectMaskContentPath?: string | null;
+  editHistory?: ApiPhotoEditHistory | null;
   createdAt: string | number;
   updatedAt: string | number;
 }
@@ -254,6 +275,9 @@ export interface CreatePhotoRequest {
   retouchDriveFileId?: string | null;
   retouchMimeType?: string | null;
   retouchSizeBytes?: number | null;
+  subjectMaskDriveFileId?: string | null;
+  subjectMaskMimeType?: string | null;
+  subjectMaskSizeBytes?: number | null;
 }
 
 export interface UpdatePhotoRequest {
@@ -268,6 +292,10 @@ export interface UpdatePhotoRequest {
   retouchDriveFileId?: string | null;
   retouchMimeType?: string | null;
   retouchSizeBytes?: number | null;
+  subjectMaskDriveFileId?: string | null;
+  subjectMaskMimeType?: string | null;
+  subjectMaskSizeBytes?: number | null;
+  editHistory?: ApiPhotoEditHistory | null;
 }
 
 // =========================================================================

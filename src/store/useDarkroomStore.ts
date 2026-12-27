@@ -16,6 +16,7 @@ import {
   mapApiRecipeToCustomRecipe,
   mapCustomRecipeToPayload,
   nc41ApiClient,
+  photoEditHistoryToApiHistory,
 } from '@/services/nc41ApiClient';
 import {
   createRecipeFromParams,
@@ -28,7 +29,12 @@ import {
   runWithServerReady,
 } from '@/store/useBackendStore';
 import type { DriveImportResponse } from '@/types/api';
-import { PhotoSource, type CustomRecipe, type RecentEdit } from '@/types/darkroom';
+import {
+  PhotoSource,
+  type CustomRecipe,
+  type PhotoEditHistory,
+  type RecentEdit,
+} from '@/types/darkroom';
 import {
   createFilmParams,
   DynamicRangeMode,
@@ -308,7 +314,9 @@ interface DarkroomStoreState {
     panX: number,
     panY: number
   ) => { zoom: number; panX: number; panY: number };
-  saveEditorProgress: () => Promise<boolean>;
+  saveEditorProgress: (
+    editHistory?: PhotoEditHistory | null
+  ) => Promise<boolean>;
   discardEditorChanges: () => Promise<void>;
   leaveEditor: () => Promise<void>;
   exportEditorFullRes: (
@@ -897,6 +905,11 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
     retouchMimeType?: string | null;
     retouchSizeBytes?: number | null;
     retouchContentPath?: string | null;
+    subjectMaskDriveFileId?: string | null;
+    subjectMaskMimeType?: string | null;
+    subjectMaskSizeBytes?: number | null;
+    subjectMaskContentPath?: string | null;
+    editHistory?: PhotoEditHistory | null;
     syncedToCloud?: boolean;
   }) => {
     const now = Date.now();
@@ -966,6 +979,26 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         entry.retouchContentPath !== undefined
           ? entry.retouchContentPath
           : existing?.retouchContentPath ?? null,
+      subjectMaskDriveFileId:
+        entry.subjectMaskDriveFileId !== undefined
+          ? entry.subjectMaskDriveFileId
+          : existing?.subjectMaskDriveFileId ?? null,
+      subjectMaskMimeType:
+        entry.subjectMaskMimeType !== undefined
+          ? entry.subjectMaskMimeType
+          : existing?.subjectMaskMimeType ?? null,
+      subjectMaskSizeBytes:
+        entry.subjectMaskSizeBytes !== undefined
+          ? entry.subjectMaskSizeBytes
+          : existing?.subjectMaskSizeBytes ?? null,
+      subjectMaskContentPath:
+        entry.subjectMaskContentPath !== undefined
+          ? entry.subjectMaskContentPath
+          : existing?.subjectMaskContentPath ?? null,
+      editHistory:
+        entry.editHistory !== undefined
+          ? entry.editHistory
+          : existing?.editHistory ?? null,
       syncedToCloud:
         entry.syncedToCloud !== undefined
           ? entry.syncedToCloud
@@ -1271,9 +1304,29 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
       let restoredMask: SubjectMaskBuffer | null = null;
       let restoredRetouch: RetouchLayerBuffer | null = null;
       if (options.existingRecent && !options.recipeToApply) {
-        const cachedMaskBlob = await webDarkroomStorage.loadBinaryFile(
+        let cachedMaskBlob = await webDarkroomStorage.loadBinaryFile(
           subjectMaskStorageKey(options.recentId)
         );
+        if (
+          !cachedMaskBlob &&
+          options.existingRecent.subjectMaskDriveFileId &&
+          isCloudSignedIn() &&
+          isDriveAccessAvailable()
+        ) {
+          try {
+            const downloadedMask = await nc41ApiClient.fetchDriveImageBlob(
+              options.existingRecent.subjectMaskDriveFileId,
+              options.existingRecent.subjectMaskContentPath
+            );
+            await webDarkroomStorage.saveBinaryFile(
+              subjectMaskStorageKey(options.recentId),
+              downloadedMask
+            );
+            cachedMaskBlob = downloadedMask;
+          } catch {
+            // Non-blocking: EditorPage can re-encode mask via AI if download fails
+          }
+        }
         if (cachedMaskBlob) {
           const decodedMask = await decodeMaskPngBlob(cachedMaskBlob);
           if (decodedMask) {
@@ -1679,19 +1732,24 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
             get().recentEdits.map((e) => [e.id, e])
           );
 
-          const staleRetouchKeys: string[] = [];
+          const staleCacheKeys: string[] = [];
           const mappedPhotos = photosRes.items.map((item) => {
             const local = existingLocalMap.get(item.id);
             const serverRetouchId = item.retouchDriveFileId ?? null;
             const localRetouchId = local?.retouchDriveFileId ?? null;
             if (local && serverRetouchId !== localRetouchId) {
-              staleRetouchKeys.push(retouchLayerStorageKey(item.id));
+              staleCacheKeys.push(retouchLayerStorageKey(item.id));
+            }
+            const serverMaskId = item.subjectMaskDriveFileId ?? null;
+            const localMaskId = local?.subjectMaskDriveFileId ?? null;
+            if (local && serverMaskId !== localMaskId) {
+              staleCacheKeys.push(subjectMaskStorageKey(item.id));
             }
             return mapApiPhotoToRecentEdit(item, local);
           });
-          if (staleRetouchKeys.length > 0) {
+          if (staleCacheKeys.length > 0) {
             await Promise.all(
-              staleRetouchKeys.map((k) => webDarkroomStorage.deleteBinaryFile(k))
+              staleCacheKeys.map((k) => webDarkroomStorage.deleteBinaryFile(k))
             );
           }
 
@@ -1751,19 +1809,24 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
             currentMeta.limit
           );
           const existingMap = new Map(get().recentEdits.map((e) => [e.id, e]));
-          const staleRetouchKeys: string[] = [];
+          const staleCacheKeys: string[] = [];
           const nextMapped = res.items.map((item) => {
             const local = existingMap.get(item.id);
             const serverRetouchId = item.retouchDriveFileId ?? null;
             const localRetouchId = local?.retouchDriveFileId ?? null;
             if (local && serverRetouchId !== localRetouchId) {
-              staleRetouchKeys.push(retouchLayerStorageKey(item.id));
+              staleCacheKeys.push(retouchLayerStorageKey(item.id));
+            }
+            const serverMaskId = item.subjectMaskDriveFileId ?? null;
+            const localMaskId = local?.subjectMaskDriveFileId ?? null;
+            if (local && serverMaskId !== localMaskId) {
+              staleCacheKeys.push(subjectMaskStorageKey(item.id));
             }
             return mapApiPhotoToRecentEdit(item, local);
           });
-          if (staleRetouchKeys.length > 0) {
+          if (staleCacheKeys.length > 0) {
             await Promise.all(
-              staleRetouchKeys.map((k) => webDarkroomStorage.deleteBinaryFile(k))
+              staleCacheKeys.map((k) => webDarkroomStorage.deleteBinaryFile(k))
             );
           }
           const mergedMap = new Map(get().recentEdits.map((e) => [e.id, e]));
@@ -2416,7 +2479,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
       }));
     },
 
-    saveEditorProgress: async () => {
+    saveEditorProgress: async (editHistory) => {
       const snap = get().activeEditorSession;
       if (!snap.hasImage || !snap.recentId || !snap.rawFileKey) return false;
 
@@ -2425,10 +2488,16 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         ...snap.params,
         showOriginal: false,
       };
+      const nextEditHistory =
+        editHistory !== undefined
+          ? editHistory
+          : existing?.editHistory ?? null;
+      const apiEditHistory = photoEditHistoryToApiHistory(nextEditHistory);
 
       const thumbnailKey = existing?.thumbnailKey ?? `thumb_${snap.recentId}.jpg`;
       const maskKey = subjectMaskStorageKey(snap.recentId);
       const activeMask = nc41WebEngine.getEditorSubjectMask();
+      let maskPngToSync: Blob | null = null;
       if (activeMask) {
         let maskPng = nc41WebEngine.getEditorSubjectMaskPng();
         if (!maskPng) {
@@ -2440,6 +2509,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         }
         if (maskPng) {
           await webDarkroomStorage.saveBinaryFile(maskKey, maskPng);
+          maskPngToSync = maskPng;
         }
       } else {
         await webDarkroomStorage.deleteBinaryFile(maskKey);
@@ -2494,6 +2564,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         activeRecipeId: snap.activeRecipeId,
         source: existing?.source ?? PhotoSource.IMPORTED,
         createdAt: existing?.createdAt,
+        editHistory: nextEditHistory,
       });
 
       const nextBaseline: SavedEditorBaseline = {
@@ -2582,6 +2653,34 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
                 retouchPatch.retouchSizeBytes = 0;
               }
 
+              const subjectMaskPatch: {
+                subjectMaskDriveFileId?: string | null;
+                subjectMaskMimeType?: string | null;
+                subjectMaskSizeBytes?: number;
+              } = {};
+              if (maskPngToSync) {
+                const maskMime = maskPngToSync.type || 'image/png';
+                const maskSession = await nc41ApiClient.createUploadSession({
+                  purpose: 'subject_mask',
+                  fileName: `subject_mask_${existing.id}_${Date.now()}.png`,
+                  mimeType: maskMime,
+                  fileSizeBytes: maskPngToSync.size,
+                });
+                const uploadedMask =
+                  await nc41ApiClient.uploadBlobToDriveSession(
+                    maskSession.uploadUrl,
+                    maskPngToSync,
+                    maskSession.mimeType || maskMime
+                  );
+                subjectMaskPatch.subjectMaskDriveFileId = uploadedMask.id;
+                subjectMaskPatch.subjectMaskMimeType = maskMime;
+                subjectMaskPatch.subjectMaskSizeBytes = maskPngToSync.size;
+              } else if (existing.subjectMaskDriveFileId) {
+                subjectMaskPatch.subjectMaskDriveFileId = null;
+                subjectMaskPatch.subjectMaskMimeType = null;
+                subjectMaskPatch.subjectMaskSizeBytes = 0;
+              }
+
               const updated = await nc41ApiClient.updatePhoto(existing.id, {
                 filmStock: snap.filmStock,
                 params: filmParamsToApiParams(cleanParams),
@@ -2591,6 +2690,8 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
                 thumbnailSizeBytes: newThumbBlob.size,
                 ...(isReplacing ? { confirmReplaceThumbnail: true } : {}),
                 ...retouchPatch,
+                ...subjectMaskPatch,
+                ...(apiEditHistory !== null ? { editHistory: apiEditHistory } : {}),
               });
 
               const existingLocal =
@@ -2615,6 +2716,9 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
                     filmStock: snap.filmStock,
                     params: filmParamsToApiParams(cleanParams),
                     activeRecipeId: snap.activeRecipeId,
+                    ...(apiEditHistory !== null
+                      ? { editHistory: apiEditHistory }
+                      : {}),
                   }
                 );
                 const existingLocal =
@@ -2664,6 +2768,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
             filmStock: snap.filmStock,
             params: filmParamsToApiParams(cleanParams),
             activeRecipeId: snap.activeRecipeId,
+            ...(apiEditHistory !== null ? { editHistory: apiEditHistory } : {}),
           });
           const existingLocal =
             get().recentEdits.find((e) => e.id === existing.id) ?? existing;

@@ -1,6 +1,8 @@
 import type {
   ApiCommunityRecipe,
+  ApiEditHistorySnapshot,
   ApiPhotoEdit,
+  ApiPhotoEditHistory,
   ApiPhotoParams,
   ApiRecipe,
   AuthSessionResponse,
@@ -35,7 +37,13 @@ import type {
   VisionInpaintResponse,
   VisionWarmupResponse,
 } from '@/types/api';
-import { PhotoSource, type CustomRecipe, type RecentEdit } from '@/types/darkroom';
+import {
+  PhotoSource,
+  type CustomRecipe,
+  type EditorHistorySnapshot,
+  type PhotoEditHistory,
+  type RecentEdit,
+} from '@/types/darkroom';
 import {
   createDefaultHslAdjustments,
   createDefaultLightroomAdjustments,
@@ -44,6 +52,7 @@ import {
   clampNormalizedCropRect,
   DynamicRangeMode,
   EffectStrength,
+  FILM_STOCK_META,
   FilmStockId,
   GrainMode,
   GrainSizeMode,
@@ -1310,6 +1319,67 @@ export function apiParamsToFilmParams(
   });
 }
 
+export function photoEditHistoryToApiHistory(
+  history: PhotoEditHistory | null | undefined,
+  maxSteps = 20
+): ApiPhotoEditHistory | null {
+  if (!history) return null;
+  const encode = (snap: EditorHistorySnapshot): ApiEditHistorySnapshot => ({
+    filmStock: snap.filmStock,
+    params: filmParamsToApiParams(snap.params),
+    activeRecipeId: snap.activeRecipeId ?? null,
+    activeCommunityRecipe: snap.activeCommunityRecipe ?? null,
+  });
+  return {
+    past: history.past.slice(-maxSteps).map(encode),
+    future: history.future.slice(0, maxSteps).map(encode),
+  };
+}
+
+export function apiHistoryToPhotoEditHistory(
+  raw: unknown,
+  maxSteps = 20
+): PhotoEditHistory | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const rec = raw as Record<string, unknown>;
+  const decodeList = (arr: unknown): EditorHistorySnapshot[] => {
+    if (!Array.isArray(arr)) return [];
+    const out: EditorHistorySnapshot[] = [];
+    for (const item of arr) {
+      if (!item || typeof item !== 'object') continue;
+      const entry = item as Record<string, unknown>;
+      const stock = entry.filmStock as FilmStockId | undefined;
+      if (!stock || !FILM_STOCK_META[stock]) continue;
+      const comm =
+        entry.activeCommunityRecipe &&
+        typeof entry.activeCommunityRecipe === 'object'
+          ? (entry.activeCommunityRecipe as Record<string, unknown>)
+          : null;
+      out.push({
+        filmStock: stock,
+        params: apiParamsToFilmParams(
+          entry.params && typeof entry.params === 'object'
+            ? (entry.params as Record<string, unknown>)
+            : null
+        ),
+        activeRecipeId:
+          typeof entry.activeRecipeId === 'string'
+            ? entry.activeRecipeId
+            : null,
+        activeCommunityRecipe:
+          comm && typeof comm.id === 'string' && typeof comm.name === 'string'
+            ? { id: comm.id, name: comm.name }
+            : null,
+      });
+    }
+    return out;
+  };
+  return {
+    past: decodeList(rec.past).slice(-maxSteps),
+    future: decodeList(rec.future).slice(0, maxSteps),
+  };
+}
+
 export function mapApiPhotoToRecentEdit(
   item: ApiPhotoEdit,
   existingLocal?: RecentEdit | null
@@ -1347,6 +1417,17 @@ export function mapApiPhotoToRecentEdit(
         ? toNumber(item.retouchSizeBytes, 0)
         : null,
     retouchContentPath: item.retouchContentPath ?? null,
+    subjectMaskDriveFileId: item.subjectMaskDriveFileId ?? null,
+    subjectMaskMimeType: item.subjectMaskMimeType ?? null,
+    subjectMaskSizeBytes:
+      item.subjectMaskSizeBytes != null
+        ? toNumber(item.subjectMaskSizeBytes, 0)
+        : null,
+    subjectMaskContentPath: item.subjectMaskContentPath ?? null,
+    editHistory:
+      item.editHistory !== undefined
+        ? apiHistoryToPhotoEditHistory(item.editHistory)
+        : existingLocal?.editHistory ?? null,
     syncedToCloud: true,
   };
 }
@@ -1646,6 +1727,7 @@ export const nc41ApiClient = {
     const involvesDriveFileChange =
       payload.thumbnailDriveFileId !== undefined ||
       payload.retouchDriveFileId !== undefined ||
+      payload.subjectMaskDriveFileId !== undefined ||
       Boolean(payload.confirmReplaceThumbnail);
     return apiRequest<ApiPhotoEdit>(`/photos/${encodeURIComponent(id)}`, {
       method: 'PATCH',

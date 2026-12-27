@@ -86,7 +86,10 @@ import { mapCommunityRecipeToCustomRecipe } from '@/services/nc41ApiClient';
 import { webDarkroomStorage } from '@/storage/webDarkroomStorage';
 import { useDarkroomStore } from '@/store/useDarkroomStore';
 import type { ApiCommunityRecipe } from '@/types/api';
-import type { CustomRecipe } from '@/types/darkroom';
+import type {
+  CustomRecipe,
+  EditorHistorySnapshot,
+} from '@/types/darkroom';
 import {
   CropAspectRatio,
   DEFAULT_FILM_PARAMS,
@@ -111,14 +114,7 @@ import {
   subjectMaskStorageKey,
 } from '@/utils/subjectMaskCodec';
 
-interface EditorHistorySnapshot {
-  filmStock: FilmStockId;
-  params: FilmParams;
-  activeRecipeId: string | null;
-  activeCommunityRecipe: { id: string; name: string } | null;
-}
-
-const MAX_HISTORY_STEPS = 40;
+const MAX_HISTORY_STEPS = 20;
 
 const TOOL_GROUP_ITEMS: {
   id: EditorToolGroupId;
@@ -139,6 +135,7 @@ export function EditorPage() {
 
   const session = useDarkroomStore((s) => s.activeEditorSession);
   const officialLuts = useDarkroomStore((s) => s.officialLuts);
+  const recentEdits = useDarkroomStore((s) => s.recentEdits);
   const recipes = useDarkroomStore((s) => s.recipes);
   const pendingRecipeToApply = useDarkroomStore((s) => s.pendingRecipeToApply);
   const openFileInEditor = useDarkroomStore((s) => s.openFileInEditor);
@@ -295,12 +292,22 @@ export function EditorPage() {
     future: EditorHistorySnapshot[];
   }>({ sessionId: session.recentId, past: [], future: [] });
 
+  const savedHistory = useMemo(() => {
+    if (!session.recentId) return null;
+    return (
+      recentEdits.find((r) => r.id === session.recentId)?.editHistory ?? null
+    );
+  }, [recentEdits, session.recentId]);
+
   const history = useMemo(
     () =>
       historyState.sessionId === session.recentId
         ? { past: historyState.past, future: historyState.future }
-        : { past: [], future: [] },
-    [historyState, session.recentId]
+        : {
+            past: savedHistory?.past ?? [],
+            future: savedHistory?.future ?? [],
+          },
+    [historyState, session.recentId, savedHistory]
   );
 
   // Clean Sheets & Popover Menu
@@ -580,10 +587,14 @@ export function EditorPage() {
 
   const pushHistoryBeforeMutation = useCallback(() => {
     const snap = captureSnapshot();
-    const curSessionId =
-      useDarkroomStore.getState().activeEditorSession.recentId;
+    const state = useDarkroomStore.getState();
+    const curSessionId = state.activeEditorSession.recentId;
+    const seedPast =
+      state.recentEdits.find((r) => r.id === curSessionId)?.editHistory?.past ??
+      [];
     setHistoryState((prev) => {
-      const basePast = prev.sessionId === curSessionId ? prev.past : [];
+      const basePast =
+        prev.sessionId === curSessionId ? prev.past : seedPast;
       return {
         sessionId: curSessionId,
         past: [...basePast.slice(-(MAX_HISTORY_STEPS - 1)), snap],
@@ -618,11 +629,15 @@ export function EditorPage() {
     if (history.past.length === 0) return;
     const previous = history.past[history.past.length - 1];
     const currentSnap = captureSnapshot();
-    const curSessionId =
-      useDarkroomStore.getState().activeEditorSession.recentId;
+    const state = useDarkroomStore.getState();
+    const curSessionId = state.activeEditorSession.recentId;
+    const seed = state.recentEdits.find((r) => r.id === curSessionId)
+      ?.editHistory;
     setHistoryState((prev) => {
-      const basePast = prev.sessionId === curSessionId ? prev.past : [];
-      const baseFuture = prev.sessionId === curSessionId ? prev.future : [];
+      const basePast =
+        prev.sessionId === curSessionId ? prev.past : seed?.past ?? [];
+      const baseFuture =
+        prev.sessionId === curSessionId ? prev.future : seed?.future ?? [];
       return {
         sessionId: curSessionId,
         past: basePast.slice(0, -1),
@@ -636,11 +651,15 @@ export function EditorPage() {
     if (history.future.length === 0) return;
     const next = history.future[0];
     const currentSnap = captureSnapshot();
-    const curSessionId =
-      useDarkroomStore.getState().activeEditorSession.recentId;
+    const state = useDarkroomStore.getState();
+    const curSessionId = state.activeEditorSession.recentId;
+    const seed = state.recentEdits.find((r) => r.id === curSessionId)
+      ?.editHistory;
     setHistoryState((prev) => {
-      const basePast = prev.sessionId === curSessionId ? prev.past : [];
-      const baseFuture = prev.sessionId === curSessionId ? prev.future : [];
+      const basePast =
+        prev.sessionId === curSessionId ? prev.past : seed?.past ?? [];
+      const baseFuture =
+        prev.sessionId === curSessionId ? prev.future : seed?.future ?? [];
       return {
         sessionId: curSessionId,
         past: [...basePast.slice(-(MAX_HISTORY_STEPS - 1)), currentSnap],
@@ -662,11 +681,14 @@ export function EditorPage() {
     if (!session.hasImage || isSavingProgress) return false;
     setIsSavingProgress(true);
     try {
-      return await saveEditorProgress();
+      return await saveEditorProgress({
+        past: history.past.slice(-MAX_HISTORY_STEPS),
+        future: history.future.slice(0, MAX_HISTORY_STEPS),
+      });
     } finally {
       setIsSavingProgress(false);
     }
-  }, [session.hasImage, isSavingProgress, saveEditorProgress]);
+  }, [session.hasImage, isSavingProgress, saveEditorProgress, history]);
 
   useEffect(() => {
     if (!session.hasImage || !session.hasUnsavedThumbChanges) return;
