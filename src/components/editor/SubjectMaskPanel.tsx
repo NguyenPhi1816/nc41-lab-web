@@ -114,7 +114,7 @@ export function SubjectMaskPanel({
   }
 
   return (
-    <div className="flex flex-col gap-2 pb-1">
+    <div className="editor-panel-enter flex flex-col gap-2 pb-1 pt-1">
       {/* Real-time Subject & Background Exposure Sliders */}
       <div className="flex flex-col gap-1 rounded-xl bg-white/[0.04] px-3 py-1.5">
         <LightroomSlider
@@ -143,31 +143,31 @@ export function SubjectMaskPanel({
         />
       </div>
 
-      {/* Refine selection row (compact & friendly) */}
-      <div className="flex items-center justify-between gap-1.5">
+      {/* Refine selection row (mobile-friendly touch targets) */}
+      <div className="flex items-center justify-between gap-2">
         <div className="grid flex-1 grid-cols-2 gap-1 rounded-full bg-white/[0.06] p-0.5">
           <button
             type="button"
             onClick={() => onPointModeChange(1)}
-            className={`flex h-7 items-center justify-center gap-1 rounded-full text-[11px] font-medium transition-all active:scale-95 ${
+            className={`flex h-9 items-center justify-center gap-1.5 rounded-full text-xs font-medium transition-all active:scale-95 ${
               pointMode === 1
                 ? 'bg-white text-black shadow-sm'
-                : 'text-[#A0A0A0] hover:text-white'
+                : 'text-[#A8A8A8] hover:text-white'
             }`}
           >
-            <Plus className="h-3 w-3" />
+            <Plus className="h-3.5 w-3.5" />
             <span>Chọn thêm</span>
           </button>
           <button
             type="button"
             onClick={() => onPointModeChange(0)}
-            className={`flex h-7 items-center justify-center gap-1 rounded-full text-[11px] font-medium transition-all active:scale-95 ${
+            className={`flex h-9 items-center justify-center gap-1.5 rounded-full text-xs font-medium transition-all active:scale-95 ${
               pointMode === 0
                 ? 'bg-white text-black shadow-sm'
-                : 'text-[#A0A0A0] hover:text-white'
+                : 'text-[#A8A8A8] hover:text-white'
             }`}
           >
-            <Minus className="h-3 w-3" />
+            <Minus className="h-3.5 w-3.5" />
             <span>Bỏ bớt</span>
           </button>
         </div>
@@ -175,18 +175,18 @@ export function SubjectMaskPanel({
         <button
           type="button"
           onClick={onToggleShowMask}
-          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-all active:scale-90 ${
+          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-all active:scale-90 ${
             showMask
               ? 'bg-[#E5A93C]/20 text-[#E5A93C]'
-              : 'bg-white/[0.06] text-[#9A9A9A]'
+              : 'bg-white/[0.08] text-[#A8A8A8]'
           }`}
           title={showMask ? 'Ẩn vùng chọn' : 'Hiện vùng chọn'}
           aria-label={showMask ? 'Ẩn vùng chọn' : 'Hiện vùng chọn'}
         >
           {showMask ? (
-            <Eye className="h-3.5 w-3.5" />
+            <Eye className="h-4 w-4" />
           ) : (
-            <EyeOff className="h-3.5 w-3.5" />
+            <EyeOff className="h-4 w-4" />
           )}
         </button>
 
@@ -194,33 +194,33 @@ export function SubjectMaskPanel({
           type="button"
           disabled={!maskResult}
           onClick={onToggleInvert}
-          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-all active:scale-90 disabled:opacity-35 ${
+          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-all active:scale-90 disabled:opacity-35 ${
             invertMask
               ? 'bg-[#E5A93C]/20 text-[#E5A93C]'
-              : 'bg-white/[0.06] text-[#9A9A9A]'
+              : 'bg-white/[0.08] text-[#A8A8A8]'
           }`}
           title={invertMask ? 'Đang xem nền' : 'Xem vùng nền'}
           aria-label={invertMask ? 'Đang xem nền' : 'Xem vùng nền'}
         >
-          <Contrast className="h-3.5 w-3.5" />
+          <Contrast className="h-4 w-4" />
         </button>
 
         <button
           type="button"
           disabled={!maskResult && pointsCount === 0}
           onClick={onClearPoints}
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/[0.06] text-[#9A9A9A] transition-all active:scale-90 disabled:opacity-35"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-[#A8A8A8] transition-all active:scale-90 disabled:opacity-35"
           title="Chọn lại"
           aria-label="Chọn lại"
         >
-          <RotateCcw className="h-3.5 w-3.5" />
+          <RotateCcw className="h-4 w-4" />
         </button>
       </div>
 
       {isDecoding && (
         <div className="flex items-center justify-center gap-1.5">
-          <Loader2 className="h-3 w-3 animate-spin text-[#E5A93C]" />
-          <span className="text-[11px] text-[#9A9A9A]">
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E5A93C]" />
+          <span className="text-xs text-[#A3A3A3]">
             Đang cập nhật vùng chọn…
           </span>
         </div>

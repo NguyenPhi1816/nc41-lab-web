@@ -33,7 +33,7 @@ export function BottomSheet({
         onClick={onClose}
         aria-hidden="true"
       />
-      <div className="relative z-10 w-full max-w-[480px] rounded-t-3xl border-x border-t border-[#2A2A2A] bg-[#141414] px-5 pb-7 pt-3 shadow-2xl">
+      <div className="relative z-10 w-full max-w-[480px] rounded-t-3xl border-x border-t border-[#2A2A2A] bg-[#141414] px-5 pb-[calc(env(safe-area-inset-bottom,0px)+1.5rem)] pt-3 shadow-2xl">
         <div className="mx-auto mb-4 h-1 w-9 rounded-full bg-[#3A3A3A]" />
         {title && (
           <div className="mb-4 flex items-center justify-between gap-3">

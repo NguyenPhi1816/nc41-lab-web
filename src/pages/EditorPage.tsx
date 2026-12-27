@@ -1,25 +1,24 @@
 import {
+  Activity,
   ArrowLeft,
   Check,
+  ChevronLeft,
   Crop,
-  Download,
-  Eraser,
   FolderOpen,
   HardDrive,
   ImagePlus,
   Layers,
   Loader2,
   MoreHorizontal,
-  Palette,
   Redo2,
   RotateCcw,
   Save,
-  Scan,
-  Sparkles,
+  Search,
+  SlidersHorizontal,
   SplitSquareHorizontal,
-  Sun,
-  Triangle,
   Undo2,
+  Wand2,
+  X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -30,13 +29,23 @@ import {
   type PresetSubTab,
 } from '@/components/editor/ColorPresetsPanel';
 import { CropOverlay } from '@/components/editor/CropOverlay';
+import { CustomColorRecipePanel } from '@/components/editor/CustomColorRecipePanel';
 import { EditorAdjustmentPanels } from '@/components/editor/EditorAdjustmentPanels';
 import {
+  RETOUCH_SUB_TOOLS,
+  buildResetCustomRecipeParams,
   computeAutoLightAdjustments,
+  getAdjustModifiedCount,
+  getAllAdjustResetPatch,
+  getGroupForTool,
+  getGroupModifiedCount,
   getLightroom,
   getLightroomResetPatchForTool,
   getToolModifiedCount,
+  hasCustomRecipeTweaks,
+  type EditorToolGroupId,
   type EditorToolTab,
+  type RetouchSubToolTab,
 } from '@/components/editor/editorToolUtils';
 import { HistogramOverlay } from '@/components/editor/HistogramOverlay';
 import {
@@ -107,20 +116,15 @@ interface EditorHistorySnapshot {
 
 const MAX_HISTORY_STEPS = 40;
 
-const TOOL_DOCK_ITEMS: {
-  id: EditorToolTab;
+const TOOL_GROUP_ITEMS: {
+  id: EditorToolGroupId;
   label: string;
-  panelTitle: string;
   icon: typeof Layers;
 }[] = [
-  { id: 'PRESETS', label: 'Màu', panelTitle: 'Màu', icon: Layers },
-  { id: 'LIGHT', label: 'Sáng', panelTitle: 'Ánh sáng', icon: Sun },
-  { id: 'COLOR', label: 'Sắc độ', panelTitle: 'Màu sắc', icon: Palette },
-  { id: 'EFFECTS', label: 'Hiệu ứng', panelTitle: 'Hiệu ứng', icon: Sparkles },
-  { id: 'DETAIL', label: 'Chi tiết', panelTitle: 'Chi tiết', icon: Triangle },
-  { id: 'SUBJECT', label: 'Chủ thể', panelTitle: 'Chủ thể', icon: Scan },
-  { id: 'REMOVE', label: 'Xóa', panelTitle: 'Xóa vật thể', icon: Eraser },
-  { id: 'CROP', label: 'Cắt', panelTitle: 'Cắt & Xoay', icon: Crop },
+  { id: 'FILTERS', label: 'Bộ lọc', icon: Layers },
+  { id: 'ADJUST', label: 'Chỉnh', icon: SlidersHorizontal },
+  { id: 'RETOUCH', label: 'Sửa', icon: Wand2 },
+  { id: 'CROP', label: 'Cắt', icon: Crop },
 ];
 
 export function EditorPage() {
@@ -163,9 +167,41 @@ export function EditorPage() {
   const [isSavingProgress, setIsSavingProgress] = useState(false);
   const [unsavedExitOpen, setUnsavedExitOpen] = useState(false);
 
-  const [activeTool, setActiveTool] = useState<EditorToolTab | null>('PRESETS');
+  const [activeTool, setActiveTool] = useState<EditorToolTab | null>(null);
+  const [lastRetouchTool, setLastRetouchTool] =
+    useState<RetouchSubToolTab>('SUBJECT');
   const [presetSubTab, setPresetSubTab] = useState<PresetSubTab>(() =>
     useDarkroomStore.getState().recipes.length > 0 ? 'SAVED' : 'COMMUNITY'
+  );
+  const [recipeSheetOpen, setRecipeSheetOpen] = useState(false);
+  const [presetSearchOpen, setPresetSearchOpen] = useState(false);
+  const [showHistogramManual, setShowHistogramManual] = useState(false);
+
+  const handleSelectTool = useCallback((tool: EditorToolTab) => {
+    setActiveTool(tool);
+    if (tool === 'SUBJECT' || tool === 'REMOVE') {
+      setLastRetouchTool(tool);
+    }
+  }, []);
+
+  const handleSelectGroup = useCallback(
+    (group: EditorToolGroupId) => {
+      const currentGroup = activeTool ? getGroupForTool(activeTool) : null;
+      if (currentGroup === group) {
+        setActiveTool(null);
+        return;
+      }
+      if (group === 'FILTERS') {
+        setActiveTool('PRESETS');
+      } else if (group === 'ADJUST') {
+        setActiveTool('LIGHT');
+      } else if (group === 'RETOUCH') {
+        setActiveTool(lastRetouchTool);
+      } else {
+        setActiveTool('CROP');
+      }
+    },
+    [activeTool, lastRetouchTool]
   );
   const [communityRecipeState, setCommunityRecipeState] = useState<{
     sessionId: string | null;
@@ -824,7 +860,14 @@ export function EditorPage() {
   };
 
   const handleResetActiveTool = () => {
-    if (!activeTool || activeTool === 'PRESETS') {
+    if (!activeTool) return;
+    if (activeTool === 'PRESETS') {
+      if (recipeSheetOpen) {
+        pushHistoryBeforeMutation();
+        setEditorActiveRecipeId(null);
+        setActiveCommunityRecipe(null);
+        applyEditorParams(buildResetCustomRecipeParams(session.params), true);
+      }
       return;
     }
     if (activeTool === 'REMOVE') {
@@ -843,7 +886,11 @@ export function EditorPage() {
       );
       return;
     }
-    commitLr(getLightroomResetPatchForTool(activeTool));
+    if (activeTool === 'CROP') {
+      commitLr(getLightroomResetPatchForTool('CROP'));
+      return;
+    }
+    commitLr(getAllAdjustResetPatch());
   };
 
   const handleEncodeSubject = useCallback(
@@ -1911,17 +1958,42 @@ export function EditorPage() {
   const isShowingOriginal =
     isHoldingCompare || session.isComparingToggle || params.showOriginal;
 
-  const activeToolMeta = activeTool
-    ? TOOL_DOCK_ITEMS.find((t) => t.id === activeTool) ?? null
-    : null;
+  const activeGroup = activeTool ? getGroupForTool(activeTool) : null;
   const hasRemovalEdits = Boolean(removalBaseLayer) || removalHistory.length > 0;
-  const activeToolModifiedCount = activeTool
-    ? activeTool === 'REMOVE'
-      ? hasRemovalEdits
+  const recipeHasCustomTweaks = hasCustomRecipeTweaks(params);
+  const activeToolModifiedCount = activeGroup
+    ? activeGroup === 'FILTERS' && recipeSheetOpen
+      ? recipeHasCustomTweaks
         ? 1
         : 0
-      : getToolModifiedCount(activeTool, params)
+      : activeGroup === 'ADJUST'
+        ? getAdjustModifiedCount(params)
+        : activeTool === 'REMOVE'
+          ? hasRemovalEdits
+            ? 1
+            : 0
+          : activeTool
+            ? getToolModifiedCount(activeTool, params)
+            : 0
     : 0;
+  const isRemoveModeActive = activeTool === 'REMOVE';
+  const canSmartUndo = isRemoveModeActive
+    ? removalHistory.length > 0 && !removalIsProcessing
+    : history.past.length > 0;
+  const canSmartRedo = isRemoveModeActive
+    ? removalRedoHistory.length > 0 && !removalIsProcessing
+    : history.future.length > 0;
+  const showHistogram =
+    session.hasImage && (showHistogramManual || activeGroup === 'ADJUST');
+
+  const handleExport = () => {
+    if (!session.hasImage) return;
+    void exportEditorFullRes(
+      params.recipeEnabled === false
+        ? 'Lightroom'
+        : (activeCommunityRecipe?.name ?? activeRecipe?.name ?? null)
+    );
+  };
 
   return (
     <div className="flex h-dvh flex-col bg-black">
@@ -1933,56 +2005,74 @@ export function EditorPage() {
         onChange={handleFileChange}
       />
 
-      {/* 1. Minimal Frosted Mobile Top Bar */}
-      <header className="flex min-h-[52px] shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] bg-black/85 px-2.5 pt-[env(safe-area-inset-top)] backdrop-blur-xl">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
+      {/* 1. Minimal Native Top Bar: Back | Smart Undo/Redo | Export | More */}
+      <header className="flex min-h-[54px] shrink-0 items-center justify-between gap-2 bg-black/90 px-2 pt-[env(safe-area-inset-top)] backdrop-blur-xl">
+        <div className="flex min-w-0 items-center gap-1">
           <button
             type="button"
             onClick={() => void handleBack()}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white transition-all active:scale-90 active:bg-white/10"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white transition-all active:scale-90 active:bg-white/10"
             aria-label="Quay lại"
           >
             <ArrowLeft className="h-5 w-5" />
           </button>
 
-          <div className="flex min-w-0 flex-col">
-            <p className="truncate text-sm font-semibold leading-tight text-white">
-              {session.hasImage ? activeLookLabel : 'Phòng tối'}
-            </p>
-          </div>
+          <p className="hidden truncate text-sm font-semibold text-white sm:block">
+            {session.hasImage ? activeLookLabel : 'Phòng tối'}
+          </p>
+        </div>
+
+        {/* Center Contextual Undo / Redo (automatically targets Object Removal in REMOVE mode) */}
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            disabled={!canSmartUndo}
+            onClick={() => {
+              if (isRemoveModeActive) handleUndoRemovalPatch();
+              else void handleUndo();
+            }}
+            className="flex h-11 w-11 items-center justify-center rounded-full text-white transition-all active:scale-90 active:bg-white/10 disabled:text-white/25"
+            aria-label={isRemoveModeActive ? 'Hoàn tác nét xóa' : 'Hoàn tác'}
+            title={isRemoveModeActive ? 'Hoàn tác nét xóa' : 'Hoàn tác'}
+          >
+            <Undo2 className="h-[18px] w-[18px]" />
+          </button>
+
+          <button
+            type="button"
+            disabled={!canSmartRedo}
+            onClick={() => {
+              if (isRemoveModeActive) handleRedoRemovalPatch();
+              else void handleRedo();
+            }}
+            className="flex h-11 w-11 items-center justify-center rounded-full text-white transition-all active:scale-90 active:bg-white/10 disabled:text-white/25"
+            aria-label={isRemoveModeActive ? 'Làm lại nét xóa' : 'Làm lại'}
+            title={isRemoveModeActive ? 'Làm lại nét xóa' : 'Làm lại'}
+          >
+            <Redo2 className="h-[18px] w-[18px]" />
+          </button>
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
-            disabled={history.past.length === 0}
-            onClick={() => void handleUndo()}
-            className="flex h-9 w-9 items-center justify-center rounded-full text-white transition-all active:scale-90 active:bg-white/10 disabled:text-[#3A3A3A]"
-            aria-label="Hoàn tác"
+            disabled={!session.hasImage}
+            onClick={handleExport}
+            className="flex h-9 items-center justify-center rounded-full bg-white px-4 text-xs font-semibold text-black transition-all active:scale-95 disabled:bg-white/15 disabled:text-white/40"
           >
-            <Undo2 className="h-4 w-4" />
-          </button>
-
-          <button
-            type="button"
-            disabled={history.future.length === 0}
-            onClick={() => void handleRedo()}
-            className="flex h-9 w-9 items-center justify-center rounded-full text-white transition-all active:scale-90 active:bg-white/10 disabled:text-[#3A3A3A]"
-            aria-label="Làm lại"
-          >
-            <Redo2 className="h-4 w-4" />
+            Xuất
           </button>
 
           <button
             type="button"
             onClick={() => setMoreMenuOpen(true)}
-            className="relative flex h-9 w-9 items-center justify-center rounded-full text-white transition-all active:scale-90 active:bg-white/10"
+            className="relative flex h-11 w-11 items-center justify-center rounded-full text-white transition-all active:scale-90 active:bg-white/10"
             aria-label="Tùy chọn khác"
           >
-            <MoreHorizontal className="h-4 w-4" />
+            <MoreHorizontal className="h-[18px] w-[18px]" />
             {session.hasImage && session.hasUnsavedThumbChanges && (
               <span
-                className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[#E5A93C]"
+                className="absolute right-2.5 top-2.5 h-1.5 w-1.5 rounded-full bg-[#E5A93C]"
                 aria-hidden="true"
               />
             )}
@@ -2098,16 +2188,16 @@ export function EditorPage() {
           />
         )}
 
-        {/* Always-On Histogram & Optional Zoom Badge */}
-        {session.hasImage && (
+        {/* Contextual Histogram (auto-shown in Adjust or manual toggle) & Zoom Badge */}
+        {session.hasImage && (showHistogram || session.zoomScale > 1.02) && (
           <div className="absolute left-3 top-2.5 flex flex-col items-start gap-2">
-            <HistogramOverlay data={histogramData} />
+            {showHistogram && <HistogramOverlay data={histogramData} />}
             {session.zoomScale > 1.02 && (
               <button
                 type="button"
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={resetViewport}
-                className="font-mono-tech rounded-full bg-black/75 px-2.5 py-1 text-xs text-white backdrop-blur-sm"
+                className="font-mono-tech rounded-full bg-black/65 px-2.5 py-1 text-xs text-white backdrop-blur-md"
               >
                 {session.zoomScale.toFixed(1)}x
               </button>
@@ -2117,24 +2207,11 @@ export function EditorPage() {
 
         {/* Before/After Indicator (Top-Center Floating Pill) */}
         {session.hasImage && isShowingOriginal && (
-          <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-full border border-white/15 bg-black/75 px-3 py-1 shadow-lg backdrop-blur-md">
+          <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-full border border-white/15 bg-black/70 px-3 py-1 shadow-lg backdrop-blur-md">
             <span className="font-mono-tech text-xs font-medium text-white">
               ẢNH GỐC
             </span>
           </div>
-        )}
-
-        {/* Full-Screen Look Pill when bottom sheet is collapsed */}
-        {session.hasImage && !activeTool && (
-          <button
-            type="button"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={() => setActiveTool('PRESETS')}
-            className="absolute bottom-3 left-3 flex items-center gap-1.5 rounded-full border border-white/15 bg-black/65 px-3 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur-md transition-all active:scale-95"
-          >
-            <Layers className="h-3.5 w-3.5 text-[#E5A93C]" />
-            <span className="max-w-[160px] truncate">{activeLookLabel}</span>
-          </button>
         )}
 
         {/* Press-and-Hold Compare Original Button */}
@@ -2182,82 +2259,50 @@ export function EditorPage() {
                 showOriginal: latest.isComparingToggle,
               });
             }}
-            className={`absolute bottom-3 right-3 flex h-9 w-9 touch-none select-none items-center justify-center rounded-full border shadow-lg backdrop-blur-md transition-all active:scale-90 ${
+            className={`absolute bottom-3 right-3 flex h-11 w-11 touch-none select-none items-center justify-center rounded-full border shadow-lg backdrop-blur-md transition-all active:scale-90 ${
               isShowingOriginal
                 ? 'border-white bg-white text-black'
-                : 'border-white/15 bg-black/65 text-white'
+                : 'border-white/15 bg-black/45 text-white'
             }`}
             aria-label="Nhấn giữ để xem ảnh gốc"
             title="Nhấn giữ để xem ảnh gốc"
           >
-            <SplitSquareHorizontal className="h-4 w-4" />
+            <SplitSquareHorizontal className="h-[18px] w-[18px]" />
           </button>
         )}
       </div>
 
-      {/* 3. Calm iOS-Style Contextual Sheet */}
-      {activeTool && activeToolMeta && (
-        <section className="shrink-0 rounded-t-2xl border-t border-white/[0.08] bg-[#111111]/95 backdrop-blur-xl">
-          {/* Tappable Collapse Handle */}
-          <button
-            type="button"
-            onClick={() => setActiveTool(null)}
-            className="flex w-full items-center justify-center pb-0.5 pt-2"
-            aria-label="Thu gọn bảng công cụ"
-          >
-            <span className="h-1 w-9 rounded-full bg-white/20" />
-          </button>
-
-          {activeTool !== 'PRESETS' && (
-            <div className="flex h-8 items-center justify-between px-4">
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs font-semibold text-white">
-                  {activeToolMeta.panelTitle}
-                </span>
-                {activeToolModifiedCount > 0 && (
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#E5A93C]" />
-                )}
-              </div>
-              {activeToolModifiedCount > 0 && (
-                <button
-                  type="button"
-                  onClick={handleResetActiveTool}
-                  className="flex items-center gap-1 rounded-full px-2 py-0.5 text-xs text-[#9A9A9A] transition-colors hover:text-white active:scale-95"
-                >
-                  <RotateCcw className="h-3 w-3" />
-                  <span>Đặt lại</span>
-                </button>
-              )}
-            </div>
-          )}
-
-          <div
-            className={`overflow-y-auto px-4 ${
-              activeTool === 'PRESETS'
-                ? 'pb-2.5 pt-1.5'
-                : 'max-h-[232px] pb-3 pt-0.5'
-            }`}
-          >
+      {/* 3. Clean 2-Level Bottom Sheet / Dock (100% consistent footer across ALL 4 groups, zero photo dimming) */}
+      {activeTool && activeGroup ? (
+        <section className="shrink-0 rounded-t-3xl border-t border-white/[0.1] bg-[#111111]/92 shadow-[0_-12px_40px_rgba(0,0,0,0.65)] backdrop-blur-2xl">
+          <div className="max-h-[42dvh] overflow-y-auto px-4 pb-2.5 pt-2">
             {activeTool === 'PRESETS' ? (
-              <ColorPresetsPanel
-                subTab={presetSubTab}
-                onSubTabChange={setPresetSubTab}
-                filmStock={session.filmStock}
-                params={params}
-                recipes={recipes}
-                activeRecipeId={session.activeRecipeId}
-                activeCommunityRecipeId={activeCommunityRecipe?.id ?? null}
-                onClearColorPreset={handleClearColorPreset}
-                onApplySavedRecipe={(r) => void handleApplySavedRecipe(r)}
-                onApplyCommunityRecipe={(r) =>
-                  void handleApplyCommunityRecipe(r)
-                }
-                onSelectFilmStock={(s) => void handleSelectCustomFilmStock(s)}
-                onPreviewParams={handlePreviewRecipeParams}
-                onCommitParams={handleCommitRecipeParams}
-                onPreviewPresetAmount={previewPresetAmount}
-                onCommitPresetAmount={commitPresetAmount}
-              />
+              recipeSheetOpen ? (
+                <CustomColorRecipePanel
+                  filmStock={session.filmStock}
+                  params={params}
+                  onSelectFilmStock={(s) => void handleSelectCustomFilmStock(s)}
+                  onPreviewParams={handlePreviewRecipeParams}
+                  onCommitParams={handleCommitRecipeParams}
+                />
+              ) : (
+                <ColorPresetsPanel
+                  subTab={presetSubTab}
+                  onSubTabChange={setPresetSubTab}
+                  searchOpen={presetSearchOpen}
+                  params={params}
+                  recipes={recipes}
+                  activeRecipeId={session.activeRecipeId}
+                  activeCommunityRecipeId={activeCommunityRecipe?.id ?? null}
+                  onClearColorPreset={handleClearColorPreset}
+                  onApplySavedRecipe={(r) => void handleApplySavedRecipe(r)}
+                  onApplyCommunityRecipe={(r) =>
+                    void handleApplyCommunityRecipe(r)
+                  }
+                  onPreviewPresetAmount={previewPresetAmount}
+                  onCommitPresetAmount={commitPresetAmount}
+                />
+              )
             ) : activeTool === 'SUBJECT' ? (
               <SubjectMaskPanel
                 hasImage={session.hasImage}
@@ -2295,8 +2340,6 @@ export function EditorPage() {
                 appliedCount={
                   removalHistory.length + (removalBaseLayer ? 1 : 0)
                 }
-                canUndoPatch={removalHistory.length > 0}
-                canRedoPatch={removalRedoHistory.length > 0}
                 isProcessing={removalIsProcessing}
                 statusMessage={removalStatusMsg}
                 onShapeToolChange={(tool) => {
@@ -2328,8 +2371,6 @@ export function EditorPage() {
                       : 'Tô lên vật thể cần xóa'
                   );
                 }}
-                onUndoPatch={handleUndoRemovalPatch}
-                onRedoPatch={handleRedoRemovalPatch}
                 onClearAllPatches={handleClearAllRemovalPatches}
               />
             ) : (
@@ -2345,64 +2386,195 @@ export function EditorPage() {
               />
             )}
           </div>
-        </section>
-      )}
 
-      {/* 4. Minimal Frosted Mobile Bottom Dock */}
-      <nav
-        aria-label="Công cụ chỉnh ảnh"
-        className="grid shrink-0 grid-cols-8 border-t border-white/[0.06] bg-[#0A0A0A]/95 px-1 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur-xl"
-      >
-        {TOOL_DOCK_ITEMS.map((item) => {
-          const Icon = item.icon;
-          const isActive = activeTool === item.id;
-          const modCount =
-            item.id === 'REMOVE'
-              ? hasRemovalEdits
-                ? 1
-                : 0
-              : getToolModifiedCount(item.id, params);
-
-          return (
+          {/* Unified Balanced 3-Part Footer across ALL 4 groups */}
+          <nav
+            aria-label="Chức năng trong nhóm"
+            className="flex min-h-[56px] items-center justify-between gap-2 border-t border-white/[0.06] bg-[#0A0A0A]/90 px-3 pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)] pt-2"
+          >
             <button
-              key={item.id}
               type="button"
-              onClick={() =>
-                setActiveTool((prev) => (prev === item.id ? null : item.id))
+              onClick={() => {
+                if (activeGroup === 'FILTERS' && recipeSheetOpen) {
+                  setRecipeSheetOpen(false);
+                  return;
+                }
+                setPresetSearchOpen(false);
+                setRecipeSheetOpen(false);
+                setActiveTool(null);
+              }}
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-white transition-all hover:bg-white/[0.14] active:scale-90"
+              aria-label={
+                activeGroup === 'FILTERS' && recipeSheetOpen
+                  ? 'Quay về bộ lọc'
+                  : 'Quay về nhóm chức năng'
               }
-              className={`flex flex-col items-center justify-center gap-1 py-0.5 transition-all active:scale-95 ${
-                isActive ? 'text-white' : 'text-[#7A7A7A] hover:text-[#B8B8B8]'
-              }`}
+              title="Quay về"
             >
-              <div
-                className={`relative flex items-center justify-center rounded-full px-2 py-1 transition-colors ${
-                  isActive ? 'bg-white/12' : 'bg-transparent'
-                }`}
-              >
-                <Icon
-                  className="h-[18px] w-[18px]"
-                  strokeWidth={isActive ? 2.1 : 1.7}
-                />
-                {modCount > 0 && (
-                  <span
-                    className="absolute right-2 top-0.5 h-1.5 w-1.5 rounded-full bg-[#E5A93C]"
-                    aria-hidden="true"
-                  />
+              <ChevronLeft className="h-[18px] w-[18px]" />
+            </button>
+
+            {activeGroup === 'FILTERS' && !recipeSheetOpen ? (
+              <div className="grid max-w-[230px] flex-1 grid-cols-2 gap-1 rounded-full bg-white/[0.07] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setPresetSubTab('SAVED')}
+                  className={`flex min-h-[36px] items-center justify-center whitespace-nowrap rounded-full px-2.5 text-xs transition-all active:scale-95 ${
+                    presetSubTab === 'SAVED'
+                      ? 'bg-white font-semibold text-black shadow-sm'
+                      : 'text-[#B0B0B0] hover:text-white'
+                  }`}
+                >
+                  Đã lưu{recipes.length > 0 ? ` (${recipes.length})` : ''}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPresetSubTab('COMMUNITY')}
+                  className={`flex min-h-[36px] items-center justify-center whitespace-nowrap rounded-full px-2.5 text-xs transition-all active:scale-95 ${
+                    presetSubTab === 'COMMUNITY'
+                      ? 'bg-white font-semibold text-black shadow-sm'
+                      : 'text-[#B0B0B0] hover:text-white'
+                  }`}
+                >
+                  Cộng đồng
+                </button>
+              </div>
+            ) : activeGroup === 'RETOUCH' ? (
+              <div className="grid max-w-[230px] flex-1 grid-cols-2 gap-1 rounded-full bg-white/[0.07] p-0.5">
+                {RETOUCH_SUB_TOOLS.map((sub) => {
+                  const selected = activeTool === sub.id;
+                  const modCount =
+                    sub.id === 'REMOVE'
+                      ? hasRemovalEdits
+                        ? 1
+                        : 0
+                      : getToolModifiedCount(sub.id, params);
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      onClick={() => handleSelectTool(sub.id)}
+                      className={`flex min-h-[36px] items-center justify-center gap-1.5 rounded-full px-3 text-xs transition-all active:scale-95 ${
+                        selected
+                          ? 'bg-white font-semibold text-black shadow-sm'
+                          : 'text-[#B0B0B0] hover:text-white'
+                      }`}
+                    >
+                      <span>{sub.label === 'Xóa vật thể' ? 'Xóa' : sub.label}</span>
+                      {modCount > 0 && (
+                        <span
+                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                            selected ? 'bg-black' : 'bg-[#E5A93C]'
+                          }`}
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="flex flex-1 items-center justify-center gap-1.5">
+                <span className="text-sm font-semibold text-white">
+                  {activeGroup === 'FILTERS'
+                    ? 'Công thức film'
+                    : activeGroup === 'ADJUST'
+                      ? 'Chỉnh'
+                      : 'Cắt xén'}
+                </span>
+                {activeToolModifiedCount > 0 && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#E5A93C]" />
                 )}
               </div>
-              <span
-                className={`text-xs leading-none ${
-                  isActive ? 'font-semibold text-white' : 'font-normal'
-                }`}
-              >
-                {item.label}
-              </span>
-            </button>
-          );
-        })}
-      </nav>
+            )}
 
-      {/* 5. More Options Sheet (keeps top bar super clean) */}
+            {activeGroup === 'FILTERS' && !recipeSheetOpen ? (
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setPresetSearchOpen((v) => !v)}
+                  className={`flex h-10 w-10 items-center justify-center rounded-full transition-all active:scale-90 ${
+                    presetSearchOpen
+                      ? 'bg-white text-black'
+                      : 'bg-white/[0.08] text-[#D4D4D4] hover:text-white'
+                  }`}
+                  aria-label="Tìm màu"
+                  title="Tìm màu"
+                >
+                  {presetSearchOpen ? (
+                    <X className="h-4 w-4" />
+                  ) : (
+                    <Search className="h-4 w-4" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPresetSearchOpen(false);
+                    setRecipeSheetOpen(true);
+                  }}
+                  className="flex h-10 w-10 items-center justify-center rounded-full bg-white/[0.08] text-[#E5A93C] transition-all hover:bg-white/[0.14] active:scale-90"
+                  aria-label="Tùy chỉnh công thức film"
+                  title="Công thức film"
+                >
+                  <SlidersHorizontal className="h-4 w-4" />
+                </button>
+              </div>
+            ) : activeToolModifiedCount > 0 ? (
+              <button
+                type="button"
+                onClick={handleResetActiveTool}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-[#E5E5E5] transition-all hover:bg-white/[0.14] active:scale-90"
+                title="Đặt lại mục đang chọn"
+                aria-label="Đặt lại mục đang chọn"
+              >
+                <RotateCcw className="h-4 w-4" />
+              </button>
+            ) : (
+              <div className="h-11 w-11 shrink-0" aria-hidden="true" />
+            )}
+          </nav>
+        </section>
+      ) : (
+        /* 4. Four-Group Mobile Bottom Dock (shown initially and after tapping Back) */
+        <nav
+          aria-label="Nhóm công cụ chỉnh ảnh"
+          className="grid shrink-0 grid-cols-4 border-t border-white/[0.08] bg-[#0A0A0A]/95 px-2 pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)] pt-2 backdrop-blur-xl"
+        >
+          {TOOL_GROUP_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const modCount = getGroupModifiedCount(
+              item.id,
+              params,
+              hasRemovalEdits
+            );
+
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleSelectGroup(item.id)}
+                className="flex min-h-[60px] flex-col items-center justify-center gap-1 rounded-2xl text-[#D4D4D4] transition-all hover:text-white active:scale-95 active:bg-white/[0.08]"
+              >
+                <div className="relative flex h-8 w-14 items-center justify-center rounded-full">
+                  <Icon className="h-5 w-5" strokeWidth={1.85} />
+                  {modCount > 0 && (
+                    <span
+                      className="absolute right-3 top-1 h-1.5 w-1.5 rounded-full bg-[#E5A93C]"
+                      aria-hidden="true"
+                    />
+                  )}
+                </div>
+                <span className="text-xs font-medium leading-none">
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
+
+      {/* 5. More Options Sheet (secondary actions only) */}
       <BottomSheet
         open={moreMenuOpen}
         onClose={() => setMoreMenuOpen(false)}
@@ -2449,19 +2621,19 @@ export function EditorPage() {
 
           <button
             type="button"
-            disabled={!session.hasImage}
             onClick={() => {
+              setShowHistogramManual((v) => !v);
               setMoreMenuOpen(false);
-              void exportEditorFullRes(
-                params.recipeEnabled === false
-                  ? 'Lightroom'
-                  : (activeCommunityRecipe?.name ?? activeRecipe?.name ?? null)
-              );
             }}
-            className="flex items-center gap-3 rounded-xl px-3 py-3 text-sm text-white active:bg-[#1E1E1E] disabled:opacity-40"
+            className="flex items-center justify-between rounded-xl px-3 py-3 text-sm text-white active:bg-[#1E1E1E]"
           >
-            <Download className="h-4 w-4 text-[#E5E5E5]" />
-            <span>Xuất ảnh</span>
+            <div className="flex items-center gap-3">
+              <Activity className="h-4 w-4 text-[#E5E5E5]" />
+              <span>Biểu đồ sáng (Histogram)</span>
+            </div>
+            <span className="text-xs text-[#A3A3A3]">
+              {showHistogramManual ? 'Đang bật' : 'Tự động'}
+            </span>
           </button>
 
           <div className="my-1 h-px bg-white/[0.06]" />

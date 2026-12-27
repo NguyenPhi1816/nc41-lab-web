@@ -263,10 +263,10 @@ export function SegmentedRow<T extends string>({
               key={opt.value}
               type="button"
               onClick={() => onChange(opt.value)}
-              className={`font-mono-tech rounded-md px-2.5 py-1 text-[11px] transition-colors ${
+              className={`font-mono-tech min-h-[34px] rounded-md px-3 py-1 text-xs transition-colors active:scale-95 ${
                 active
                   ? 'bg-white font-semibold text-black'
-                  : 'text-[#7A7A7A] hover:text-white'
+                  : 'text-[#8A8A8A] hover:text-white'
               }`}
             >
               {opt.label}
@@ -282,6 +282,7 @@ interface WbShiftPadProps {
   red: number;
   blue: number;
   onChange: (red: number, blue: number) => void;
+  compact?: boolean;
 }
 
 function getWbDotColor(r: number, b: number): string {
@@ -304,7 +305,7 @@ function getWbDotColor(r: number, b: number): string {
   return `rgb(${rr}, ${gg}, ${bb})`;
 }
 
-export function WbShiftPad({ red, blue, onChange }: WbShiftPadProps) {
+export function WbShiftPad({ red, blue, onChange, compact = false }: WbShiftPadProps) {
   const padRef = useRef<HTMLDivElement>(null);
   const gestureRef = useRef({
     active: false,
@@ -338,6 +339,102 @@ export function WbShiftPad({ red, blue, onChange }: WbShiftPadProps) {
   // Center of each cell in 19x19 grid: ((idx + 0.5) / 19) * 100%
   const selLeftPct = ((red + 9 + 0.5) / 19) * 100;
   const selTopPct = ((9 - blue + 0.5) / 19) * 100;
+
+  if (compact) {
+    return (
+      <div className="flex items-center justify-center gap-5 py-0.5">
+        <div
+          ref={padRef}
+          onPointerDown={(e) => {
+            (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+            gestureRef.current.active = true;
+            gestureRef.current.moved = false;
+            gestureRef.current.startX = e.clientX;
+            gestureRef.current.startY = e.clientY;
+          }}
+          onPointerMove={(e) => {
+            if (!gestureRef.current.active) return;
+            const dist = Math.hypot(
+              e.clientX - gestureRef.current.startX,
+              e.clientY - gestureRef.current.startY
+            );
+            if (dist > 6) {
+              gestureRef.current.moved = true;
+              updateFromPointer(e.clientX, e.clientY);
+            }
+          }}
+          onPointerUp={(e) => {
+            if (!gestureRef.current.active) return;
+            const wasMoved = gestureRef.current.moved;
+            gestureRef.current.active = false;
+            gestureRef.current.moved = false;
+
+            if (!wasMoved) {
+              const now = Date.now();
+              if (now - gestureRef.current.lastTapAt < 350) {
+                gestureRef.current.lastTapAt = 0;
+                onChange(0, 0);
+              } else {
+                gestureRef.current.lastTapAt = now;
+                updateFromPointer(e.clientX, e.clientY);
+              }
+            }
+          }}
+          onPointerCancel={() => {
+            gestureRef.current.active = false;
+            gestureRef.current.moved = false;
+          }}
+          className="relative aspect-square w-[144px] shrink-0 touch-none select-none overflow-hidden rounded-2xl border border-white/[0.12] bg-black p-1.5"
+        >
+          {/* Crosshair lines passing through (0, 0) */}
+          <div className="pointer-events-none absolute inset-x-1.5 top-1/2 h-px -translate-y-1/2 bg-white/75" />
+          <div className="pointer-events-none absolute inset-y-1.5 left-1/2 w-px -translate-x-1/2 bg-white/75" />
+
+          {/* 19x19 Colored Dot Matrix */}
+          <div className="grid h-full w-full grid-cols-19 grid-rows-19 place-items-center">
+            {rows.map((b) =>
+              cols.map((r) => (
+                <span
+                  key={`${r},${b}`}
+                  style={{ backgroundColor: getWbDotColor(r, b) }}
+                  className="h-[2.5px] w-[2.5px] rounded-[0.5px]"
+                />
+              ))
+            )}
+          </div>
+
+          {/* Hollow White Square Selector */}
+          <div
+            style={{ left: `${selLeftPct}%`, top: `${selTopPct}%` }}
+            className="pointer-events-none absolute h-[11px] w-[11px] -translate-x-1/2 -translate-y-1/2 border-[1.5px] border-white"
+          />
+        </div>
+
+        <div className="flex min-w-[116px] flex-col items-start gap-2">
+          <div className="flex flex-col gap-0.5">
+            <span className="text-xs text-[#9A9A9A]">Dịch chuyển WB</span>
+            <span className="font-mono-tech text-base font-semibold tabular-nums text-white">
+              R{red > 0 ? `+${red}` : red} · B{blue > 0 ? `+${blue}` : blue}
+            </span>
+          </div>
+
+          <span className="text-xs leading-tight text-[#7A7A7A]">
+            Kéo hoặc chạm đúp để về tâm
+          </span>
+
+          {(red !== 0 || blue !== 0) && (
+            <button
+              type="button"
+              onClick={() => onChange(0, 0)}
+              className="flex min-h-[34px] items-center justify-center rounded-full bg-white/[0.1] px-3 text-xs font-medium text-white transition-all hover:bg-white/[0.16] active:scale-95"
+            >
+              Đặt về 0/0
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-2 py-1.5">

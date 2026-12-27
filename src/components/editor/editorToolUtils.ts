@@ -1,6 +1,11 @@
 import {
   CropAspectRatio,
+  DEFAULT_FILM_PARAMS,
+  DynamicRangeMode,
+  EffectStrength,
+  GrainMode,
   ORDERED_HSL_BANDS,
+  WhiteBalanceMode,
   createDefaultHslAdjustments,
   createDefaultLightroomAdjustments,
   type FilmParams,
@@ -17,6 +22,70 @@ export type EditorToolTab =
   | 'SUBJECT'
   | 'REMOVE'
   | 'CROP';
+
+export type EditorToolGroupId = 'FILTERS' | 'ADJUST' | 'RETOUCH' | 'CROP';
+
+export type AdjustSubToolTab = 'LIGHT' | 'COLOR' | 'EFFECTS' | 'DETAIL';
+export type RetouchSubToolTab = 'SUBJECT' | 'REMOVE';
+
+export const ADJUST_SUB_TOOLS: readonly {
+  id: AdjustSubToolTab;
+  label: string;
+}[] = [
+  { id: 'LIGHT', label: 'Sáng' },
+  { id: 'COLOR', label: 'Sắc độ' },
+  { id: 'EFFECTS', label: 'Hiệu ứng' },
+  { id: 'DETAIL', label: 'Chi tiết' },
+];
+
+export const RETOUCH_SUB_TOOLS: readonly {
+  id: RetouchSubToolTab;
+  label: string;
+}[] = [
+  { id: 'SUBJECT', label: 'Chủ thể' },
+  { id: 'REMOVE', label: 'Xóa vật thể' },
+];
+
+export function getGroupForTool(tool: EditorToolTab): EditorToolGroupId {
+  switch (tool) {
+    case 'PRESETS':
+      return 'FILTERS';
+    case 'LIGHT':
+    case 'COLOR':
+    case 'EFFECTS':
+    case 'DETAIL':
+      return 'ADJUST';
+    case 'SUBJECT':
+    case 'REMOVE':
+      return 'RETOUCH';
+    case 'CROP':
+      return 'CROP';
+  }
+}
+
+export function getGroupModifiedCount(
+  group: EditorToolGroupId,
+  params: FilmParams,
+  hasRemovalEdits: boolean
+): number {
+  switch (group) {
+    case 'FILTERS':
+      return getToolModifiedCount('PRESETS', params);
+    case 'ADJUST':
+      return (
+        getToolModifiedCount('LIGHT', params) +
+        getToolModifiedCount('COLOR', params) +
+        getToolModifiedCount('EFFECTS', params) +
+        getToolModifiedCount('DETAIL', params)
+      );
+    case 'RETOUCH':
+      return (
+        getToolModifiedCount('SUBJECT', params) + (hasRemovalEdits ? 1 : 0)
+      );
+    case 'CROP':
+      return getToolModifiedCount('CROP', params);
+  }
+}
 
 export function getLightroom(params: FilmParams): LightroomAdjustments {
   return params.lightroom ?? createDefaultLightroomAdjustments();
@@ -165,6 +234,79 @@ export function getLightroomResetPatchForTool(
         cropH: 1,
       };
   }
+}
+
+export function getAllAdjustResetPatch(): Partial<LightroomAdjustments> {
+  return {
+    exposure: 0,
+    contrast: 0,
+    highlights: 0,
+    shadows: 0,
+    whites: 0,
+    blacks: 0,
+    temp: 0,
+    tint: 0,
+    vibrance: 0,
+    saturation: 0,
+    bw: false,
+    hsl: createDefaultHslAdjustments(),
+    texture: 0,
+    clarity: 0,
+    dehaze: 0,
+    vignette: 0,
+    fade: 0,
+    grain: 0,
+    grainSize: 35,
+    sharpening: 0,
+    noiseReduction: 0,
+    colorNoiseReduction: 0,
+  };
+}
+
+export function hasCustomRecipeTweaks(params: FilmParams): boolean {
+  return (
+    Math.abs(params.exposureEv) > 0.01 ||
+    params.dynamicRange !== DynamicRangeMode.DR100 ||
+    Math.abs(params.highlightTone) > 0.01 ||
+    Math.abs(params.shadowTone) > 0.01 ||
+    Math.abs(params.color) > 0.01 ||
+    params.colorChromeEffect !== EffectStrength.OFF ||
+    params.colorChromeBlue !== EffectStrength.OFF ||
+    params.wbMode !== WhiteBalanceMode.AUTO ||
+    params.wbShiftRed !== 0 ||
+    params.wbShiftBlue !== 0 ||
+    Math.abs(params.clarity) > 0.01 ||
+    Math.abs(params.sharpness) > 0.01 ||
+    Math.abs(params.noiseReduction) > 0.01 ||
+    params.grain !== GrainMode.OFF
+  );
+}
+
+export function buildResetCustomRecipeParams(params: FilmParams): FilmParams {
+  return {
+    ...DEFAULT_FILM_PARAMS,
+    recipeEnabled: params.recipeEnabled,
+    lutStrength: params.lutStrength,
+    wbWhiteR: params.wbWhiteR,
+    wbWhiteG: params.wbWhiteG,
+    wbWhiteB: params.wbWhiteB,
+    wbAmbR: params.wbAmbR,
+    wbAmbG: params.wbAmbG,
+    wbAmbB: params.wbAmbB,
+    lutExpectsSrgb: params.lutExpectsSrgb,
+    inputIsSrgb: params.inputIsSrgb,
+    showOriginal: params.showOriginal,
+    lightroom: params.lightroom,
+  };
+}
+
+export function getAdjustModifiedCount(params: FilmParams): number {
+  return (
+    getToolModifiedCount('LIGHT', params) +
+    getToolModifiedCount('COLOR', params) +
+    getToolModifiedCount('EFFECTS', params) +
+    getToolModifiedCount('DETAIL', params)
+  );
 }
 
 /**
