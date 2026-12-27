@@ -2671,7 +2671,12 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
                   if (retouchErr instanceof ApiError && retouchErr.isDriveAuthError) {
                     throw retouchErr;
                   }
-                  layerWarnings.push('lớp xóa vật thể');
+                  const detail =
+                    retouchErr instanceof Error
+                      ? retouchErr.message
+                      : String(retouchErr);
+                  console.warn('[saveEditorProgress] retouch sync failed:', detail);
+                  layerWarnings.push(`lớp xóa vật thể (${detail})`);
                 }
               } else if (existing.retouchDriveFileId) {
                 retouchPatch.retouchDriveFileId = null;
@@ -2722,7 +2727,12 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
                   if (maskErr instanceof ApiError && maskErr.isDriveAuthError) {
                     throw maskErr;
                   }
-                  layerWarnings.push('mặt nạ chủ thể');
+                  const detail =
+                    maskErr instanceof Error
+                      ? maskErr.message
+                      : String(maskErr);
+                  console.warn('[saveEditorProgress] subject_mask sync failed:', detail);
+                  layerWarnings.push(`mặt nạ chủ thể (${detail})`);
                 }
               } else if (existing.subjectMaskDriveFileId) {
                 subjectMaskPatch.subjectMaskDriveFileId = null;
