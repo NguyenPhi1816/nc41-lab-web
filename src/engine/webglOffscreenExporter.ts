@@ -17,7 +17,7 @@ export interface OffscreenWebExportOptions {
   maxEdge?: number;
   cropZoom?: number;
   targetAspectRatio?: number;
-  /** Optional subject mask buffer [0..255] R8 aligned to the oriented/cropped frame */
+  /** Optional subject mask buffer [0..255] R8 aligned to uncropped, unrotated srcUv space */
   subjectMask?: SubjectMaskBuffer | null;
   /** Optional Layer 2 straight RGBA8 sRGB retouch overlay aligned to srcUv space */
   retouchLayer?: RetouchLayerBuffer | null;

@@ -607,7 +607,7 @@ vec3 applyLrNoiseReduction(vec3 baseSrgb, vec2 srcUv) {
     return result;
 }
 
-vec3 applyLrExposureAndWb(vec3 srgb) {
+vec3 applyLrExposureAndWb(vec3 srgb, vec2 srcUv) {
     bool hasLocalExp = uHasSubjectMask == 1 &&
         (abs(uSubjectExposureEv) >= 0.005 || abs(uBackgroundExposureEv) >= 0.005);
     if (!hasLocalExp && abs(uLrExposure) < 0.005 && abs(uLrTemp) < 0.5 && abs(uLrTint) < 0.5) {
@@ -618,7 +618,7 @@ vec3 applyLrExposureAndWb(vec3 srgb) {
 
     float totalEv = uLrExposure;
     if (hasLocalExp) {
-        float subjMask = texture(uSubjectMaskTex, vTexCoord).r;
+        float subjMask = texture(uSubjectMaskTex, srcUv).r;
         totalEv += mix(uBackgroundExposureEv, uSubjectExposureEv, subjMask);
     }
 
@@ -885,7 +885,7 @@ void main() {
 
     // Stage 2: Independent Lightroom Photo Adjustments
     vec3 stage2 = applyLrNoiseReduction(stage1, srcUv);
-    stage2 = applyLrExposureAndWb(stage2);
+    stage2 = applyLrExposureAndWb(stage2, srcUv);
     stage2 = applyLrTone(stage2);
     stage2 = applyLrColorAndHsl(stage2);
     stage2 = applyLrEffectsAndDetail(stage2, srcUv, vTexCoord);
