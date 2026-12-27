@@ -86,7 +86,7 @@ export interface DriveQuotaResponse {
   nc41UsedBytes: number | string;
 }
 
-export type UploadPurpose = 'original' | 'thumbnail';
+export type UploadPurpose = 'original' | 'thumbnail' | 'retouch';
 
 export interface UploadSessionRequest {
   purpose: UploadPurpose;
@@ -218,6 +218,10 @@ export interface ApiPhotoEdit {
   thumbnailMimeType: string | null;
   thumbnailSizeBytes: number | string | null;
   thumbnailContentPath: string | null;
+  retouchDriveFileId?: string | null;
+  retouchMimeType?: string | null;
+  retouchSizeBytes?: number | string | null;
+  retouchContentPath?: string | null;
   createdAt: string | number;
   updatedAt: string | number;
 }
@@ -247,6 +251,9 @@ export interface CreatePhotoRequest {
   thumbnailDriveFileId?: string | null;
   thumbnailMimeType?: string | null;
   thumbnailSizeBytes?: number | null;
+  retouchDriveFileId?: string | null;
+  retouchMimeType?: string | null;
+  retouchSizeBytes?: number | null;
 }
 
 export interface UpdatePhotoRequest {
@@ -258,6 +265,9 @@ export interface UpdatePhotoRequest {
   thumbnailMimeType?: string | null;
   thumbnailSizeBytes?: number | null;
   confirmReplaceThumbnail?: boolean;
+  retouchDriveFileId?: string | null;
+  retouchMimeType?: string | null;
+  retouchSizeBytes?: number | null;
 }
 
 // =========================================================================

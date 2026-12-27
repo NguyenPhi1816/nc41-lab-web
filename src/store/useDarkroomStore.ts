@@ -893,6 +893,10 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
     thumbnailMimeType?: string | null;
     thumbnailSizeBytes?: number | null;
     thumbnailContentPath?: string | null;
+    retouchDriveFileId?: string | null;
+    retouchMimeType?: string | null;
+    retouchSizeBytes?: number | null;
+    retouchContentPath?: string | null;
     syncedToCloud?: boolean;
   }) => {
     const now = Date.now();
@@ -946,6 +950,22 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         entry.thumbnailContentPath !== undefined
           ? entry.thumbnailContentPath
           : existing?.thumbnailContentPath ?? null,
+      retouchDriveFileId:
+        entry.retouchDriveFileId !== undefined
+          ? entry.retouchDriveFileId
+          : existing?.retouchDriveFileId ?? null,
+      retouchMimeType:
+        entry.retouchMimeType !== undefined
+          ? entry.retouchMimeType
+          : existing?.retouchMimeType ?? null,
+      retouchSizeBytes:
+        entry.retouchSizeBytes !== undefined
+          ? entry.retouchSizeBytes
+          : existing?.retouchSizeBytes ?? null,
+      retouchContentPath:
+        entry.retouchContentPath !== undefined
+          ? entry.retouchContentPath
+          : existing?.retouchContentPath ?? null,
       syncedToCloud:
         entry.syncedToCloud !== undefined
           ? entry.syncedToCloud
@@ -1270,9 +1290,29 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
             );
           }
         }
-        const cachedRetouchBlob = await webDarkroomStorage.loadBinaryFile(
+        let cachedRetouchBlob = await webDarkroomStorage.loadBinaryFile(
           retouchLayerStorageKey(options.recentId)
         );
+        if (
+          !cachedRetouchBlob &&
+          options.existingRecent.retouchDriveFileId &&
+          isCloudSignedIn() &&
+          isDriveAccessAvailable()
+        ) {
+          try {
+            const downloaded = await nc41ApiClient.fetchDriveImageBlob(
+              options.existingRecent.retouchDriveFileId,
+              options.existingRecent.retouchContentPath
+            );
+            await webDarkroomStorage.saveBinaryFile(
+              retouchLayerStorageKey(options.recentId),
+              downloaded
+            );
+            cachedRetouchBlob = downloaded;
+          } catch {
+            // Non-blocking: editor still opens with the original photo if Drive download fails
+          }
+        }
         if (cachedRetouchBlob) {
           const decodedRetouch =
             await decodeRetouchLayerPngBlob(cachedRetouchBlob);
@@ -1639,9 +1679,21 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
             get().recentEdits.map((e) => [e.id, e])
           );
 
-          const mappedPhotos = photosRes.items.map((item) =>
-            mapApiPhotoToRecentEdit(item, existingLocalMap.get(item.id))
-          );
+          const staleRetouchKeys: string[] = [];
+          const mappedPhotos = photosRes.items.map((item) => {
+            const local = existingLocalMap.get(item.id);
+            const serverRetouchId = item.retouchDriveFileId ?? null;
+            const localRetouchId = local?.retouchDriveFileId ?? null;
+            if (local && serverRetouchId !== localRetouchId) {
+              staleRetouchKeys.push(retouchLayerStorageKey(item.id));
+            }
+            return mapApiPhotoToRecentEdit(item, local);
+          });
+          if (staleRetouchKeys.length > 0) {
+            await Promise.all(
+              staleRetouchKeys.map((k) => webDarkroomStorage.deleteBinaryFile(k))
+            );
+          }
 
           // Preserve unsynced local-only photos so user doesn't lose in-progress work
           const serverPhotoIds = new Set(mappedPhotos.map((p) => p.id));
@@ -1699,9 +1751,21 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
             currentMeta.limit
           );
           const existingMap = new Map(get().recentEdits.map((e) => [e.id, e]));
-          const nextMapped = res.items.map((item) =>
-            mapApiPhotoToRecentEdit(item, existingMap.get(item.id))
-          );
+          const staleRetouchKeys: string[] = [];
+          const nextMapped = res.items.map((item) => {
+            const local = existingMap.get(item.id);
+            const serverRetouchId = item.retouchDriveFileId ?? null;
+            const localRetouchId = local?.retouchDriveFileId ?? null;
+            if (local && serverRetouchId !== localRetouchId) {
+              staleRetouchKeys.push(retouchLayerStorageKey(item.id));
+            }
+            return mapApiPhotoToRecentEdit(item, local);
+          });
+          if (staleRetouchKeys.length > 0) {
+            await Promise.all(
+              staleRetouchKeys.map((k) => webDarkroomStorage.deleteBinaryFile(k))
+            );
+          }
           const mergedMap = new Map(get().recentEdits.map((e) => [e.id, e]));
           for (const item of nextMapped) {
             mergedMap.set(item.id, item);
@@ -2383,6 +2447,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
 
       const retouchKey = retouchLayerStorageKey(snap.recentId);
       const activeRetouch = nc41WebEngine.getEditorRetouchLayer();
+      let retouchPngToSync: Blob | null = null;
       if (activeRetouch) {
         let retouchPng = nc41WebEngine.getEditorRetouchLayerPng();
         if (!retouchPng) {
@@ -2390,6 +2455,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
         }
         if (retouchPng) {
           await webDarkroomStorage.saveBinaryFile(retouchKey, retouchPng);
+          retouchPngToSync = retouchPng;
         }
       } else {
         await webDarkroomStorage.deleteBinaryFile(retouchKey);
@@ -2488,6 +2554,34 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
                 }
               );
 
+              const retouchPatch: {
+                retouchDriveFileId?: string | null;
+                retouchMimeType?: string | null;
+                retouchSizeBytes?: number;
+              } = {};
+              if (retouchPngToSync) {
+                const retouchMime = retouchPngToSync.type || 'image/png';
+                const retouchSession = await nc41ApiClient.createUploadSession({
+                  purpose: 'retouch',
+                  fileName: `retouch_${existing.id}_${Date.now()}.png`,
+                  mimeType: retouchMime,
+                  fileSizeBytes: retouchPngToSync.size,
+                });
+                const uploadedRetouch =
+                  await nc41ApiClient.uploadBlobToDriveSession(
+                    retouchSession.uploadUrl,
+                    retouchPngToSync,
+                    retouchSession.mimeType || retouchMime
+                  );
+                retouchPatch.retouchDriveFileId = uploadedRetouch.id;
+                retouchPatch.retouchMimeType = retouchMime;
+                retouchPatch.retouchSizeBytes = retouchPngToSync.size;
+              } else if (existing.retouchDriveFileId) {
+                retouchPatch.retouchDriveFileId = null;
+                retouchPatch.retouchMimeType = null;
+                retouchPatch.retouchSizeBytes = 0;
+              }
+
               const updated = await nc41ApiClient.updatePhoto(existing.id, {
                 filmStock: snap.filmStock,
                 params: filmParamsToApiParams(cleanParams),
@@ -2496,6 +2590,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
                 thumbnailMimeType: thumbMime,
                 thumbnailSizeBytes: newThumbBlob.size,
                 ...(isReplacing ? { confirmReplaceThumbnail: true } : {}),
+                ...retouchPatch,
               });
 
               const existingLocal =

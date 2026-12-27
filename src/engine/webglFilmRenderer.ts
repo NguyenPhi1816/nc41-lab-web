@@ -290,6 +290,86 @@ export function createFilmProgram(gl: WebGL2RenderingContext): {
   return { program, uniforms };
 }
 
+export interface CropPreviewLayout {
+  boxX: number;
+  boxY: number;
+  boxW: number;
+  boxH: number;
+  imgCenterX: number;
+  imgCenterY: number;
+  imgW: number;
+  imgH: number;
+  scaleX: number;
+  scaleY: number;
+  offsetX: number;
+  offsetY: number;
+}
+
+export const CROP_PREVIEW_PAD = 0.86;
+
+/**
+ * Computes the fixed centered crop window and the matching full-image
+ * WebGL transform so the cropped region aligns pixel-for-pixel inside it
+ * (Lightroom Mobile / Apple Photos style: drag & pinch the photo under a fixed frame).
+ */
+export function computeCropPreviewLayout(
+  viewWidth: number,
+  viewHeight: number,
+  imageWidth: number,
+  imageHeight: number,
+  params: FilmParams,
+  pad: number = CROP_PREVIEW_PAD
+): CropPreviewLayout {
+  const safeViewW = Math.max(1, viewWidth);
+  const safeViewH = Math.max(1, viewHeight);
+  const geom = computeFrameGeometry(imageWidth, imageHeight, params, true);
+  const orientedW = Math.max(1, geom.effWidth);
+  const orientedH = Math.max(1, geom.effHeight);
+  const lr = params.lightroom;
+
+  const minSize = 0.08;
+  const cropW = Math.max(minSize, Math.min(1, lr?.cropW ?? 1));
+  const cropH = Math.max(minSize, Math.min(1, lr?.cropH ?? 1));
+  const cropX = Math.max(0, Math.min(1 - cropW, lr?.cropX ?? 0));
+  const cropY = Math.max(0, Math.min(1 - cropH, lr?.cropY ?? 0));
+
+  const boxAspect = (cropW * orientedW) / Math.max(1e-6, cropH * orientedH);
+  const viewAspect = safeViewW / safeViewH;
+
+  const boxW =
+    boxAspect > viewAspect
+      ? safeViewW * pad
+      : safeViewH * pad * boxAspect;
+  const boxH =
+    boxAspect > viewAspect
+      ? (safeViewW * pad) / boxAspect
+      : safeViewH * pad;
+  const boxX = (safeViewW - boxW) * 0.5;
+  const boxY = (safeViewH - boxH) * 0.5;
+
+  const imgW = boxW / cropW;
+  const imgH = boxH / cropH;
+  const cropCenterX = cropX + cropW * 0.5;
+  const cropCenterY = cropY + cropH * 0.5;
+  const imgCenterX = safeViewW * 0.5 + (0.5 - cropCenterX) * imgW;
+  const imgCenterY = safeViewH * 0.5 + (0.5 - cropCenterY) * imgH;
+
+  return {
+    boxX,
+    boxY,
+    boxW,
+    boxH,
+    imgCenterX,
+    imgCenterY,
+    imgW,
+    imgH,
+    scaleX: imgW / safeViewW,
+    scaleY: imgH / safeViewH,
+    offsetX: ((imgCenterX - safeViewW * 0.5) * 2) / safeViewW,
+    offsetY: -((imgCenterY - safeViewH * 0.5) * 2) / safeViewH,
+  };
+}
+
 export function bindFilmParamsUniforms(
   gl: WebGL2RenderingContext,
   u: FilmShaderUniforms,
@@ -766,10 +846,24 @@ export class WebGLFilmRenderer {
     if (!this.imageTex || this.imageWidth <= 0 || this.imageHeight <= 0) return;
 
     const [fitX, fitY] = this.computeFitScale();
-    const scaleX = fitX * this.viewport.zoom;
-    const scaleY = fitY * this.viewport.zoom;
-    const offsetX = (this.viewport.panX * 2) / this.viewWidth;
-    const offsetY = -(this.viewport.panY * 2) / this.viewHeight;
+    let scaleX = fitX * this.viewport.zoom;
+    let scaleY = fitY * this.viewport.zoom;
+    let offsetX = (this.viewport.panX * 2) / this.viewWidth;
+    let offsetY = -(this.viewport.panY * 2) / this.viewHeight;
+
+    if (this.cropPreviewMode) {
+      const layout = computeCropPreviewLayout(
+        this.viewWidth,
+        this.viewHeight,
+        this.imageWidth,
+        this.imageHeight,
+        this.params
+      );
+      scaleX = layout.scaleX;
+      scaleY = layout.scaleY;
+      offsetX = layout.offsetX;
+      offsetY = layout.offsetY;
+    }
 
     gl.useProgram(this.program);
     gl.bindVertexArray(this.vao);
@@ -831,10 +925,24 @@ export class WebGLFilmRenderer {
       return null;
     }
     const [fitX, fitY] = this.computeFitScale();
-    const scaleX = fitX * this.viewport.zoom;
-    const scaleY = fitY * this.viewport.zoom;
-    const offsetX = (this.viewport.panX * 2) / this.viewWidth;
-    const offsetY = -(this.viewport.panY * 2) / this.viewHeight;
+    let scaleX = fitX * this.viewport.zoom;
+    let scaleY = fitY * this.viewport.zoom;
+    let offsetX = (this.viewport.panX * 2) / this.viewWidth;
+    let offsetY = -(this.viewport.panY * 2) / this.viewHeight;
+
+    if (this.cropPreviewMode) {
+      const layout = computeCropPreviewLayout(
+        this.viewWidth,
+        this.viewHeight,
+        this.imageWidth,
+        this.imageHeight,
+        this.params
+      );
+      scaleX = layout.scaleX;
+      scaleY = layout.scaleY;
+      offsetX = layout.offsetX;
+      offsetY = layout.offsetY;
+    }
 
     const w = scaleX;
     const h = scaleY;

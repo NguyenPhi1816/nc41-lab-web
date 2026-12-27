@@ -30,7 +30,10 @@ import {
 } from '@/components/editor/ColorPresetsPanel';
 import { CropOverlay } from '@/components/editor/CropOverlay';
 import { CustomColorRecipePanel } from '@/components/editor/CustomColorRecipePanel';
-import { EditorAdjustmentPanels } from '@/components/editor/EditorAdjustmentPanels';
+import {
+  EditorAdjustmentPanels,
+  type CropSubTab,
+} from '@/components/editor/EditorAdjustmentPanels';
 import {
   RETOUCH_SUB_TOOLS,
   buildResetCustomRecipeParams,
@@ -40,7 +43,6 @@ import {
   getGroupForTool,
   getGroupModifiedCount,
   getLightroom,
-  getLightroomResetPatchForTool,
   getToolModifiedCount,
   hasCustomRecipeTweaks,
   type EditorToolGroupId,
@@ -86,8 +88,10 @@ import { useDarkroomStore } from '@/store/useDarkroomStore';
 import type { ApiCommunityRecipe } from '@/types/api';
 import type { CustomRecipe } from '@/types/darkroom';
 import {
+  CropAspectRatio,
   DEFAULT_FILM_PARAMS,
   FILM_STOCK_META,
+  computeCropRectForAspect,
   createDefaultLightroomAdjustments,
   type FilmParams,
   type FilmStockId,
@@ -175,6 +179,7 @@ export function EditorPage() {
   );
   const [recipeSheetOpen, setRecipeSheetOpen] = useState(false);
   const [presetSearchOpen, setPresetSearchOpen] = useState(false);
+  const [cropSubTab, setCropSubTab] = useState<CropSubTab>('ASPECT');
   const [showHistogramManual, setShowHistogramManual] = useState(false);
 
   const handleSelectTool = useCallback((tool: EditorToolTab) => {
@@ -887,7 +892,32 @@ export function EditorPage() {
       return;
     }
     if (activeTool === 'CROP') {
-      commitLr(getLightroomResetPatchForTool('CROP'));
+      if (cropSubTab === 'ASPECT') {
+        commitLr({
+          cropAspect: CropAspectRatio.ORIGINAL,
+          cropX: 0,
+          cropY: 0,
+          cropW: 1,
+          cropH: 1,
+        });
+      } else {
+        const curLr = getLightroom(session.params);
+        const resetRect =
+          curLr.rotation !== 0 && curLr.cropAspect !== CropAspectRatio.ORIGINAL
+            ? computeCropRectForAspect(
+                Math.max(1, session.imageWidth),
+                Math.max(1, session.imageHeight),
+                curLr.cropAspect
+              )
+            : {};
+        commitLr({
+          rotation: 0,
+          straighten: 0,
+          flipH: false,
+          flipV: false,
+          ...resetRect,
+        });
+      }
       return;
     }
     commitLr(getAllAdjustResetPatch());
@@ -1119,30 +1149,6 @@ export function EditorPage() {
       if (!isStale()) {
         setSubjectIsDecoding(false);
       }
-    }
-  };
-
-  const handleClearSubjectPoints = () => {
-    subjectEncodeSeqRef.current += 1;
-    setSubjectIsDecoding(false);
-    setSubjectPoints([]);
-    setSubjectMask(null);
-    setSubjectUseAutoBase(false);
-    setSubjectPointMode(1);
-    setSubjectInvertMask(false);
-    setSubjectShowMask(true);
-    nc41WebEngine.setEditorSubjectMask(null, 0, 0, null);
-    pushHistoryBeforeMutation();
-    applyEditorParams(
-      {
-        ...session.params,
-        subjectPoints: undefined,
-        subjectAutoMask: false,
-      },
-      true
-    );
-    if (subjectStatus === 'ready') {
-      setSubjectStatusMsg('Chạm vào chủ thể trên ảnh');
     }
   };
 
@@ -1961,6 +1967,17 @@ export function EditorPage() {
   const activeGroup = activeTool ? getGroupForTool(activeTool) : null;
   const hasRemovalEdits = Boolean(removalBaseLayer) || removalHistory.length > 0;
   const recipeHasCustomTweaks = hasCustomRecipeTweaks(params);
+  const cropAspectModified =
+    lr.cropAspect !== CropAspectRatio.ORIGINAL ||
+    (lr.cropW ?? 1) < 0.995 ||
+    (lr.cropH ?? 1) < 0.995 ||
+    (lr.cropX ?? 0) > 0.005 ||
+    (lr.cropY ?? 0) > 0.005;
+  const cropRotateModified =
+    lr.rotation !== 0 ||
+    Math.abs(lr.straighten) > 0.1 ||
+    Boolean(lr.flipH) ||
+    Boolean(lr.flipV);
   const activeToolModifiedCount = activeGroup
     ? activeGroup === 'FILTERS' && recipeSheetOpen
       ? recipeHasCustomTweaks
@@ -1968,13 +1985,21 @@ export function EditorPage() {
         : 0
       : activeGroup === 'ADJUST'
         ? getAdjustModifiedCount(params)
-        : activeTool === 'REMOVE'
-          ? hasRemovalEdits
-            ? 1
-            : 0
-          : activeTool
-            ? getToolModifiedCount(activeTool, params)
-            : 0
+        : activeGroup === 'CROP'
+          ? cropSubTab === 'ASPECT'
+            ? cropAspectModified
+              ? 1
+              : 0
+            : cropRotateModified
+              ? 1
+              : 0
+          : activeTool === 'REMOVE'
+            ? hasRemovalEdits
+              ? 1
+              : 0
+            : activeTool
+              ? getToolModifiedCount(activeTool, params)
+              : 0
     : 0;
   const isRemoveModeActive = activeTool === 'REMOVE';
   const canSmartUndo = isRemoveModeActive
@@ -2214,8 +2239,8 @@ export function EditorPage() {
           </div>
         )}
 
-        {/* Press-and-Hold Compare Original Button */}
-        {session.hasImage && (
+        {/* Press-and-Hold Compare Original Button (hidden in Crop mode so it never blocks bottom-right handle) */}
+        {session.hasImage && activeTool !== 'CROP' && (
           <button
             type="button"
             onContextMenu={(e) => e.preventDefault()}
@@ -2310,7 +2335,6 @@ export function EditorPage() {
                 statusMessage={subjectStatusMsg}
                 progress={subjectProgress}
                 maskResult={subjectMask}
-                pointsCount={subjectPoints.length}
                 pointMode={subjectPointMode}
                 isDecoding={subjectIsDecoding}
                 showMask={subjectShowMask}
@@ -2324,7 +2348,6 @@ export function EditorPage() {
                 onPointModeChange={setSubjectPointMode}
                 onToggleShowMask={() => setSubjectShowMask((v) => !v)}
                 onToggleInvert={() => setSubjectInvertMask((v) => !v)}
-                onClearPoints={handleClearSubjectPoints}
                 onSubjectExposurePreview={handleSubjectExposurePreview}
                 onSubjectExposureCommit={handleSubjectExposureCommit}
                 onBackgroundExposurePreview={handleBackgroundExposurePreview}
@@ -2376,6 +2399,7 @@ export function EditorPage() {
             ) : (
               <EditorAdjustmentPanels
                 tool={activeTool}
+                cropSubTab={cropSubTab}
                 lr={lr}
                 hasImage={session.hasImage}
                 imageWidth={session.imageWidth}
@@ -2473,14 +2497,51 @@ export function EditorPage() {
                   );
                 })}
               </div>
+            ) : activeGroup === 'CROP' ? (
+              <div className="grid max-w-[230px] flex-1 grid-cols-2 gap-1 rounded-full bg-white/[0.07] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setCropSubTab('ASPECT')}
+                  className={`flex min-h-[36px] items-center justify-center gap-1.5 rounded-full px-3 text-xs transition-all active:scale-95 ${
+                    cropSubTab === 'ASPECT'
+                      ? 'bg-white font-semibold text-black shadow-sm'
+                      : 'text-[#B0B0B0] hover:text-white'
+                  }`}
+                >
+                  <span>Cắt</span>
+                  {cropAspectModified && (
+                    <span
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                        cropSubTab === 'ASPECT' ? 'bg-black' : 'bg-[#E5A93C]'
+                      }`}
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCropSubTab('ROTATE')}
+                  className={`flex min-h-[36px] items-center justify-center gap-1.5 rounded-full px-3 text-xs transition-all active:scale-95 ${
+                    cropSubTab === 'ROTATE'
+                      ? 'bg-white font-semibold text-black shadow-sm'
+                      : 'text-[#B0B0B0] hover:text-white'
+                  }`}
+                >
+                  <span>Xoay</span>
+                  {cropRotateModified && (
+                    <span
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                        cropSubTab === 'ROTATE' ? 'bg-black' : 'bg-[#E5A93C]'
+                      }`}
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+              </div>
             ) : (
               <div className="flex flex-1 items-center justify-center gap-1.5">
                 <span className="text-sm font-semibold text-white">
-                  {activeGroup === 'FILTERS'
-                    ? 'Công thức film'
-                    : activeGroup === 'ADJUST'
-                      ? 'Chỉnh'
-                      : 'Cắt xén'}
+                  {activeGroup === 'FILTERS' ? 'Công thức film' : 'Chỉnh'}
                 </span>
                 {activeToolModifiedCount > 0 && (
                   <span className="h-1.5 w-1.5 rounded-full bg-[#E5A93C]" />

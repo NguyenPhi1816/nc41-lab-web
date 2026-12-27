@@ -1340,6 +1340,13 @@ export function mapApiPhotoToRecentEdit(
         ? toNumber(item.thumbnailSizeBytes, 0)
         : null,
     thumbnailContentPath: item.thumbnailContentPath,
+    retouchDriveFileId: item.retouchDriveFileId ?? null,
+    retouchMimeType: item.retouchMimeType ?? null,
+    retouchSizeBytes:
+      item.retouchSizeBytes != null
+        ? toNumber(item.retouchSizeBytes, 0)
+        : null,
+    retouchContentPath: item.retouchContentPath ?? null,
     syncedToCloud: true,
   };
 }
@@ -1636,13 +1643,14 @@ export const nc41ApiClient = {
     id: string,
     payload: UpdatePhotoRequest
   ): Promise<ApiPhotoEdit> {
-    const involvesThumbnailChange =
+    const involvesDriveFileChange =
       payload.thumbnailDriveFileId !== undefined ||
+      payload.retouchDriveFileId !== undefined ||
       Boolean(payload.confirmReplaceThumbnail);
     return apiRequest<ApiPhotoEdit>(`/photos/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       auth: true,
-      requireDriveToken: involvesThumbnailChange,
+      requireDriveToken: involvesDriveFileChange,
       includeDriveTokenIfPresent: true,
       body: payload,
     });

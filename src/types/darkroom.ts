@@ -60,5 +60,9 @@ export interface RecentEdit {
   thumbnailMimeType?: string | null;
   thumbnailSizeBytes?: number | null;
   thumbnailContentPath?: string | null;
+  retouchDriveFileId?: string | null;
+  retouchMimeType?: string | null;
+  retouchSizeBytes?: number | null;
+  retouchContentPath?: string | null;
   syncedToCloud?: boolean;
 }

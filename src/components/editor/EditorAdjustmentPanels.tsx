@@ -38,8 +38,11 @@ import {
 } from '@/types/film';
 import { formatSignedInt } from '@/utils/formatters';
 
+export type CropSubTab = 'ASPECT' | 'ROTATE';
+
 interface EditorAdjustmentPanelsProps {
   tool: Exclude<EditorToolTab, 'PRESETS' | 'SUBJECT' | 'REMOVE'>;
+  cropSubTab?: CropSubTab;
   lr: LightroomAdjustments;
   hasImage: boolean;
   imageWidth?: number;
@@ -498,6 +501,7 @@ function buildAllAdjustParams(
 
 export function EditorAdjustmentPanels({
   tool,
+  cropSubTab = 'ASPECT',
   lr,
   hasImage,
   imageWidth = 3,
@@ -550,8 +554,40 @@ export function EditorAdjustmentPanels({
       onCommitLr({ rotation: nextRot, ...nextRect });
     };
 
+    if (cropSubTab === 'ASPECT') {
+      return (
+        <div
+          key="crop-aspect"
+          className="editor-panel-enter flex flex-col gap-2 py-2"
+        >
+          <div className="no-scrollbar -mx-4 flex snap-x snap-mandatory gap-2 overflow-x-auto px-4 py-0.5">
+            {CROP_ASPECT_OPTIONS.map((opt) => {
+              const active = currentAspect === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => handleSelectAspect(opt.value)}
+                  className={`font-mono-tech flex min-h-[42px] min-w-[64px] shrink-0 snap-start items-center justify-center rounded-full px-4 text-xs transition-all active:scale-95 ${
+                    active
+                      ? 'bg-white font-semibold text-black shadow-sm'
+                      : 'bg-white/[0.08] text-[#B8B8B8] hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+
     return (
-      <div className="editor-panel-enter flex flex-col gap-3 pt-1">
+      <div
+        key="crop-rotate"
+        className="editor-panel-enter flex flex-col gap-2.5 pt-1"
+      >
         <LightroomSlider
           variant="large"
           label="Xoay góc"
@@ -564,26 +600,6 @@ export function EditorAdjustmentPanels({
           onPreview={(straighten) => onPreviewLr({ straighten })}
           onCommit={(straighten) => onCommitLr({ straighten })}
         />
-
-        <div className="no-scrollbar flex snap-x snap-mandatory gap-2 overflow-x-auto py-0.5">
-          {CROP_ASPECT_OPTIONS.map((opt) => {
-            const active = currentAspect === opt.value;
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => handleSelectAspect(opt.value)}
-                className={`font-mono-tech flex min-h-[38px] min-w-[58px] shrink-0 snap-start items-center justify-center rounded-full px-3.5 text-xs transition-all active:scale-95 ${
-                  active
-                    ? 'bg-white font-semibold text-black shadow-sm'
-                    : 'bg-white/[0.08] text-[#B8B8B8] hover:text-white'
-                }`}
-              >
-                {opt.label}
-              </button>
-            );
-          })}
-        </div>
 
         <div className="grid grid-cols-4 gap-2">
           <button

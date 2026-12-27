@@ -27,7 +27,6 @@ interface SubjectMaskPanelProps {
   statusMessage: string;
   progress: number | null;
   maskResult: SubjectMaskResult | null;
-  pointsCount: number;
   pointMode: SubjectPointLabel;
   isDecoding: boolean;
   showMask: boolean;
@@ -38,7 +37,6 @@ interface SubjectMaskPanelProps {
   onPointModeChange: (mode: SubjectPointLabel) => void;
   onToggleShowMask: () => void;
   onToggleInvert: () => void;
-  onClearPoints: () => void;
   onSubjectExposurePreview: (ev: number) => void;
   onSubjectExposureCommit: (ev: number) => void;
   onBackgroundExposurePreview: (ev: number) => void;
@@ -56,7 +54,6 @@ export function SubjectMaskPanel({
   statusMessage,
   progress,
   maskResult,
-  pointsCount,
   pointMode,
   isDecoding,
   showMask,
@@ -67,7 +64,6 @@ export function SubjectMaskPanel({
   onPointModeChange,
   onToggleShowMask,
   onToggleInvert,
-  onClearPoints,
   onSubjectExposurePreview,
   onSubjectExposureCommit,
   onBackgroundExposurePreview,
@@ -114,11 +110,11 @@ export function SubjectMaskPanel({
   }
 
   return (
-    <div className="editor-panel-enter flex flex-col gap-2 pb-1 pt-1">
+    <div className="editor-panel-enter flex flex-col gap-2.5 pb-1 pt-1">
       {/* Real-time Subject & Background Exposure Sliders */}
-      <div className="flex flex-col gap-1 rounded-xl bg-white/[0.04] px-3 py-1.5">
+      <div className="flex flex-col gap-1">
         <LightroomSlider
-          compact
+          variant="large"
           label="Chủ thể"
           value={subjectExposure}
           min={-2}
@@ -130,7 +126,7 @@ export function SubjectMaskPanel({
           onCommit={onSubjectExposureCommit}
         />
         <LightroomSlider
-          compact
+          variant="large"
           label="Nền"
           value={backgroundExposure}
           min={-2}
@@ -203,17 +199,6 @@ export function SubjectMaskPanel({
           aria-label={invertMask ? 'Đang xem nền' : 'Xem vùng nền'}
         >
           <Contrast className="h-4 w-4" />
-        </button>
-
-        <button
-          type="button"
-          disabled={!maskResult && pointsCount === 0}
-          onClick={onClearPoints}
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-[#A8A8A8] transition-all active:scale-90 disabled:opacity-35"
-          title="Chọn lại"
-          aria-label="Chọn lại"
-        >
-          <RotateCcw className="h-4 w-4" />
         </button>
       </div>
 
