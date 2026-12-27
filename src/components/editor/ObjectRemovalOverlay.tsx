@@ -11,6 +11,10 @@ import {
   type RemovalStroke,
 } from '@/utils/retouchMaskGeometry';
 
+export type ActivePolygonVertex =
+  | { kind: 'draft'; pointIndex: number }
+  | { kind: 'stroke'; strokeIndex: number; pointIndex: number };
+
 interface ObjectRemovalOverlayProps {
   containerWidth: number;
   containerHeight: number;
@@ -21,7 +25,7 @@ interface ObjectRemovalOverlayProps {
   strokes: RemovalStroke[];
   draftPolygonPoints?: Array<{ x: number; y: number }>;
   hoverPoint?: { x: number; y: number } | null;
-  restoreBrushRadiusPx?: number | null;
+  activeVertex?: ActivePolygonVertex | null;
 }
 
 export function ObjectRemovalOverlay({
@@ -34,7 +38,7 @@ export function ObjectRemovalOverlay({
   strokes,
   draftPolygonPoints = [],
   hoverPoint = null,
-  restoreBrushRadiusPx = null,
+  activeVertex = null,
 }: ObjectRemovalOverlayProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -58,15 +62,7 @@ export function ObjectRemovalOverlay({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
 
-    const showRestoreCursor =
-      restoreBrushRadiusPx !== null &&
-      restoreBrushRadiusPx > 0 &&
-      hoverPoint !== null;
-    if (
-      strokes.length === 0 &&
-      draftPolygonPoints.length === 0 &&
-      !showRestoreCursor
-    ) {
+    if (strokes.length === 0 && draftPolygonPoints.length === 0) {
       return;
     }
 
@@ -86,17 +82,17 @@ export function ObjectRemovalOverlay({
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    for (const stroke of strokes) {
+    for (let sIdx = 0; sIdx < strokes.length; sIdx++) {
+      const stroke = strokes[sIdx];
       if (stroke.points.length === 0) continue;
 
       if (stroke.kind === 'polygon' && stroke.points.length >= 3) {
+        const projected = stroke.points.map(project);
         ctx.save();
         ctx.beginPath();
-        const first = project(stroke.points[0]);
-        ctx.moveTo(first.x, first.y);
-        for (let i = 1; i < stroke.points.length; i++) {
-          const p = project(stroke.points[i]);
-          ctx.lineTo(p.x, p.y);
+        ctx.moveTo(projected[0].x, projected[0].y);
+        for (let i = 1; i < projected.length; i++) {
+          ctx.lineTo(projected[i].x, projected[i].y);
         }
         ctx.closePath();
         ctx.fillStyle = 'rgba(244, 63, 94, 0.42)';
@@ -105,6 +101,23 @@ export function ObjectRemovalOverlay({
         ctx.lineWidth = 1.5;
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
         ctx.stroke();
+
+        // Draggable vertex handles for closed polygons
+        ctx.setLineDash([]);
+        for (let i = 0; i < projected.length; i++) {
+          const p = projected[i];
+          const isActive =
+            activeVertex?.kind === 'stroke' &&
+            activeVertex.strokeIndex === sIdx &&
+            activeVertex.pointIndex === i;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, isActive ? 7 : 5, 0, Math.PI * 2);
+          ctx.fillStyle = isActive ? '#E5A93C' : '#FFFFFF';
+          ctx.fill();
+          ctx.lineWidth = isActive ? 2.5 : 1.75;
+          ctx.strokeStyle = isActive ? '#FFFFFF' : '#F43F5E';
+          ctx.stroke();
+        }
         ctx.restore();
         continue;
       }
@@ -174,34 +187,31 @@ export function ObjectRemovalOverlay({
         ctx.stroke();
       }
 
-      // Vertex handles (highlight first point when polygon can be closed)
+      // Vertex handles (highlight first point when polygon can be closed or dragged vertex)
       ctx.setLineDash([]);
       for (let i = 0; i < projected.length; i++) {
         const p = projected[i];
         const isFirstClosable = i === 0 && projected.length >= 3;
+        const isActive =
+          activeVertex?.kind === 'draft' && activeVertex.pointIndex === i;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, isFirstClosable ? 6 : 4, 0, Math.PI * 2);
-        ctx.fillStyle = isFirstClosable ? '#F43F5E' : '#FFFFFF';
+        ctx.arc(
+          p.x,
+          p.y,
+          isActive || isFirstClosable ? 7 : 5,
+          0,
+          Math.PI * 2
+        );
+        ctx.fillStyle = isActive
+          ? '#E5A93C'
+          : isFirstClosable
+            ? '#F43F5E'
+            : '#FFFFFF';
         ctx.fill();
-        ctx.lineWidth = isFirstClosable ? 2 : 1.5;
-        ctx.strokeStyle = isFirstClosable ? '#FFFFFF' : '#F43F5E';
+        ctx.lineWidth = isActive ? 2.5 : isFirstClosable ? 2 : 1.75;
+        ctx.strokeStyle = isActive || isFirstClosable ? '#FFFFFF' : '#F43F5E';
         ctx.stroke();
       }
-      ctx.restore();
-    }
-
-    // Draw subtle circular cursor ring for local restore brush
-    if (showRestoreCursor && hoverPoint && restoreBrushRadiusPx) {
-      const center = project(hoverPoint);
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(center.x, center.y, restoreBrushRadiusPx, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
-      ctx.fill();
-      ctx.setLineDash([4, 3]);
-      ctx.lineWidth = 1.5;
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
-      ctx.stroke();
       ctx.restore();
     }
   }, [
@@ -214,7 +224,7 @@ export function ObjectRemovalOverlay({
     strokes,
     draftPolygonPoints,
     hoverPoint,
-    restoreBrushRadiusPx,
+    activeVertex,
   ]);
 
   if (

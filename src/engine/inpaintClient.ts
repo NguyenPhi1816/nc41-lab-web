@@ -21,7 +21,7 @@ export async function runObjectInpaint(
   maskPngBlob: Blob,
   options?: RunInpaintOptions
 ): Promise<InpaintResult> {
-  const mode: VisionInpaintMode = options?.mode ?? 'fast';
+  const mode: VisionInpaintMode = options?.mode ?? 'generative';
   const defaultDilate = mode === 'generative' ? 10 : 6;
   const response = await nc41ApiClient.inpaintObject(
     cleanSourceBlob,
