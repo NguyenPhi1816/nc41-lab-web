@@ -22,13 +22,12 @@ export async function runObjectInpaint(
   options?: RunInpaintOptions
 ): Promise<InpaintResult> {
   const mode: VisionInpaintMode = options?.mode ?? 'generative';
-  const defaultDilate = mode === 'generative' ? 10 : 6;
   const response = await nc41ApiClient.inpaintObject(
     cleanSourceBlob,
     maskPngBlob,
     {
       mode,
-      dilatePx: options?.dilatePx ?? defaultDilate,
+      dilatePx: options?.dilatePx ?? 10,
       featherPx: options?.featherPx ?? 8,
       ...(options?.prompt ? { prompt: options.prompt } : {}),
     },

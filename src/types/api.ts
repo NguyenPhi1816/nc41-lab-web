@@ -499,58 +499,15 @@ export type AdminUpdateCommunityRecipeRequest =
   Partial<AdminCreateCommunityRecipeRequest>;
 
 // =========================================================================
-// Vision (Modal.com BiRefNet + SAM 2.1 Subject Mask AI)
+// Vision (Modal.com FLUX.1 Fill Object Removal AI)
 // =========================================================================
-
-export interface VisionBoundingBox {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
 
 export interface VisionWarmupResponse {
   ok: boolean;
   status: string;
 }
 
-export interface VisionEncodeOptions {
-  restorePoints?: Array<{ x: number; y: number; label: 0 | 1 }>;
-  useAutoMaskBase?: boolean;
-  preferWholeObject?: boolean;
-}
-
-export interface VisionEncodeResponse {
-  embeddingId: string;
-  width: number;
-  height: number;
-  maskPngBase64: string;
-  score: number;
-  bbox: VisionBoundingBox | null;
-  encodeMs: number;
-  decodeMs: number;
-  usedAutoMask: boolean;
-}
-
-export interface VisionDecodeRequest {
-  embeddingId: string;
-  points: Array<{ x: number; y: number; label: 0 | 1 }>;
-  preferWholeObject?: boolean;
-  useAutoMaskBase?: boolean;
-}
-
-export interface VisionDecodeResponse {
-  embeddingId: string;
-  width: number;
-  height: number;
-  maskPngBase64: string;
-  score: number;
-  bbox: VisionBoundingBox | null;
-  decodeMs: number;
-  usedAutoMask: boolean;
-}
-
-export type VisionInpaintMode = 'fast' | 'generative';
+export type VisionInpaintMode = 'generative';
 
 export interface VisionInpaintOptions {
   mode?: VisionInpaintMode;

@@ -124,17 +124,6 @@ export async function decodeMaskPngBlob(
   }
 }
 
-export async function decodeMaskPngBase64(base64: string): Promise<
-  DecodedSubjectMask & { pngBlob: Blob }
-> {
-  const pngBlob = base64ToPngBlob(base64);
-  const decoded = await decodeMaskPngBlob(pngBlob);
-  if (!decoded) {
-    throw new Error('Không thể giải mã mask từ máy chủ AI.');
-  }
-  return { ...decoded, pngBlob };
-}
-
 export async function encodeMaskToPngBlob(
   mask: Uint8Array,
   width: number,

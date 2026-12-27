@@ -29,10 +29,6 @@ import type {
   UpdatePhotoRequest,
   UploadSessionRequest,
   UploadSessionResponse,
-  VisionDecodeRequest,
-  VisionDecodeResponse,
-  VisionEncodeOptions,
-  VisionEncodeResponse,
   VisionInpaintOptions,
   VisionInpaintResponse,
   VisionWarmupResponse,
@@ -1974,55 +1970,11 @@ export const nc41ApiClient = {
     );
   },
 
-  // Vision (Modal.com BiRefNet + SAM 2.1 subject mask AI)
-  async warmupVision(signal?: AbortSignal): Promise<VisionWarmupResponse> {
-    return apiRequest<VisionWarmupResponse>('/vision/warmup', {
-      method: 'POST',
-      auth: false,
-      signal,
-    });
-  },
-
+  // Vision (Modal.com FLUX.1 Fill generative object removal)
   async warmupFluxFill(signal?: AbortSignal): Promise<VisionWarmupResponse> {
     return apiRequest<VisionWarmupResponse>('/vision/inpaint/warmup', {
       method: 'POST',
       auth: false,
-      signal,
-    });
-  },
-
-  async encodeSubjectMask(
-    fileBlob: Blob,
-    options?: VisionEncodeOptions,
-    signal?: AbortSignal
-  ): Promise<VisionEncodeResponse> {
-    const formData = new FormData();
-    const ext =
-      fileBlob.type === 'image/png'
-        ? 'png'
-        : fileBlob.type === 'image/webp'
-          ? 'webp'
-          : 'jpg';
-    formData.append('file', fileBlob, `subject.${ext}`);
-    if (options && Object.keys(options).length > 0) {
-      formData.append('options', JSON.stringify(options));
-    }
-    return apiRequest<VisionEncodeResponse>('/vision/subject-mask/encode', {
-      method: 'POST',
-      auth: false,
-      body: formData,
-      signal,
-    });
-  },
-
-  async decodeSubjectMask(
-    payload: VisionDecodeRequest,
-    signal?: AbortSignal
-  ): Promise<VisionDecodeResponse> {
-    return apiRequest<VisionDecodeResponse>('/vision/subject-mask/decode', {
-      method: 'POST',
-      auth: false,
-      body: payload,
       signal,
     });
   },
