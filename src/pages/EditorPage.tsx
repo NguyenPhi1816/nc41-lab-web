@@ -2390,7 +2390,7 @@ export function EditorPage() {
           {/* Unified Balanced 3-Part Footer across ALL 4 groups */}
           <nav
             aria-label="Chức năng trong nhóm"
-            className="flex min-h-[56px] items-center justify-between gap-2 border-t border-white/[0.06] bg-[#0A0A0A]/90 px-3 pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)] pt-2"
+            className="flex min-h-[56px] items-center justify-between gap-2 border-t border-white/[0.06] bg-[#0A0A0A]/90 px-3 pb-6 pt-3"
           >
             <button
               type="button"
@@ -2539,7 +2539,7 @@ export function EditorPage() {
         /* 4. Four-Group Mobile Bottom Dock (shown initially and after tapping Back) */
         <nav
           aria-label="Nhóm công cụ chỉnh ảnh"
-          className="grid shrink-0 grid-cols-4 border-t border-white/[0.08] bg-[#0A0A0A]/95 px-2 pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)] pt-2 backdrop-blur-xl"
+          className="grid shrink-0 grid-cols-4 border-t border-white/[0.08] bg-[#0A0A0A]/95 px-2 pb-6 pt-3 backdrop-blur-xl"
         >
           {TOOL_GROUP_ITEMS.map((item) => {
             const Icon = item.icon;
