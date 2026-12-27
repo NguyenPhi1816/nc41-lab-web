@@ -1,3 +1,5 @@
+import type { LocalMaskLayer } from './localMask';
+
 // =========================================================================
 // 1. Film Simulation & Shader Pipeline Types (ported from Nc41Engine.types.ts)
 // =========================================================================
@@ -402,7 +404,9 @@ export interface FilmParams {
   showOriginal: boolean;
   // Stage 2: Independent Lightroom photo-editing adjustments
   lightroom: LightroomAdjustments;
-  // Stage 3: Subject / Background local exposure adjustments
+  // Stage 3: Lightroom-style multi-layer local masks (up to 8 independent masks)
+  masks?: LocalMaskLayer[];
+  // Legacy subject/background exposure fields (kept for backward compatibility with old saved photos)
   subjectExposureEv?: number; // -2.0 .. +2.0 EV
   backgroundExposureEv?: number; // -2.0 .. +2.0 EV
   subjectPoints?: SavedSubjectPoint[];

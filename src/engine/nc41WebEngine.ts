@@ -22,6 +22,8 @@ import {
   type RawDecodeInfo,
 } from '@/types/film';
 import { getOfficialLutEntries } from '@/utils/formatters';
+import type { PackedLocalMasksBuffer } from '@/types/localMask';
+import type { MaskSampleSource } from '@/utils/localMaskRaster';
 
 class Nc41WebEngine implements INc41WebEngine {
   private renderer: WebGLFilmRenderer | null = null;
@@ -32,6 +34,7 @@ class Nc41WebEngine implements INc41WebEngine {
   private activeSubjectMaskPng: Blob | null = null;
   private activeRetouchLayer: RetouchLayerBuffer | null = null;
   private activeRetouchLayerPng: Blob | null = null;
+  private activeLocalMasks: PackedLocalMasksBuffer | null = null;
 
   listOfficialLuts(): LutEntry[] {
     return getOfficialLutEntries();
@@ -55,6 +58,9 @@ class Nc41WebEngine implements INc41WebEngine {
     }
     if (this.activeRetouchLayer) {
       this.renderer.setRetouchLayer(this.activeRetouchLayer);
+    }
+    if (this.activeLocalMasks) {
+      this.renderer.setLocalMasks(this.activeLocalMasks);
     }
     this.renderer.updateParams(this.activeParams);
   }
@@ -201,6 +207,24 @@ class Nc41WebEngine implements INc41WebEngine {
 
   setEditorSubjectExposure(subjectEv: number, backgroundEv: number): void {
     this.renderer?.setSubjectExposure(subjectEv, backgroundEv);
+  }
+
+  setEditorLocalMasks(packed: PackedLocalMasksBuffer | null): void {
+    this.activeLocalMasks = packed;
+    this.renderer?.setLocalMasks(packed);
+  }
+
+  getEditorLocalMasks(): PackedLocalMasksBuffer | null {
+    return this.activeLocalMasks;
+  }
+
+  captureEditorCleanSourcePixels(
+    maxEdge = 512,
+    includeRetouch = true
+  ): MaskSampleSource | null {
+    return (
+      this.renderer?.captureCleanSourcePixels(maxEdge, includeRetouch) ?? null
+    );
   }
 
   async exportJpeg(options: WebExportOptions): Promise<Blob> {

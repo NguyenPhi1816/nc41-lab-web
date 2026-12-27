@@ -33,6 +33,7 @@ import type {
   VisionInpaintResponse,
   VisionWarmupResponse,
 } from '@/types/api';
+import { sanitizeLocalMasks } from '@/utils/localMaskRaster';
 import {
   PhotoSource,
   type CustomRecipe,
@@ -1074,6 +1075,9 @@ export function filmParamsToApiParams(params: FilmParams): ApiPhotoParams {
     ...(typeof params.subjectAutoMask === 'boolean'
       ? { subjectAutoMask: params.subjectAutoMask }
       : {}),
+    ...(Array.isArray(params.masks) && params.masks.length > 0
+      ? { masks: sanitizeLocalMasks(params.masks) }
+      : {}),
   };
 }
 
@@ -1319,6 +1323,10 @@ export function apiParamsToFilmParams(
     subjectAutoMask:
       typeof raw.subjectAutoMask === 'boolean'
         ? raw.subjectAutoMask
+        : undefined,
+    masks:
+      Array.isArray(raw.masks) && raw.masks.length > 0
+        ? sanitizeLocalMasks(raw.masks)
         : undefined,
     showOriginal: false,
   });

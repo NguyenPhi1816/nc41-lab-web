@@ -4,6 +4,12 @@ import { floatToHalf } from './halfFloat';
 import type { DecodedRawBuffer } from './rawDecoder.types';
 import type { RetouchLayerBuffer } from './retouchLayer.types';
 import {
+  getActiveLocalMasks,
+  MAX_LOCAL_MASKS,
+  type PackedLocalMasksBuffer,
+} from '@/types/localMask';
+import type { MaskSampleSource } from '@/utils/localMaskRaster';
+import {
   CropAspectRatio,
   DEFAULT_FILM_PARAMS,
   DYNAMIC_RANGE_META,
@@ -83,6 +89,13 @@ export interface FilmShaderUniforms {
   uLrSharpening: WebGLUniformLocation | null;
   uLrNoiseReduction: WebGLUniformLocation | null;
   uLrColorNoiseReduction: WebGLUniformLocation | null;
+  // Stage 3: Lightroom Multi-Layer Local Masks
+  uLocalMaskPack0: WebGLUniformLocation | null;
+  uLocalMaskPack1: WebGLUniformLocation | null;
+  uLocalMaskCount: WebGLUniformLocation | null;
+  uLocalMaskLight0: WebGLUniformLocation | null;
+  uLocalMaskLight1: WebGLUniformLocation | null;
+  uLocalMaskColorFx: WebGLUniformLocation | null;
   uRotation: WebGLUniformLocation | null;
   uStraightenRad: WebGLUniformLocation | null;
   uStraightenScale: WebGLUniformLocation | null;
@@ -277,6 +290,12 @@ export function createFilmProgram(gl: WebGL2RenderingContext): {
     uLrSharpening: loc('uLrSharpening'),
     uLrNoiseReduction: loc('uLrNoiseReduction'),
     uLrColorNoiseReduction: loc('uLrColorNoiseReduction'),
+    uLocalMaskPack0: loc('uLocalMaskPack0'),
+    uLocalMaskPack1: loc('uLocalMaskPack1'),
+    uLocalMaskCount: loc('uLocalMaskCount'),
+    uLocalMaskLight0: loc('uLocalMaskLight0'),
+    uLocalMaskLight1: loc('uLocalMaskLight1'),
+    uLocalMaskColorFx: loc('uLocalMaskColorFx'),
     uRotation: loc('uRotation'),
     uStraightenRad: loc('uStraightenRad'),
     uStraightenScale: loc('uStraightenScale'),
@@ -462,6 +481,36 @@ export function bindFilmParamsUniforms(
   gl.uniform1f(u.uLrNoiseReduction, lr.noiseReduction);
   gl.uniform1f(u.uLrColorNoiseReduction, lr.colorNoiseReduction);
 
+  const activeMasks = params.showOriginal
+    ? []
+    : getActiveLocalMasks(params.masks);
+  const maskCount = Math.min(activeMasks.length, MAX_LOCAL_MASKS);
+  gl.uniform1i(u.uLocalMaskCount, maskCount);
+  if (maskCount > 0) {
+    const light0 = new Float32Array(MAX_LOCAL_MASKS * 4);
+    const light1 = new Float32Array(MAX_LOCAL_MASKS * 4);
+    const colorFx = new Float32Array(MAX_LOCAL_MASKS * 4);
+    for (let i = 0; i < maskCount; i++) {
+      const a = activeMasks[i].adjustments;
+      const o = i * 4;
+      light0[o] = a.exposure;
+      light0[o + 1] = a.contrast;
+      light0[o + 2] = a.highlights;
+      light0[o + 3] = a.shadows;
+      light1[o] = a.whites;
+      light1[o + 1] = a.blacks;
+      light1[o + 2] = a.temp;
+      light1[o + 3] = a.tint;
+      colorFx[o] = a.saturation;
+      colorFx[o + 1] = a.clarity;
+      colorFx[o + 2] = a.dehaze;
+      colorFx[o + 3] = a.sharpness;
+    }
+    gl.uniform4fv(u.uLocalMaskLight0, light0);
+    gl.uniform4fv(u.uLocalMaskLight1, light1);
+    gl.uniform4fv(u.uLocalMaskColorFx, colorFx);
+  }
+
   gl.uniform1i(u.uRotation, geom.rotCode);
   gl.uniform1f(u.uStraightenRad, geom.straightenRad);
   gl.uniform1f(u.uStraightenScale, geom.straightenScale);
@@ -550,6 +599,9 @@ export class WebGLFilmRenderer {
   private hasSubjectMask = false;
   private subjectExposureEv = 0;
   private backgroundExposureEv = 0;
+  private localMaskPack0Tex: WebGLTexture | null = null;
+  private localMaskPack1Tex: WebGLTexture | null = null;
+  private localMaskTexCount = 0;
   private histFbo: WebGLFramebuffer | null = null;
   private histTex: WebGLTexture | null = null;
   private histPixels: Uint8Array | null = null;
@@ -633,6 +685,33 @@ export class WebGLFilmRenderer {
       gl.bindTexture(gl.TEXTURE_2D, null);
       this.retouchTex = retouchDummy;
     }
+
+    // 1x1 dummy RGBA8 textures for uLocalMaskPack0 and uLocalMaskPack1
+    const createDummyMaskPack = (): WebGLTexture | null => {
+      const tex = gl.createTexture();
+      if (!tex) return null;
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA8,
+        1,
+        1,
+        0,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        new Uint8Array([0, 0, 0, 0])
+      );
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      return tex;
+    };
+    this.localMaskPack0Tex = createDummyMaskPack();
+    this.localMaskPack1Tex = createDummyMaskPack();
 
     this.resize(canvas.width || 1, canvas.height || 1);
   }
@@ -736,6 +815,58 @@ export class WebGLFilmRenderer {
   setSubjectExposure(subjectEv: number, backgroundEv: number): void {
     this.subjectExposureEv = subjectEv;
     this.backgroundExposureEv = backgroundEv;
+    this.scheduleRender();
+  }
+
+  /**
+   * Uploads up to 8 packed Lightroom-style local masks (2 RGBA8 textures in srcUv space).
+   */
+  setLocalMasks(packed: PackedLocalMasksBuffer | null): void {
+    const gl = this.gl;
+    if (!packed || packed.count <= 0 || packed.width <= 0 || packed.height <= 0) {
+      this.localMaskTexCount = 0;
+      this.scheduleRender();
+      return;
+    }
+
+    const uploadPack = (
+      tex: WebGLTexture | null,
+      data: Uint8Array,
+      w: number,
+      h: number
+    ) => {
+      if (!tex) return;
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA8,
+        w,
+        h,
+        0,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        data
+      );
+      gl.bindTexture(gl.TEXTURE_2D, null);
+    };
+
+    uploadPack(this.localMaskPack0Tex, packed.pack0, packed.width, packed.height);
+    if (packed.pack1) {
+      uploadPack(
+        this.localMaskPack1Tex,
+        packed.pack1,
+        packed.width,
+        packed.height
+      );
+    }
+    this.localMaskTexCount = packed.count;
     this.scheduleRender();
   }
 
@@ -892,6 +1023,14 @@ export class WebGLFilmRenderer {
     gl.uniform1i(this.uniforms.uHasRetouch, this.hasRetouchLayer ? 1 : 0);
     gl.uniform1i(this.uniforms.uApplyRetouchOnOriginal, 0);
 
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, this.localMaskPack0Tex);
+    gl.uniform1i(this.uniforms.uLocalMaskPack0, 4);
+
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D, this.localMaskPack1Tex);
+    gl.uniform1i(this.uniforms.uLocalMaskPack1, 5);
+
     gl.uniform2f(this.uniforms.uScale, scaleX, scaleY);
     gl.uniform2f(this.uniforms.uOffset, offsetX, offsetY);
     gl.uniform1i(this.uniforms.uFlipY, 0);
@@ -905,6 +1044,9 @@ export class WebGLFilmRenderer {
       this.lutSize,
       this.cropPreviewMode
     );
+    if (this.localMaskTexCount <= 0) {
+      gl.uniform1i(this.uniforms.uLocalMaskCount, 0);
+    }
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.bindVertexArray(null);
@@ -1079,6 +1221,14 @@ export class WebGLFilmRenderer {
       gl.uniform1i(this.uniforms.uHasRetouch, this.hasRetouchLayer ? 1 : 0);
       gl.uniform1i(this.uniforms.uApplyRetouchOnOriginal, 1);
 
+      gl.activeTexture(gl.TEXTURE4);
+      gl.bindTexture(gl.TEXTURE_2D, this.localMaskPack0Tex);
+      gl.uniform1i(this.uniforms.uLocalMaskPack0, 4);
+
+      gl.activeTexture(gl.TEXTURE5);
+      gl.bindTexture(gl.TEXTURE_2D, this.localMaskPack1Tex);
+      gl.uniform1i(this.uniforms.uLocalMaskPack1, 5);
+
       gl.uniform2f(this.uniforms.uScale, 1, 1);
       gl.uniform2f(this.uniforms.uOffset, 0, 0);
       // Flip V so readPixels (bottom-up) outputs top-down image rows
@@ -1223,6 +1373,14 @@ export class WebGLFilmRenderer {
         includeRetouch && this.hasRetouchLayer ? 1 : 0
       );
 
+      gl.activeTexture(gl.TEXTURE4);
+      gl.bindTexture(gl.TEXTURE_2D, this.localMaskPack0Tex);
+      gl.uniform1i(this.uniforms.uLocalMaskPack0, 4);
+
+      gl.activeTexture(gl.TEXTURE5);
+      gl.bindTexture(gl.TEXTURE_2D, this.localMaskPack1Tex);
+      gl.uniform1i(this.uniforms.uLocalMaskPack1, 5);
+
       gl.uniform2f(this.uniforms.uScale, 1, 1);
       gl.uniform2f(this.uniforms.uOffset, 0, 0);
       gl.uniform1i(this.uniforms.uFlipY, 1);
@@ -1356,6 +1514,14 @@ export class WebGLFilmRenderer {
     gl.uniform1i(this.uniforms.uHasRetouch, this.hasRetouchLayer ? 1 : 0);
     gl.uniform1i(this.uniforms.uApplyRetouchOnOriginal, 0);
 
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, this.localMaskPack0Tex);
+    gl.uniform1i(this.uniforms.uLocalMaskPack0, 4);
+
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D, this.localMaskPack1Tex);
+    gl.uniform1i(this.uniforms.uLocalMaskPack1, 5);
+
     gl.uniform2f(this.uniforms.uScale, 1, 1);
     gl.uniform2f(this.uniforms.uOffset, 0, 0);
     gl.uniform1i(this.uniforms.uFlipY, 0);
@@ -1369,6 +1535,9 @@ export class WebGLFilmRenderer {
       this.lutSize,
       this.cropPreviewMode
     );
+    if (this.localMaskTexCount <= 0) {
+      gl.uniform1i(this.uniforms.uLocalMaskCount, 0);
+    }
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.readPixels(0, 0, size, size, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
@@ -1408,6 +1577,137 @@ export class WebGLFilmRenderer {
     };
   }
 
+  /**
+   * Synchronously reads downscaled sRGB pixels in uncropped srcUv space
+   * for client-side Luminance Range, Color Range, and Eyedropper sampling.
+   */
+  captureCleanSourcePixels(
+    maxEdge = 512,
+    includeRetouch = true
+  ): MaskSampleSource | null {
+    if (!this.imageTex || this.imageWidth <= 0 || this.imageHeight <= 0) {
+      return null;
+    }
+    const gl = this.gl;
+    const srcW = Math.max(1, this.imageWidth);
+    const srcH = Math.max(1, this.imageHeight);
+    const scale = Math.min(1, maxEdge / Math.max(srcW, srcH));
+    const tw = Math.max(1, Math.round(srcW * scale));
+    const th = Math.max(1, Math.round(srcH * scale));
+
+    const tex = gl.createTexture();
+    const fbo = gl.createFramebuffer();
+    if (!tex || !fbo) {
+      if (tex) gl.deleteTexture(tex);
+      if (fbo) gl.deleteFramebuffer(fbo);
+      return null;
+    }
+
+    const pixels = new Uint8Array(tw * th * 4);
+    try {
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA8,
+        tw,
+        th,
+        0,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        null
+      );
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(
+        gl.FRAMEBUFFER,
+        gl.COLOR_ATTACHMENT0,
+        gl.TEXTURE_2D,
+        tex,
+        0
+      );
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+        return null;
+      }
+
+      gl.viewport(0, 0, tw, th);
+      gl.useProgram(this.program);
+      gl.bindVertexArray(this.vao);
+
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.imageTex);
+      gl.uniform1i(this.uniforms.uImage, 0);
+
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_3D, this.lutTex);
+      gl.uniform1i(this.uniforms.uLutTex, 1);
+
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, this.subjectMaskTex);
+      gl.uniform1i(this.uniforms.uSubjectMaskTex, 2);
+      gl.uniform1i(this.uniforms.uHasSubjectMask, 0);
+      gl.uniform1f(this.uniforms.uSubjectExposureEv, 0);
+      gl.uniform1f(this.uniforms.uBackgroundExposureEv, 0);
+
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, this.retouchTex);
+      gl.uniform1i(this.uniforms.uRetouchTex, 3);
+      gl.uniform1i(
+        this.uniforms.uHasRetouch,
+        includeRetouch && this.hasRetouchLayer ? 1 : 0
+      );
+      gl.uniform1i(
+        this.uniforms.uApplyRetouchOnOriginal,
+        includeRetouch && this.hasRetouchLayer ? 1 : 0
+      );
+
+      gl.activeTexture(gl.TEXTURE4);
+      gl.bindTexture(gl.TEXTURE_2D, this.localMaskPack0Tex);
+      gl.uniform1i(this.uniforms.uLocalMaskPack0, 4);
+
+      gl.activeTexture(gl.TEXTURE5);
+      gl.bindTexture(gl.TEXTURE_2D, this.localMaskPack1Tex);
+      gl.uniform1i(this.uniforms.uLocalMaskPack1, 5);
+
+      gl.uniform2f(this.uniforms.uScale, 1, 1);
+      gl.uniform2f(this.uniforms.uOffset, 0, 0);
+      gl.uniform1i(this.uniforms.uFlipY, 1);
+
+      bindFilmParamsUniforms(
+        gl,
+        this.uniforms,
+        {
+          ...this.params,
+          showOriginal: true,
+          lightroom: createDefaultLightroomAdjustments(),
+        },
+        this.imageWidth,
+        this.imageHeight,
+        this.lutSize,
+        false
+      );
+
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.pixelStorei(gl.PACK_ALIGNMENT, 1);
+      gl.readPixels(0, 0, tw, th, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      return {
+        width: tw,
+        height: th,
+        rgba: new Uint8ClampedArray(pixels.buffer),
+      };
+    } finally {
+      gl.bindVertexArray(null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.deleteFramebuffer(fbo);
+      gl.deleteTexture(tex);
+    }
+  }
+
   dispose(): void {
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
@@ -1418,6 +1718,8 @@ export class WebGLFilmRenderer {
     if (this.retouchTex) gl.deleteTexture(this.retouchTex);
     if (this.lutTex) gl.deleteTexture(this.lutTex);
     if (this.subjectMaskTex) gl.deleteTexture(this.subjectMaskTex);
+    if (this.localMaskPack0Tex) gl.deleteTexture(this.localMaskPack0Tex);
+    if (this.localMaskPack1Tex) gl.deleteTexture(this.localMaskPack1Tex);
     if (this.histTex) gl.deleteTexture(this.histTex);
     if (this.histFbo) gl.deleteFramebuffer(this.histFbo);
     gl.deleteVertexArray(this.vao);

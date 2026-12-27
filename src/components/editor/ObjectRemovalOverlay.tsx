@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 
-import type { DisplayImageRect } from './SubjectMaskOverlay';
+import type { DisplayImageRect } from './LocalMaskOverlay';
 import { computeFrameGeometry } from '@/engine/webglFilmRenderer';
 import {
   createDefaultLightroomAdjustments,

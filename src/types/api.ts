@@ -201,6 +201,7 @@ export interface ApiPhotoParams {
   backgroundExposureEv?: number;
   subjectPoints?: Array<{ x: number; y: number; label: 0 | 1 }>;
   subjectAutoMask?: boolean;
+  masks?: unknown[];
 }
 
 export interface ApiEditHistorySnapshot {

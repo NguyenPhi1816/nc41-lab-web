@@ -42,7 +42,7 @@ export const RETOUCH_SUB_TOOLS: readonly {
   id: RetouchSubToolTab;
   label: string;
 }[] = [
-  { id: 'SUBJECT', label: 'Chủ thể' },
+  { id: 'SUBJECT', label: 'Mask' },
   { id: 'REMOVE', label: 'Xóa vật thể' },
 ];
 
@@ -174,6 +174,11 @@ export function getToolModifiedCount(
     }
     case 'SUBJECT': {
       let c = 0;
+      if (Array.isArray(params.masks)) {
+        c += params.masks.filter(
+          (m) => m.enabled && m.components.length > 0
+        ).length;
+      }
       if (Math.abs(params.subjectExposureEv ?? 0) > 0.01) c++;
       if (Math.abs(params.backgroundExposureEv ?? 0) > 0.01) c++;
       return c;

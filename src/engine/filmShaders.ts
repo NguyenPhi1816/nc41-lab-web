@@ -84,6 +84,14 @@ uniform float uLrSharpening;         // 0 .. 150
 uniform float uLrNoiseReduction;     // 0 .. 100
 uniform float uLrColorNoiseReduction;// 0 .. 100
 
+// Stage 3: Lightroom-style Multi-Layer Local Masks (up to 8 independent masks)
+uniform sampler2D uLocalMaskPack0;   // R,G,B,A = masks 0..3
+uniform sampler2D uLocalMaskPack1;   // R,G,B,A = masks 4..7
+uniform int uLocalMaskCount;         // 0 .. 8
+uniform vec4 uLocalMaskLight0[8];    // (exposure, contrast, highlights, shadows)
+uniform vec4 uLocalMaskLight1[8];    // (whites, blacks, temp, tint)
+uniform vec4 uLocalMaskColorFx[8];   // (saturation, clarity, dehaze, sharpness)
+
 // Geometry / Crop Uniforms
 uniform int uRotation;               // 0 = 0, 1 = 90 CW, 2 = 180, 3 = 270 CW
 uniform float uStraightenRad;        // radians (-45 deg .. +45 deg)
@@ -864,6 +872,173 @@ vec3 applyLrEffectsAndDetail(vec3 baseColor, vec2 srcUv, vec2 frameUv) {
     return c;
 }
 
+float sampleLocalMaskWeight(int idx, vec4 p0, vec4 p1) {
+    if (idx == 0) return p0.r;
+    if (idx == 1) return p0.g;
+    if (idx == 2) return p0.b;
+    if (idx == 3) return p0.a;
+    if (idx == 4) return p1.r;
+    if (idx == 5) return p1.g;
+    if (idx == 6) return p1.b;
+    return p1.a;
+}
+
+vec3 applyLocalMasks(vec3 srgb, vec2 srcUv) {
+    if (uLocalMaskCount <= 0) {
+        return srgb;
+    }
+
+    vec4 pack0 = texture(uLocalMaskPack0, srcUv);
+    vec4 pack1 = (uLocalMaskCount > 4) ? texture(uLocalMaskPack1, srcUv) : vec4(0.0);
+
+    bool needFine = false;
+    bool needClarity = false;
+    for (int i = 0; i < 8; i++) {
+        if (i >= uLocalMaskCount) break;
+        if (uLocalMaskColorFx[i].w > 0.5) needFine = true;
+        if (abs(uLocalMaskColorFx[i].y) > 0.5) needClarity = true;
+    }
+
+    float fineDetail = 0.0;
+    if (needFine) {
+        float cL = getLuma(linearToSrgb(sampleNeutralLinear(srcUv)));
+        float nL = getLuma(linearToSrgb(sampleNeutralLinear(srcUv + vec2(0.0, -uTexelSize.y))));
+        float sL = getLuma(linearToSrgb(sampleNeutralLinear(srcUv + vec2(0.0,  uTexelSize.y))));
+        float eL = getLuma(linearToSrgb(sampleNeutralLinear(srcUv + vec2( uTexelSize.x, 0.0))));
+        float wL = getLuma(linearToSrgb(sampleNeutralLinear(srcUv + vec2(-uTexelSize.x, 0.0))));
+        fineDetail = cL - (nL + sL + eL + wL) * 0.25;
+    }
+
+    float clarityDetail = 0.0;
+    if (needClarity) {
+        float aspect = uTexelSize.y / max(uTexelSize.x, 1e-6);
+        vec2 rInner = vec2(0.0045, 0.0045 * aspect);
+        vec2 dirs[4] = vec2[4](
+            vec2( 1.0,  0.0), vec2(-1.0,  0.0),
+            vec2( 0.0,  1.0), vec2( 0.0, -1.0)
+        );
+        float centerL = getLuma(linearToSrgb(sampleNeutralLinear(srcUv)));
+        float blurAccum = 0.0;
+        for (int k = 0; k < 4; k++) {
+            blurAccum += getLuma(linearToSrgb(sampleNeutralLinear(srcUv + dirs[k] * rInner)));
+        }
+        clarityDetail = centerL - (blurAccum * 0.25);
+    }
+
+    vec3 c = srgb;
+    for (int i = 0; i < 8; i++) {
+        if (i >= uLocalMaskCount) break;
+        float m = sampleLocalMaskWeight(i, pack0, pack1);
+        if (m < 0.002) continue;
+
+        vec4 l0 = uLocalMaskLight0[i];   // exp, contrast, highlights, shadows
+        vec4 l1 = uLocalMaskLight1[i];   // whites, blacks, temp, tint
+        vec4 fx = uLocalMaskColorFx[i];  // sat, clarity, dehaze, sharpness
+
+        vec3 localC = c;
+
+        // Exposure & White Balance in linear light
+        if (abs(l0.x) >= 0.005 || abs(l1.z) >= 0.5 || abs(l1.w) >= 0.5) {
+            vec3 lin = srgbToLinear(localC);
+            if (abs(l0.x) >= 0.005) {
+                lin *= exp2(l0.x);
+            }
+            if (abs(l1.z) >= 0.5 || abs(l1.w) >= 0.5) {
+                float t = l1.z / 100.0;
+                float tn = l1.w / 100.0;
+                vec3 wbGain = vec3(
+                    exp2(t * 0.42 + tn * 0.14),
+                    exp2(-tn * 0.28),
+                    exp2(-t * 0.44 + tn * 0.14)
+                );
+                float norm = max(getLuma(wbGain), 0.001);
+                lin *= (wbGain / norm);
+            }
+            vec3 excess = max(lin - 0.92, vec3(0.0));
+            vec3 rolled = 0.92 + (1.0 - 0.92) * (excess / (excess + 0.25));
+            lin = mix(lin, rolled, step(vec3(0.92), lin));
+            localC = linearToSrgb(clamp(lin, 0.0, 1.0));
+        }
+
+        // Contrast
+        if (abs(l0.y) >= 0.5) {
+            float cn = l0.y / 100.0;
+            float factor = (cn >= 0.0) ? (1.0 + cn * 0.72) : (1.0 + cn * 0.55);
+            localC = clamp(vec3(0.5) + (localC - vec3(0.5)) * factor, 0.0, 1.0);
+        }
+
+        // Highlights & Shadows
+        if (abs(l0.z) >= 0.5 || abs(l0.w) >= 0.5) {
+            float l = getLuma(localC);
+            float wHigh = smoothstep(0.40, 0.96, l) * (1.0 - smoothstep(0.96, 1.0, l) * 0.35);
+            float wShad = smoothstep(0.58, 0.04, l) * smoothstep(0.0, 0.05, l);
+            float highDelta = (l0.z / 100.0) * 0.28 * wHigh;
+            float shadDelta = (l0.w / 100.0) * 0.32 * wShad;
+            float targetL = clamp(l + highDelta + shadDelta, 0.0, 1.0);
+            float ratio = (l > 0.001) ? (targetL / l) : 1.0;
+            localC = clamp(mix(localC + (targetL - l), localC * ratio, 0.60), 0.0, 1.0);
+        }
+
+        // Whites & Blacks
+        if (abs(l1.x) >= 0.5 || abs(l1.y) >= 0.5) {
+            float l = getLuma(localC);
+            float wMask = smoothstep(0.52, 1.0, l);
+            float bMask = smoothstep(0.48, 0.0, l);
+            float wDelta = (l1.x / 100.0) * 0.25 * wMask;
+            float bDelta = (l1.y / 100.0) * 0.24 * bMask;
+            float targetL = clamp(l + wDelta + bDelta, 0.0, 1.0);
+            float ratio = (l > 0.001) ? (targetL / l) : 1.0;
+            localC = clamp(mix(localC + (targetL - l), localC * ratio, 0.55), 0.0, 1.0);
+        }
+
+        // Saturation
+        if (abs(fx.x) >= 0.5) {
+            float satMult = max(0.0, 1.0 + (fx.x / 100.0));
+            float l = getLuma(localC);
+            localC = clamp(mix(vec3(l), localC, satMult), 0.0, 1.0);
+        }
+
+        // Dehaze
+        if (abs(fx.z) >= 0.5) {
+            float d = fx.z / 100.0;
+            if (d > 0.0) {
+                float minC = min(localC.r, min(localC.g, localC.b));
+                float hazeMask = smoothstep(0.08, 0.85, minC);
+                localC = clamp((localC - d * 0.18 * hazeMask) / max(1.0 - d * 0.18, 0.58), 0.0, 1.0);
+                float dLuma = getLuma(localC);
+                localC = clamp(mix(vec3(dLuma), localC, 1.0 + d * 0.20), 0.0, 1.0);
+            } else {
+                float mist = -d * 0.30;
+                localC = clamp(
+                    mix(localC, vec3(0.88, 0.90, 0.92), mist * (0.4 + 0.6 * (1.0 - getLuma(localC)))),
+                    0.0,
+                    1.0
+                );
+            }
+        }
+
+        // Clarity
+        if (abs(fx.y) >= 0.5) {
+            float l = getLuma(localC);
+            float midMask = smoothstep(0.04, 0.28, l) * (1.0 - smoothstep(0.72, 0.96, l));
+            float amt = (fx.y / 100.0) * 0.65;
+            localC = clamp(localC + vec3(clarityDetail * amt * (0.35 + 0.65 * midMask)), 0.0, 1.0);
+        }
+
+        // Sharpness
+        if (fx.w >= 0.5) {
+            float threshold = 0.010;
+            float masked = sign(fineDetail) * max(abs(fineDetail) - threshold, 0.0);
+            float sAmt = (fx.w / 100.0) * 1.15;
+            localC = clamp(localC + vec3(masked * sAmt), 0.0, 1.0);
+        }
+
+        c = mix(c, localC, m);
+    }
+
+    return c;
+}
+
 void main() {
     vec2 srcUv = transformFrameUvToSource(vTexCoord);
 
@@ -889,6 +1064,9 @@ void main() {
     stage2 = applyLrTone(stage2);
     stage2 = applyLrColorAndHsl(stage2);
     stage2 = applyLrEffectsAndDetail(stage2, srcUv, vTexCoord);
+
+    // Stage 3: Lightroom-style Multi-Layer Local Masks
+    stage2 = applyLocalMasks(stage2, srcUv);
 
     fragColor = vec4(stage2, 1.0);
 }

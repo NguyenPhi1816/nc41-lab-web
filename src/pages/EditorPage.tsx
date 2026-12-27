@@ -51,6 +51,16 @@ import {
 } from '@/components/editor/editorToolUtils';
 import { HistogramOverlay } from '@/components/editor/HistogramOverlay';
 import {
+  LocalMaskOverlay,
+  type ActiveMaskHandle,
+  type DisplayImageRect,
+} from '@/components/editor/LocalMaskOverlay';
+import {
+  MaskingPanel,
+  type MaskEditorSubTab,
+  type MaskPickerMode,
+} from '@/components/editor/MaskingPanel';
+import {
   ObjectRemovalOverlay,
   type ActivePolygonVertex,
 } from '@/components/editor/ObjectRemovalOverlay';
@@ -58,11 +68,6 @@ import {
   ObjectRemovalPanel,
   type RemovalShapeTool,
 } from '@/components/editor/ObjectRemovalPanel';
-import {
-  SubjectMaskOverlay,
-  type DisplayImageRect,
-} from '@/components/editor/SubjectMaskOverlay';
-import { SubjectMaskPanel } from '@/components/editor/SubjectMaskPanel';
 import {
   runObjectInpaint,
   warmupGenerativeInpaint,
@@ -72,10 +77,6 @@ import type {
   RetouchHistoryEntry,
   RetouchLayerBuffer,
 } from '@/engine/retouchLayer.types';
-import type {
-  SubjectMaskBuffer,
-  SubjectMaskResult,
-} from '@/engine/subjectMask.types';
 import { computeFrameGeometry } from '@/engine/webglFilmRenderer';
 import { mapCommunityRecipeToCustomRecipe } from '@/services/nc41ApiClient';
 import { useDarkroomStore } from '@/store/useDarkroomStore';
@@ -95,6 +96,32 @@ import {
   type HistogramData,
   type LightroomAdjustments,
 } from '@/types/film';
+import {
+  createDefaultLocalMaskAdjustments,
+  getActiveLocalMasks,
+  hasLocalMaskAdjustments,
+  MAX_LOCAL_MASKS,
+  type BrushMaskComponent,
+  type ColorRangeComponent,
+  type LinearGradientComponent,
+  type LocalMaskAdjustments,
+  type LocalMaskComponent,
+  type LocalMaskLayer,
+  type LocalMaskOperation,
+  type LocalMaskToolType,
+  type LuminanceRangeComponent,
+  type MaskPoint,
+  type PackedLocalMasksBuffer,
+  type PolygonMaskComponent,
+  type RadialGradientComponent,
+} from '@/types/localMask';
+import { generateUuid } from '@/utils/formatters';
+import {
+  computeLocalMaskResolution,
+  rasterizeAllLocalMasks,
+  sampleColorAtSourceUv,
+  type MaskSampleSource,
+} from '@/utils/localMaskRaster';
 import { RAW_FILE_ACCEPT } from '@/utils/rawFiles';
 import { compositeRetouchHistory } from '@/utils/retouchLayerCodec';
 import {
@@ -103,20 +130,6 @@ import {
   sourceUvToFrameUv,
   type RemovalStroke,
 } from '@/utils/retouchMaskGeometry';
-import {
-  computeMaskBbox,
-  encodeMaskToPngBlob,
-} from '@/utils/subjectMaskCodec';
-import {
-  applyFeatherToMask,
-  computeSubjectMaskDimensions,
-  DEFAULT_SUBJECT_FEATHER_AMOUNT,
-  hasMaskCoverage,
-  rasterizeHardSubjectMask,
-  type SubjectMaskShapeTool,
-  type SubjectMaskStroke,
-  type SubjectMaskStrokeMode,
-} from '@/utils/subjectMaskRaster';
 
 const MAX_HISTORY_STEPS = 20;
 
@@ -235,44 +248,45 @@ export function EditorPage() {
   const [isHoldingCompare, setIsHoldingCompare] = useState(false);
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
 
-  // Manual Subject Mask state — stored in uncropped srcUv space
-  const [subjectShapeTool, setSubjectShapeTool] =
-    useState<SubjectMaskShapeTool>('polygon');
-  const [subjectStrokeMode, setSubjectStrokeMode] =
-    useState<SubjectMaskStrokeMode>('add');
-  const [subjectBrushSize, setSubjectBrushSize] = useState(44);
-  const [subjectFeather, setSubjectFeather] = useState(
-    DEFAULT_SUBJECT_FEATHER_AMOUNT
-  );
-  const [subjectMask, setSubjectMask] = useState<SubjectMaskResult | null>(null);
-  const [subjectStrokes, setSubjectStrokes] = useState<SubjectMaskStroke[]>([]);
-  const [subjectRedoStrokes, setSubjectRedoStrokes] = useState<
-    SubjectMaskStroke[]
+  // Lightroom-style Multi-Layer Local Masking state
+  const [activeMaskId, setActiveMaskId] = useState<string | null>(null);
+  const [activeMaskComponentId, setActiveMaskComponentId] = useState<
+    string | null
+  >(null);
+  const [maskSubTab, setMaskSubTab] = useState<MaskEditorSubTab>('MASK');
+  const [maskPickerMode, setMaskPickerMode] = useState<MaskPickerMode>(null);
+  const [maskShowOverlay, setMaskShowOverlay] = useState(true);
+  const [maskBrushSize, setMaskBrushSize] = useState(48);
+  const [maskBrushFeather, setMaskBrushFeather] = useState(50);
+  const [maskBrushFlow, setMaskBrushFlow] = useState(100);
+  const [maskPolygonFeather, setMaskPolygonFeather] = useState(25);
+  const [draftMaskPolygonPoints, setDraftMaskPolygonPoints] = useState<
+    MaskPoint[]
   >([]);
-  const [draftSubjectPolygonPoints, setDraftSubjectPolygonPoints] = useState<
-    Array<{ x: number; y: number }>
-  >([]);
-  const [subjectPolygonHoverPoint, setSubjectPolygonHoverPoint] = useState<{
-    x: number;
-    y: number;
-  } | null>(null);
-  const [subjectShowMask, setSubjectShowMask] = useState(true);
-  const [subjectInvertMask, setSubjectInvertMask] = useState(false);
+  const [draftMaskPolygonOp, setDraftMaskPolygonOp] =
+    useState<LocalMaskOperation>('add');
+  const [maskPolygonHoverPoint, setMaskPolygonHoverPoint] =
+    useState<MaskPoint | null>(null);
+  const [activeMaskHandle, setActiveMaskHandle] =
+    useState<ActiveMaskHandle | null>(null);
+  const [packedLocalMasks, setPackedLocalMasks] =
+    useState<PackedLocalMasksBuffer | null>(null);
   const [subjectImageRect, setSubjectImageRect] =
     useState<DisplayImageRect | null>(null);
-  const isDrawingSubjectRef = useRef(false);
-  const subjectBaseMaskRef = useRef<SubjectMaskBuffer | null>(null);
-  const subjectHardMaskRef = useRef<SubjectMaskBuffer | null>(null);
-  const subjectPngSeqRef = useRef(0);
-  const subjectStrokesRef = useRef<SubjectMaskStroke[]>([]);
-  const draggingSubjectVertexRef = useRef<{
-    target: ActivePolygonVertex;
+  const maskSampleSourceRef = useRef<MaskSampleSource | null>(null);
+  const activeMaskBrushDrawRef = useRef<{
+    maskId: string;
+    componentId: string;
+  } | null>(null);
+  const draggingMaskHandleRef = useRef<{
+    handle: ActiveMaskHandle;
+    maskId: string;
     startClientX: number;
     startClientY: number;
+    startSrcPt: MaskPoint;
+    initialComp: LocalMaskComponent;
     moved: boolean;
   } | null>(null);
-  const [draggingSubjectVertex, setDraggingSubjectVertex] =
-    useState<ActivePolygonVertex | null>(null);
 
   // Layer 2 Object Removal (Retouch) state — stored in uncropped srcUv space
   const [removalShapeTool, setRemovalShapeTool] =
@@ -443,56 +457,85 @@ export function EditorPage() {
     setRemovalBaseLayer(nc41WebEngine.getEditorRetouchLayer());
   }, [session.recentId, session.hasImage]);
 
-  // Synchronize manual subject mask state when active photo changes (instant IndexedDB/Drive restore)
+  // Reset transient masking interaction state when active photo changes
   useEffect(() => {
-    subjectPngSeqRef.current += 1;
-    isDrawingSubjectRef.current = false;
-    draggingSubjectVertexRef.current = null;
-    setDraggingSubjectVertex(null);
-    subjectStrokesRef.current = [];
-    setSubjectStrokes([]);
-    setSubjectRedoStrokes([]);
-    setDraftSubjectPolygonPoints([]);
-    setSubjectPolygonHoverPoint(null);
-    setSubjectInvertMask(false);
-    setSubjectFeather(DEFAULT_SUBJECT_FEATHER_AMOUNT);
+    maskSampleSourceRef.current = null;
+    activeMaskBrushDrawRef.current = null;
+    draggingMaskHandleRef.current = null;
+    setActiveMaskHandle(null);
+    setDraftMaskPolygonPoints([]);
+    setMaskPolygonHoverPoint(null);
+    setMaskPickerMode(null);
+    setMaskShowOverlay(true);
 
     if (!session.hasImage) {
-      subjectBaseMaskRef.current = null;
-      subjectHardMaskRef.current = null;
-      setSubjectMask(null);
-      setSubjectShowMask(true);
+      setActiveMaskId(null);
+      setActiveMaskComponentId(null);
+      setPackedLocalMasks(null);
       setSubjectImageRect(null);
-      nc41WebEngine.setEditorSubjectMask(null, 0, 0, null);
+      nc41WebEngine.setEditorLocalMasks(null);
       return;
     }
 
-    const restored = nc41WebEngine.getEditorSubjectMask();
-    if (restored) {
-      const cloned: SubjectMaskBuffer = {
-        width: restored.width,
-        height: restored.height,
-        data: restored.data.slice(),
-      };
-      subjectBaseMaskRef.current = cloned;
-      subjectHardMaskRef.current = cloned;
-      setSubjectMask({
-        width: restored.width,
-        height: restored.height,
-        mask: restored.data,
-        bbox: computeMaskBbox(restored.data, restored.width, restored.height),
-        pngBlob: nc41WebEngine.getEditorSubjectMaskPng() ?? undefined,
-      });
-      setSubjectShowMask(false);
-      setSubjectImageRect(nc41WebEngine.getEditorDisplayImageRect());
+    const latestMasks =
+      useDarkroomStore.getState().activeEditorSession.params.masks ?? [];
+    if (latestMasks.length > 0) {
+      const last = latestMasks[latestMasks.length - 1];
+      setActiveMaskId(last.id);
+      setActiveMaskComponentId(
+        last.components[last.components.length - 1]?.id ?? null
+      );
+      setMaskSubTab('LIGHT');
+      setMaskShowOverlay(false);
     } else {
-      subjectBaseMaskRef.current = null;
-      subjectHardMaskRef.current = null;
-      setSubjectMask(null);
-      setSubjectShowMask(true);
-      setSubjectImageRect(null);
+      setActiveMaskId(null);
+      setActiveMaskComponentId(null);
+      setMaskSubTab('MASK');
     }
   }, [session.recentId, session.hasImage]);
+
+  // Rasterize and upload Lightroom local masks whenever params.masks changes
+  const ensureMaskSampleSource = useCallback((): MaskSampleSource | null => {
+    if (maskSampleSourceRef.current) return maskSampleSourceRef.current;
+    const sampled = nc41WebEngine.captureEditorCleanSourcePixels(512, true);
+    if (sampled) {
+      maskSampleSourceRef.current = sampled;
+    }
+    return sampled;
+  }, []);
+
+  useEffect(() => {
+    if (!session.hasImage || session.imageWidth <= 0 || session.imageHeight <= 0) {
+      setPackedLocalMasks(null);
+      nc41WebEngine.setEditorLocalMasks(null);
+      return;
+    }
+    const masks = session.params.masks ?? [];
+    const active = getActiveLocalMasks(masks);
+    if (active.length === 0) {
+      setPackedLocalMasks(null);
+      nc41WebEngine.setEditorLocalMasks(null);
+      return;
+    }
+    const needsSample = active.some((m) =>
+      m.components.some((c) => c.type === 'luminance' || c.type === 'color')
+    );
+    const sample = needsSample ? ensureMaskSampleSource() : null;
+    const res = computeLocalMaskResolution(
+      session.imageWidth,
+      session.imageHeight,
+      512
+    );
+    const packed = rasterizeAllLocalMasks(active, res.width, res.height, sample);
+    setPackedLocalMasks(packed);
+    nc41WebEngine.setEditorLocalMasks(packed);
+  }, [
+    session.hasImage,
+    session.imageWidth,
+    session.imageHeight,
+    session.params.masks,
+    ensureMaskSampleSource,
+  ]);
 
   // Sync displayed image rect when entering Subject/Remove tool or resizing/geometry changes
   const activeLrForRect = getLightroom(session.params);
@@ -581,6 +624,9 @@ export function EditorPage() {
       params: {
         ...current.params,
         showOriginal: false,
+        masks: current.params.masks
+          ? structuredClone(current.params.masks)
+          : undefined,
         lightroom: createDefaultLightroomAdjustments({
           ...curLr,
           hsl: { ...curLr.hsl },
@@ -888,17 +934,16 @@ export function EditorPage() {
     setRemovalRedoHistory([]);
     draggingVertexRef.current = null;
     setDraggingPolygonVertex(null);
-    subjectPngSeqRef.current += 1;
-    subjectStrokesRef.current = [];
-    subjectBaseMaskRef.current = null;
-    subjectHardMaskRef.current = null;
-    setSubjectStrokes([]);
-    setSubjectRedoStrokes([]);
-    setDraftSubjectPolygonPoints([]);
-    setSubjectPolygonHoverPoint(null);
-    draggingSubjectVertexRef.current = null;
-    setDraggingSubjectVertex(null);
-    setSubjectMask(null);
+    activeMaskBrushDrawRef.current = null;
+    draggingMaskHandleRef.current = null;
+    setActiveMaskHandle(null);
+    setActiveMaskId(null);
+    setActiveMaskComponentId(null);
+    setDraftMaskPolygonPoints([]);
+    setMaskPolygonHoverPoint(null);
+    setMaskPickerMode(null);
+    setPackedLocalMasks(null);
+    nc41WebEngine.setEditorLocalMasks(null);
     nc41WebEngine.setEditorSubjectMask(null, 0, 0, null);
     resetEditorParams();
   };
@@ -920,14 +965,32 @@ export function EditorPage() {
     }
     if (activeTool === 'SUBJECT') {
       pushHistoryBeforeMutation();
-      applyEditorParams(
-        {
-          ...session.params,
-          subjectExposureEv: 0,
-          backgroundExposureEv: 0,
-        },
-        true
-      );
+      const curMasks = session.params.masks ?? [];
+      const target =
+        curMasks.find((m) => m.id === activeMaskId) ??
+        curMasks[curMasks.length - 1];
+      if (target && hasLocalMaskAdjustments(target.adjustments)) {
+        const nextMasks = curMasks.map((m) =>
+          m.id === target.id
+            ? { ...m, adjustments: createDefaultLocalMaskAdjustments() }
+            : m
+        );
+        applyEditorParams({ ...session.params, masks: nextMasks }, true);
+      } else {
+        setActiveMaskId(null);
+        setActiveMaskComponentId(null);
+        setDraftMaskPolygonPoints([]);
+        setMaskPickerMode(null);
+        applyEditorParams(
+          {
+            ...session.params,
+            masks: [],
+            subjectExposureEv: 0,
+            backgroundExposureEv: 0,
+          },
+          true
+        );
+      }
       return;
     }
     if (activeTool === 'CROP') {
@@ -971,191 +1034,565 @@ export function EditorPage() {
     }));
   }, []);
 
-  const persistSubjectMaskPngAsync = useCallback(
-    (mask: Uint8Array, width: number, height: number) => {
-      const seq = ++subjectPngSeqRef.current;
-      void encodeMaskToPngBlob(mask, width, height).then((blob) => {
-        if (seq !== subjectPngSeqRef.current) return;
-        nc41WebEngine.setEditorSubjectMask(mask, width, height, blob);
-        setSubjectMask((prev) =>
-          prev && prev.width === width && prev.height === height
-            ? { ...prev, pngBlob: blob ?? undefined }
-            : prev
-        );
-      });
-    },
-    []
+  const currentMasks = useMemo(
+    () => session.params.masks ?? [],
+    [session.params.masks]
   );
 
-  const rebuildSubjectMask = useCallback(
-    (
-      nextStrokes: SubjectMaskStroke[],
-      featherVal: number,
-      persistPng: boolean
-    ) => {
-      const current = useDarkroomStore.getState().activeEditorSession;
-      if (!current.hasImage || current.imageWidth <= 0 || current.imageHeight <= 0) {
-        return;
-      }
-      subjectStrokesRef.current = nextStrokes;
-      const base = subjectBaseMaskRef.current;
-      const { width, height } = base
-        ? { width: base.width, height: base.height }
-        : computeSubjectMaskDimensions(current.imageWidth, current.imageHeight);
-
-      if (nextStrokes.length === 0 && !base) {
-        subjectPngSeqRef.current += 1;
-        subjectHardMaskRef.current = null;
-        setSubjectMask(null);
-        nc41WebEngine.setEditorSubjectMask(null, 0, 0, null);
-        if (persistPng) markEditorUnsaved();
-        return;
-      }
-
-      const hard = rasterizeHardSubjectMask(width, height, nextStrokes, base);
-      subjectHardMaskRef.current = { data: hard, width, height };
-      const feathered = applyFeatherToMask(hard, width, height, featherVal);
-
-      if (!hasMaskCoverage(feathered)) {
-        subjectPngSeqRef.current += 1;
-        setSubjectMask(null);
-        nc41WebEngine.setEditorSubjectMask(null, 0, 0, null);
-        if (persistPng) markEditorUnsaved();
-        return;
-      }
-
-      setSubjectMask({
-        width,
-        height,
-        mask: feathered,
-        bbox: computeMaskBbox(feathered, width, height),
-      });
-      nc41WebEngine.setEditorSubjectMask(feathered, width, height, null);
-      if (persistPng) {
-        markEditorUnsaved();
-        persistSubjectMaskPngAsync(feathered, width, height);
-      }
-    },
-    [markEditorUnsaved, persistSubjectMaskPngAsync]
+  const activeMaskLayer = useMemo(
+    () =>
+      currentMasks.find((m) => m.id === activeMaskId) ??
+      currentMasks[currentMasks.length - 1] ??
+      null,
+    [currentMasks, activeMaskId]
   );
 
-  const applySubjectFeather = useCallback(
-    (featherVal: number, persistPng: boolean) => {
-      setSubjectFeather(featherVal);
-      const hard = subjectHardMaskRef.current;
-      if (!hard) return;
-      const feathered = applyFeatherToMask(
-        hard.data,
-        hard.width,
-        hard.height,
-        featherVal
-      );
-      if (!hasMaskCoverage(feathered)) {
-        subjectPngSeqRef.current += 1;
-        setSubjectMask(null);
-        nc41WebEngine.setEditorSubjectMask(null, 0, 0, null);
-        if (persistPng) markEditorUnsaved();
-        return;
-      }
-      setSubjectMask({
-        width: hard.width,
-        height: hard.height,
-        mask: feathered,
-        bbox: computeMaskBbox(feathered, hard.width, hard.height),
-      });
-      nc41WebEngine.setEditorSubjectMask(feathered, hard.width, hard.height, null);
-      if (persistPng) {
-        markEditorUnsaved();
-        persistSubjectMaskPngAsync(feathered, hard.width, hard.height);
-      }
-    },
-    [markEditorUnsaved, persistSubjectMaskPngAsync]
-  );
+  const activeMaskComponent = useMemo(() => {
+    if (!activeMaskLayer) return null;
+    return (
+      activeMaskLayer.components.find((c) => c.id === activeMaskComponentId) ??
+      activeMaskLayer.components[activeMaskLayer.components.length - 1] ??
+      null
+    );
+  }, [activeMaskLayer, activeMaskComponentId]);
 
-  const handleCloseSubjectPolygonDraft = useCallback(() => {
-    setDraftSubjectPolygonPoints((prev) => {
-      if (prev.length < 3) return prev;
-      const nextStroke: SubjectMaskStroke = {
-        kind: 'polygon',
-        mode: subjectStrokeMode,
-        points: prev,
-        radiusNorm: 0,
+  const activeMaskOverlayAlpha = useMemo(() => {
+    if (!activeMaskLayer || !packedLocalMasks) return null;
+    const idx = packedLocalMasks.maskIds.indexOf(activeMaskLayer.id);
+    if (idx < 0) return null;
+    return packedLocalMasks.perMaskAlpha[idx] ?? null;
+  }, [activeMaskLayer, packedLocalMasks]);
+
+  const updateMasksParams = useCallback(
+    (nextMasks: LocalMaskLayer[], commit: boolean, recordHistory = false) => {
+      if (recordHistory) {
+        pushHistoryBeforeMutation();
+      }
+      const latest = useDarkroomStore.getState().activeEditorSession.params;
+      const nextParams: FilmParams = {
+        ...latest,
+        masks: nextMasks,
       };
-      const nextStrokes = [...subjectStrokesRef.current, nextStroke];
-      setSubjectStrokes(nextStrokes);
-      setSubjectRedoStrokes([]);
-      setSubjectShowMask(true);
-      rebuildSubjectMask(nextStrokes, subjectFeather, true);
-      return [];
+      if (commit) {
+        applyEditorParams(nextParams, true);
+      } else {
+        previewEditorParams(nextParams);
+      }
+    },
+    [pushHistoryBeforeMutation, applyEditorParams, previewEditorParams]
+  );
+
+  const handlePickMaskTool = useCallback(
+    (tool: LocalMaskToolType, mode: Exclude<MaskPickerMode, null>) => {
+      if (!session.hasImage) return;
+      const latestMasks =
+        useDarkroomStore.getState().activeEditorSession.params.masks ?? [];
+      const op: LocalMaskOperation = mode === 'subtract' ? 'subtract' : 'add';
+
+      setMaskPickerMode(null);
+      setMaskShowOverlay(true);
+      setMaskSubTab('MASK');
+      setDraftMaskPolygonPoints([]);
+      setMaskPolygonHoverPoint(null);
+
+      // Helper to create initial component for immediate visual feedback
+      const makeComponent = (): LocalMaskComponent | null => {
+        const cid = generateUuid();
+        if (tool === 'linear') {
+          const comp: LinearGradientComponent = {
+            id: cid,
+            type: 'linear',
+            op,
+            x1: 0.5,
+            y1: 0.18,
+            x2: 0.5,
+            y2: 0.58,
+          };
+          return comp;
+        }
+        if (tool === 'radial') {
+          const comp: RadialGradientComponent = {
+            id: cid,
+            type: 'radial',
+            op,
+            cx: 0.5,
+            cy: 0.5,
+            rx: 0.28,
+            ry: 0.28,
+            rotation: 0,
+            feather: 50,
+          };
+          return comp;
+        }
+        if (tool === 'luminance') {
+          const comp: LuminanceRangeComponent = {
+            id: cid,
+            type: 'luminance',
+            op,
+            minLuma: 0.55,
+            maxLuma: 1.0,
+            feather: 30,
+          };
+          return comp;
+        }
+        if (tool === 'color') {
+          const sample = ensureMaskSampleSource();
+          const picked = sampleColorAtSourceUv(sample, 0.5, 0.5);
+          const comp: ColorRangeComponent = {
+            id: cid,
+            type: 'color',
+            op,
+            sampleX: 0.5,
+            sampleY: 0.5,
+            targetR: picked.r,
+            targetG: picked.g,
+            targetB: picked.b,
+            tolerance: 35,
+            feather: 35,
+          };
+          return comp;
+        }
+        if (tool === 'brush') {
+          const comp: BrushMaskComponent = {
+            id: cid,
+            type: 'brush',
+            op,
+            points: [],
+            radiusNorm: 0.05,
+            feather: maskBrushFeather,
+            flow: maskBrushFlow,
+          };
+          return comp;
+        }
+        // polygon: start draft mode on an empty polygon placeholder
+        const comp: PolygonMaskComponent = {
+          id: cid,
+          type: 'polygon',
+          op,
+          points: [],
+          feather: maskPolygonFeather,
+        };
+        return comp;
+      };
+
+      const newComp = makeComponent();
+      if (!newComp) return;
+
+      if (tool === 'polygon') {
+        setDraftMaskPolygonOp(op);
+      }
+
+      if (mode === 'new' || latestMasks.length === 0) {
+        if (latestMasks.length >= MAX_LOCAL_MASKS) return;
+        const newLayer: LocalMaskLayer = {
+          id: generateUuid(),
+          name: `Mask ${latestMasks.length + 1}`,
+          enabled: true,
+          inverted: false,
+          components: [newComp],
+          adjustments: createDefaultLocalMaskAdjustments(),
+        };
+        const nextMasks = [...latestMasks, newLayer];
+        setActiveMaskId(newLayer.id);
+        setActiveMaskComponentId(newComp.id);
+        updateMasksParams(nextMasks, true, true);
+        return;
+      }
+
+      const targetMask =
+        latestMasks.find((m) => m.id === activeMaskId) ??
+        latestMasks[latestMasks.length - 1];
+      if (!targetMask) return;
+
+      const nextMasks = latestMasks.map((m) =>
+        m.id === targetMask.id
+          ? { ...m, components: [...m.components, newComp] }
+          : m
+      );
+      setActiveMaskId(targetMask.id);
+      setActiveMaskComponentId(newComp.id);
+      updateMasksParams(nextMasks, true, true);
+    },
+    [
+      session.hasImage,
+      activeMaskId,
+      maskBrushFeather,
+      maskBrushFlow,
+      maskPolygonFeather,
+      ensureMaskSampleSource,
+      updateMasksParams,
+    ]
+  );
+
+  const handleCloseMaskPolygonDraft = useCallback(() => {
+    if (draftMaskPolygonPoints.length < 3) return;
+    const pts = draftMaskPolygonPoints;
+    setDraftMaskPolygonPoints([]);
+    setMaskPolygonHoverPoint(null);
+
+    const latestMasks =
+      useDarkroomStore.getState().activeEditorSession.params.masks ?? [];
+    const targetMask =
+      latestMasks.find((m) => m.id === activeMaskId) ??
+      latestMasks[latestMasks.length - 1];
+    if (!targetMask) return;
+
+    const existingPlaceholder = targetMask.components.find(
+      (c) =>
+        c.id === activeMaskComponentId &&
+        c.type === 'polygon' &&
+        c.points.length === 0
+    );
+
+    let nextCompId = existingPlaceholder?.id ?? generateUuid();
+    const nextMasks = latestMasks.map((m) => {
+      if (m.id !== targetMask.id) return m;
+      if (existingPlaceholder) {
+        return {
+          ...m,
+          components: m.components.map((c) =>
+            c.id === existingPlaceholder.id
+              ? ({
+                  ...c,
+                  points: pts,
+                  feather: maskPolygonFeather,
+                } as PolygonMaskComponent)
+              : c
+          ),
+        };
+      }
+      const created: PolygonMaskComponent = {
+        id: nextCompId,
+        type: 'polygon',
+        op: draftMaskPolygonOp,
+        points: pts,
+        feather: maskPolygonFeather,
+      };
+      return { ...m, components: [...m.components, created] };
     });
-    setSubjectPolygonHoverPoint(null);
-  }, [subjectStrokeMode, subjectFeather, rebuildSubjectMask]);
 
-  const handleUndoSubjectStroke = useCallback(() => {
-    const current = subjectStrokesRef.current;
-    if (current.length === 0) return;
-    const last = current[current.length - 1];
-    const nextStrokes = current.slice(0, -1);
-    setSubjectStrokes(nextStrokes);
-    setSubjectRedoStrokes((prev) => [last, ...prev]);
-    setSubjectShowMask(true);
-    rebuildSubjectMask(nextStrokes, subjectFeather, true);
-  }, [subjectFeather, rebuildSubjectMask]);
+    setActiveMaskComponentId(nextCompId);
+    setMaskShowOverlay(true);
+    updateMasksParams(nextMasks, true, true);
+  }, [
+    draftMaskPolygonPoints,
+    activeMaskId,
+    activeMaskComponentId,
+    draftMaskPolygonOp,
+    maskPolygonFeather,
+    updateMasksParams,
+  ]);
 
-  const handleRedoSubjectStroke = useCallback(() => {
-    if (subjectRedoStrokes.length === 0) return;
-    const next = subjectRedoStrokes[0];
-    const nextStrokes = [...subjectStrokesRef.current, next];
-    setSubjectStrokes(nextStrokes);
-    setSubjectRedoStrokes((prev) => prev.slice(1));
-    setSubjectShowMask(true);
-    rebuildSubjectMask(nextStrokes, subjectFeather, true);
-  }, [subjectRedoStrokes, subjectFeather, rebuildSubjectMask]);
+  const handlePreviewMaskAdjustment = useCallback(
+    (patch: Partial<LocalMaskAdjustments>) => {
+      if (!activeMaskLayer) return;
+      setMaskShowOverlay(false);
+      const latestMasks =
+        useDarkroomStore.getState().activeEditorSession.params.masks ?? [];
+      const nextMasks = latestMasks.map((m) =>
+        m.id === activeMaskLayer.id
+          ? { ...m, adjustments: { ...m.adjustments, ...patch } }
+          : m
+      );
+      updateMasksParams(nextMasks, false, false);
+    },
+    [activeMaskLayer, updateMasksParams]
+  );
 
-  const handleClearSubjectMask = useCallback(() => {
-    subjectPngSeqRef.current += 1;
-    subjectStrokesRef.current = [];
-    subjectBaseMaskRef.current = null;
-    subjectHardMaskRef.current = null;
-    draggingSubjectVertexRef.current = null;
-    setDraggingSubjectVertex(null);
-    setSubjectStrokes([]);
-    setSubjectRedoStrokes([]);
-    setDraftSubjectPolygonPoints([]);
-    setSubjectPolygonHoverPoint(null);
-    setSubjectInvertMask(false);
-    setSubjectMask(null);
-    setSubjectShowMask(true);
-    nc41WebEngine.setEditorSubjectMask(null, 0, 0, null);
-    markEditorUnsaved();
-  }, [markEditorUnsaved]);
+  const handleCommitMaskAdjustment = useCallback(
+    (patch: Partial<LocalMaskAdjustments>) => {
+      if (!activeMaskLayer) return;
+      setMaskShowOverlay(false);
+      const latestMasks =
+        useDarkroomStore.getState().activeEditorSession.params.masks ?? [];
+      const nextMasks = latestMasks.map((m) =>
+        m.id === activeMaskLayer.id
+          ? { ...m, adjustments: { ...m.adjustments, ...patch } }
+          : m
+      );
+      updateMasksParams(nextMasks, true, true);
+    },
+    [activeMaskLayer, updateMasksParams]
+  );
 
-  const handleSubjectExposurePreview = (ev: number) => {
-    setSubjectShowMask(false);
-    previewEditorParams({ ...session.params, subjectExposureEv: ev });
-  };
+  const handlePreviewMaskComponentPatch = useCallback(
+    (componentId: string, patch: Partial<LocalMaskComponent>) => {
+      if (!activeMaskLayer) return;
+      setMaskShowOverlay(true);
+      const latestMasks =
+        useDarkroomStore.getState().activeEditorSession.params.masks ?? [];
+      const nextMasks = latestMasks.map((m) =>
+        m.id === activeMaskLayer.id
+          ? {
+              ...m,
+              components: m.components.map((c) =>
+                c.id === componentId
+                  ? ({ ...c, ...patch } as LocalMaskComponent)
+                  : c
+              ),
+            }
+          : m
+      );
+      updateMasksParams(nextMasks, false, false);
+    },
+    [activeMaskLayer, updateMasksParams]
+  );
 
-  const handleSubjectExposureCommit = (ev: number) => {
-    setSubjectShowMask(false);
-    pushHistoryBeforeMutation();
-    applyEditorParams({ ...session.params, subjectExposureEv: ev }, true);
-  };
+  const handleCommitMaskComponentPatch = useCallback(
+    (componentId: string, patch: Partial<LocalMaskComponent>) => {
+      if (!activeMaskLayer) return;
+      const latestMasks =
+        useDarkroomStore.getState().activeEditorSession.params.masks ?? [];
+      const nextMasks = latestMasks.map((m) =>
+        m.id === activeMaskLayer.id
+          ? {
+              ...m,
+              components: m.components.map((c) =>
+                c.id === componentId
+                  ? ({ ...c, ...patch } as LocalMaskComponent)
+                  : c
+              ),
+            }
+          : m
+      );
+      updateMasksParams(nextMasks, true, true);
+    },
+    [activeMaskLayer, updateMasksParams]
+  );
 
-  const handleBackgroundExposurePreview = (ev: number) => {
-    setSubjectShowMask(false);
-    previewEditorParams({ ...session.params, backgroundExposureEv: ev });
-  };
+  const handleToggleInvertActiveMask = useCallback(() => {
+    if (!activeMaskLayer) return;
+    const latestMasks =
+      useDarkroomStore.getState().activeEditorSession.params.masks ?? [];
+    const nextMasks = latestMasks.map((m) =>
+      m.id === activeMaskLayer.id ? { ...m, inverted: !m.inverted } : m
+    );
+    updateMasksParams(nextMasks, true, true);
+  }, [activeMaskLayer, updateMasksParams]);
 
-  const handleBackgroundExposureCommit = (ev: number) => {
-    setSubjectShowMask(false);
-    pushHistoryBeforeMutation();
-    applyEditorParams({ ...session.params, backgroundExposureEv: ev }, true);
-  };
+  const handleToggleEnableActiveMask = useCallback(() => {
+    if (!activeMaskLayer) return;
+    const latestMasks =
+      useDarkroomStore.getState().activeEditorSession.params.masks ?? [];
+    const nextMasks = latestMasks.map((m) =>
+      m.id === activeMaskLayer.id ? { ...m, enabled: !m.enabled } : m
+    );
+    updateMasksParams(nextMasks, true, true);
+  }, [activeMaskLayer, updateMasksParams]);
+
+  const handleDuplicateActiveMask = useCallback(() => {
+    if (!activeMaskLayer) return;
+    const latestMasks =
+      useDarkroomStore.getState().activeEditorSession.params.masks ?? [];
+    if (latestMasks.length >= MAX_LOCAL_MASKS) return;
+    const cloned = structuredClone(activeMaskLayer);
+    cloned.id = generateUuid();
+    cloned.name = `Mask ${latestMasks.length + 1}`;
+    cloned.components = cloned.components.map((c) => ({
+      ...c,
+      id: generateUuid(),
+    }));
+    const nextMasks = [...latestMasks, cloned];
+    setActiveMaskId(cloned.id);
+    setActiveMaskComponentId(
+      cloned.components[cloned.components.length - 1]?.id ?? null
+    );
+    updateMasksParams(nextMasks, true, true);
+  }, [activeMaskLayer, updateMasksParams]);
+
+  const handleDeleteActiveMask = useCallback(() => {
+    if (!activeMaskLayer) return;
+    const latestMasks =
+      useDarkroomStore.getState().activeEditorSession.params.masks ?? [];
+    const nextMasks = latestMasks.filter((m) => m.id !== activeMaskLayer.id);
+    const fallback = nextMasks[nextMasks.length - 1] ?? null;
+    setActiveMaskId(fallback?.id ?? null);
+    setActiveMaskComponentId(
+      fallback?.components[fallback.components.length - 1]?.id ?? null
+    );
+    setDraftMaskPolygonPoints([]);
+    setMaskPolygonHoverPoint(null);
+    updateMasksParams(nextMasks, true, true);
+  }, [activeMaskLayer, updateMasksParams]);
+
+  const handleDeleteMaskComponent = useCallback(
+    (componentId: string) => {
+      if (!activeMaskLayer) return;
+      const latestMasks =
+        useDarkroomStore.getState().activeEditorSession.params.masks ?? [];
+      const nextMasks = latestMasks.map((m) => {
+        if (m.id !== activeMaskLayer.id) return m;
+        const remaining = m.components.filter((c) => c.id !== componentId);
+        return { ...m, components: remaining };
+      });
+      const updated = nextMasks.find((m) => m.id === activeMaskLayer.id);
+      setActiveMaskComponentId(
+        updated?.components[updated.components.length - 1]?.id ?? null
+      );
+      updateMasksParams(nextMasks, true, true);
+    },
+    [activeMaskLayer, updateMasksParams]
+  );
+
+  const findHitMaskHandle = useCallback(
+    (clientX: number, clientY: number): ActiveMaskHandle | null => {
+      const container = containerRef.current;
+      const rect = nc41WebEngine.getEditorDisplayImageRect();
+      const current = useDarkroomStore.getState().activeEditorSession;
+      if (
+        !container ||
+        !rect ||
+        rect.w <= 0 ||
+        rect.h <= 0 ||
+        current.imageWidth <= 0 ||
+        current.imageHeight <= 0
+      ) {
+        return null;
+      }
+
+      const bounds = container.getBoundingClientRect();
+      const geom = computeFrameGeometry(
+        current.imageWidth,
+        current.imageHeight,
+        current.params,
+        false
+      );
+      const curLr = getLightroom(current.params);
+      const flipH = Boolean(curLr.flipH);
+      const flipV = Boolean(curLr.flipV);
+
+      const toClient = (pt: MaskPoint) => {
+        const framePt = sourceUvToFrameUv(pt.x, pt.y, geom, flipH, flipV);
+        return {
+          x: bounds.left + (rect.x + framePt.x * rect.w) * bounds.width,
+          y: bounds.top + (rect.y + framePt.y * rect.h) * bounds.height,
+        };
+      };
+
+      const hitRadius = 24;
+      let bestDist = hitRadius;
+      let best: ActiveMaskHandle | null = null;
+
+      const check = (pt: { x: number; y: number }, handle: ActiveMaskHandle) => {
+        const d = Math.hypot(clientX - pt.x, clientY - pt.y);
+        if (d <= bestDist) {
+          bestDist = d;
+          best = handle;
+        }
+      };
+
+      // Draft polygon vertices first
+      for (let i = 0; i < draftMaskPolygonPoints.length; i++) {
+        check(toClient(draftMaskPolygonPoints[i]), {
+          kind: 'polygon-draft',
+          pointIndex: i,
+        });
+      }
+      if (best) return best;
+
+      if (!activeMaskComponent) return null;
+
+      if (activeMaskComponent.type === 'linear') {
+        const p1 = toClient({
+          x: activeMaskComponent.x1,
+          y: activeMaskComponent.y1,
+        });
+        const p2 = toClient({
+          x: activeMaskComponent.x2,
+          y: activeMaskComponent.y2,
+        });
+        const mid = { x: (p1.x + p2.x) * 0.5, y: (p1.y + p2.y) * 0.5 };
+        check(mid, {
+          kind: 'linear-center',
+          componentId: activeMaskComponent.id,
+        });
+        check(p1, {
+          kind: 'linear-start',
+          componentId: activeMaskComponent.id,
+        });
+        check(p2, { kind: 'linear-end', componentId: activeMaskComponent.id });
+      } else if (activeMaskComponent.type === 'radial') {
+        const aspect = current.imageWidth / Math.max(1, current.imageHeight);
+        const cosR = Math.cos(activeMaskComponent.rotation);
+        const sinR = Math.sin(activeMaskComponent.rotation);
+        const ellipsePt = (angle: number): MaskPoint => {
+          const lx = Math.cos(angle) * activeMaskComponent.rx * aspect;
+          const ly = Math.sin(angle) * activeMaskComponent.ry;
+          return {
+            x: activeMaskComponent.cx + (lx * cosR - ly * sinR) / aspect,
+            y: activeMaskComponent.cy + (lx * sinR + ly * cosR),
+          };
+        };
+        const center = toClient({
+          x: activeMaskComponent.cx,
+          y: activeMaskComponent.cy,
+        });
+        const rxPos = toClient(ellipsePt(0));
+        const rxNeg = toClient(ellipsePt(Math.PI));
+        const ryPos = toClient(ellipsePt(Math.PI * 0.5));
+        const ryNeg = toClient(ellipsePt(-Math.PI * 0.5));
+        const dx = ryNeg.x - center.x;
+        const dy = ryNeg.y - center.y;
+        const dLen = Math.max(1, Math.hypot(dx, dy));
+        const rotHandle = {
+          x: ryNeg.x + (dx / dLen) * 26,
+          y: ryNeg.y + (dy / dLen) * 26,
+        };
+        check(rotHandle, {
+          kind: 'radial-rotate',
+          componentId: activeMaskComponent.id,
+        });
+        check(rxPos, {
+          kind: 'radial-rx-pos',
+          componentId: activeMaskComponent.id,
+        });
+        check(rxNeg, {
+          kind: 'radial-rx-neg',
+          componentId: activeMaskComponent.id,
+        });
+        check(ryPos, {
+          kind: 'radial-ry-pos',
+          componentId: activeMaskComponent.id,
+        });
+        check(ryNeg, {
+          kind: 'radial-ry-neg',
+          componentId: activeMaskComponent.id,
+        });
+        check(center, {
+          kind: 'radial-center',
+          componentId: activeMaskComponent.id,
+        });
+      } else if (
+        activeMaskComponent.type === 'polygon' &&
+        activeMaskComponent.points.length >= 3
+      ) {
+        for (let i = 0; i < activeMaskComponent.points.length; i++) {
+          check(toClient(activeMaskComponent.points[i]), {
+            kind: 'polygon-vertex',
+            componentId: activeMaskComponent.id,
+            pointIndex: i,
+          });
+        }
+      } else if (activeMaskComponent.type === 'color') {
+        check(
+          toClient({
+            x: activeMaskComponent.sampleX,
+            y: activeMaskComponent.sampleY,
+          }),
+          { kind: 'color-sample', componentId: activeMaskComponent.id }
+        );
+      }
+
+      return best;
+    },
+    [draftMaskPolygonPoints, activeMaskComponent]
+  );
 
   const applyRetouchStack = useCallback(
     (base: RetouchLayerBuffer | null, entries: RetouchHistoryEntry[]) => {
       const composited = compositeRetouchHistory(entries, base);
       nc41WebEngine.setEditorRetouchLayer(composited, null);
+      maskSampleSourceRef.current = null;
       markEditorUnsaved();
     },
     [markEditorUnsaved]
@@ -1445,49 +1882,115 @@ export function EditorPage() {
 
     const currentViewport = useDarkroomStore.getState().activeEditorSession;
 
-    if (pointersRef.current.size === 1 && isSubjectMode) {
+    if (pointersRef.current.size === 1 && isSubjectMode && activeMaskLayer) {
       clearLongPressTimer();
-      if (subjectShapeTool === 'brush') {
+      // 1. Check interactive handle hit first (Linear, Radial, Polygon, Color sample)
+      const hitHandle = findHitMaskHandle(e.clientX, e.clientY);
+      if (hitHandle && activeMaskComponent) {
+        const hit = clientPointToSourceUv(e.clientX, e.clientY, true, maskBrushSize);
+        if (hit) {
+          setSubjectImageRect(hit.rect);
+          setMaskShowOverlay(true);
+          draggingMaskHandleRef.current = {
+            handle: hitHandle,
+            maskId: activeMaskLayer.id,
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+            startSrcPt: hit.point,
+            initialComp: structuredClone(activeMaskComponent),
+            moved: false,
+          };
+          setActiveMaskHandle(hitHandle);
+          setMaskPolygonHoverPoint(null);
+          g.lastTapAt = 0;
+          return;
+        }
+      }
+
+      // 2. Brush component: paint directly on canvas
+      if (activeMaskComponent?.type === 'brush') {
         const hit = clientPointToSourceUv(
           e.clientX,
           e.clientY,
           false,
-          subjectBrushSize
+          maskBrushSize
         );
         if (hit) {
-          isDrawingSubjectRef.current = true;
           setSubjectImageRect(hit.rect);
-          setSubjectShowMask(true);
-          const nextStroke: SubjectMaskStroke = {
-            kind: 'brush',
-            mode: subjectStrokeMode,
-            points: [hit.point],
-            radiusNorm: hit.radiusNorm,
+          setMaskShowOverlay(true);
+          pushHistoryBeforeMutation();
+          const latestMasks =
+            useDarkroomStore.getState().activeEditorSession.params.masks ?? [];
+          const reuseEmpty = activeMaskComponent.points.length === 0;
+          const strokeId = reuseEmpty ? activeMaskComponent.id : generateUuid();
+          const nextMasks = latestMasks.map((m) => {
+            if (m.id !== activeMaskLayer.id) return m;
+            if (reuseEmpty) {
+              return {
+                ...m,
+                components: m.components.map((c) =>
+                  c.id === strokeId
+                    ? ({
+                        ...c,
+                        points: [hit.point],
+                        radiusNorm: hit.radiusNorm,
+                        feather: maskBrushFeather,
+                        flow: maskBrushFlow,
+                      } as BrushMaskComponent)
+                    : c
+                ),
+              };
+            }
+            const nextStroke: BrushMaskComponent = {
+              id: strokeId,
+              type: 'brush',
+              op: activeMaskComponent.op,
+              points: [hit.point],
+              radiusNorm: hit.radiusNorm,
+              feather: maskBrushFeather,
+              flow: maskBrushFlow,
+            };
+            return { ...m, components: [...m.components, nextStroke] };
+          });
+          setActiveMaskComponentId(strokeId);
+          activeMaskBrushDrawRef.current = {
+            maskId: activeMaskLayer.id,
+            componentId: strokeId,
           };
-          const nextStrokes = [...subjectStrokesRef.current, nextStroke];
-          setSubjectStrokes(nextStrokes);
-          setSubjectRedoStrokes([]);
-          rebuildSubjectMask(nextStrokes, subjectFeather, false);
+          updateMasksParams(nextMasks, false, false);
         }
         return;
       }
-      if (subjectShapeTool === 'polygon') {
-        const hitVertex = findHitPolygonVertex(
-          e.clientX,
-          e.clientY,
-          draftSubjectPolygonPoints,
-          subjectStrokesRef.current
-        );
-        if (hitVertex) {
-          draggingSubjectVertexRef.current = {
-            target: hitVertex,
+
+      // 3. Color range: tap/drag anywhere on image to sample target color
+      if (activeMaskComponent?.type === 'color') {
+        const hit = clientPointToSourceUv(e.clientX, e.clientY, false);
+        if (hit) {
+          setSubjectImageRect(hit.rect);
+          setMaskShowOverlay(true);
+          pushHistoryBeforeMutation();
+          const sample = ensureMaskSampleSource();
+          const picked = sampleColorAtSourceUv(sample, hit.point.x, hit.point.y);
+          draggingMaskHandleRef.current = {
+            handle: { kind: 'color-sample', componentId: activeMaskComponent.id },
+            maskId: activeMaskLayer.id,
             startClientX: e.clientX,
             startClientY: e.clientY,
-            moved: false,
+            startSrcPt: hit.point,
+            initialComp: structuredClone(activeMaskComponent),
+            moved: true,
           };
-          setDraggingSubjectVertex(hitVertex);
-          setSubjectPolygonHoverPoint(null);
-          g.lastTapAt = 0;
+          setActiveMaskHandle({
+            kind: 'color-sample',
+            componentId: activeMaskComponent.id,
+          });
+          handlePreviewMaskComponentPatch(activeMaskComponent.id, {
+            sampleX: hit.point.x,
+            sampleY: hit.point.y,
+            targetR: picked.r,
+            targetG: picked.g,
+            targetB: picked.b,
+          });
           return;
         }
       }
@@ -1593,11 +2096,11 @@ export function EditorPage() {
       }
     } else if (pointersRef.current.size === 2 && !isCropMode) {
       isDrawingRemovalRef.current = false;
-      isDrawingSubjectRef.current = false;
+      activeMaskBrushDrawRef.current = null;
       draggingVertexRef.current = null;
       setDraggingPolygonVertex(null);
-      draggingSubjectVertexRef.current = null;
-      setDraggingSubjectVertex(null);
+      draggingMaskHandleRef.current = null;
+      setActiveMaskHandle(null);
       endHoldCompare();
       g.lastTapAt = 0;
       const pts = Array.from(pointersRef.current.values());
@@ -1630,16 +2133,10 @@ export function EditorPage() {
         setPolygonHoverPoint(hit ? hit.point : null);
       } else if (
         activeTool === 'SUBJECT' &&
-        subjectShapeTool === 'polygon' &&
-        draftSubjectPolygonPoints.length > 0
+        draftMaskPolygonPoints.length > 0
       ) {
-        const hit = clientPointToSourceUv(
-          e.clientX,
-          e.clientY,
-          false,
-          subjectBrushSize
-        );
-        setSubjectPolygonHoverPoint(hit ? hit.point : null);
+        const hit = clientPointToSourceUv(e.clientX, e.clientY, false);
+        setMaskPolygonHoverPoint(hit ? hit.point : null);
       }
       return;
     }
@@ -1650,49 +2147,143 @@ export function EditorPage() {
 
     if (
       activeTool === 'SUBJECT' &&
-      subjectShapeTool === 'polygon' &&
       pointersRef.current.size === 1 &&
-      draggingSubjectVertexRef.current
+      draggingMaskHandleRef.current
     ) {
-      const drag = draggingSubjectVertexRef.current;
+      const drag = draggingMaskHandleRef.current;
       if (
         !drag.moved &&
         Math.hypot(
           e.clientX - drag.startClientX,
           e.clientY - drag.startClientY
-        ) >= 6
+        ) >= 4
       ) {
         drag.moved = true;
+        if (drag.handle.kind !== 'polygon-draft') {
+          pushHistoryBeforeMutation();
+        }
       }
       if (drag.moved) {
-        const hit = clientPointToSourceUv(
-          e.clientX,
-          e.clientY,
-          true,
-          subjectBrushSize
-        );
+        const hit = clientPointToSourceUv(e.clientX, e.clientY, true);
         if (hit) {
           setSubjectImageRect(hit.rect);
-          const { target } = drag;
-          if (target.kind === 'draft') {
-            setDraftSubjectPolygonPoints((prev) =>
+          const { handle, initialComp, startSrcPt } = drag;
+
+          if (handle.kind === 'polygon-draft') {
+            setDraftMaskPolygonPoints((prev) =>
               prev.map((pt, idx) =>
-                idx === target.pointIndex ? hit.point : pt
+                idx === handle.pointIndex ? hit.point : pt
               )
             );
-          } else {
-            const nextStrokes = subjectStrokesRef.current.map((stroke, sIdx) =>
-              sIdx === target.strokeIndex
-                ? {
-                    ...stroke,
-                    points: stroke.points.map((pt, pIdx) =>
-                      pIdx === target.pointIndex ? hit.point : pt
-                    ),
-                  }
-                : stroke
+          } else if (
+            handle.kind === 'polygon-vertex' &&
+            initialComp.type === 'polygon'
+          ) {
+            const nextPts = initialComp.points.map((pt, idx) =>
+              idx === handle.pointIndex ? hit.point : pt
             );
-            setSubjectStrokes(nextStrokes);
-            rebuildSubjectMask(nextStrokes, subjectFeather, false);
+            handlePreviewMaskComponentPatch(handle.componentId, {
+              points: nextPts,
+            });
+          } else if (
+            handle.kind === 'linear-start' &&
+            initialComp.type === 'linear'
+          ) {
+            handlePreviewMaskComponentPatch(handle.componentId, {
+              x1: hit.point.x,
+              y1: hit.point.y,
+            });
+          } else if (
+            handle.kind === 'linear-end' &&
+            initialComp.type === 'linear'
+          ) {
+            handlePreviewMaskComponentPatch(handle.componentId, {
+              x2: hit.point.x,
+              y2: hit.point.y,
+            });
+          } else if (
+            handle.kind === 'linear-center' &&
+            initialComp.type === 'linear'
+          ) {
+            const dx = hit.point.x - startSrcPt.x;
+            const dy = hit.point.y - startSrcPt.y;
+            handlePreviewMaskComponentPatch(handle.componentId, {
+              x1: initialComp.x1 + dx,
+              y1: initialComp.y1 + dy,
+              x2: initialComp.x2 + dx,
+              y2: initialComp.y2 + dy,
+            });
+          } else if (
+            handle.kind === 'radial-center' &&
+            initialComp.type === 'radial'
+          ) {
+            const dx = hit.point.x - startSrcPt.x;
+            const dy = hit.point.y - startSrcPt.y;
+            handlePreviewMaskComponentPatch(handle.componentId, {
+              cx: Math.max(0, Math.min(1, initialComp.cx + dx)),
+              cy: Math.max(0, Math.min(1, initialComp.cy + dy)),
+            });
+          } else if (
+            (handle.kind === 'radial-rx-pos' ||
+              handle.kind === 'radial-rx-neg' ||
+              handle.kind === 'radial-ry-pos' ||
+              handle.kind === 'radial-ry-neg') &&
+            initialComp.type === 'radial'
+          ) {
+            const aspect =
+              session.imageWidth / Math.max(1, session.imageHeight);
+            const dx = (hit.point.x - initialComp.cx) * aspect;
+            const dy = hit.point.y - initialComp.cy;
+            const cosR = Math.cos(-initialComp.rotation);
+            const sinR = Math.sin(-initialComp.rotation);
+            const lx = dx * cosR - dy * sinR;
+            const ly = dx * sinR + dy * cosR;
+            if (
+              handle.kind === 'radial-rx-pos' ||
+              handle.kind === 'radial-rx-neg'
+            ) {
+              const nextRx = Math.max(
+                0.02,
+                Math.min(1.4, Math.abs(lx) / Math.max(0.01, aspect))
+              );
+              handlePreviewMaskComponentPatch(handle.componentId, {
+                rx: nextRx,
+              });
+            } else {
+              const nextRy = Math.max(0.02, Math.min(1.4, Math.abs(ly)));
+              handlePreviewMaskComponentPatch(handle.componentId, {
+                ry: nextRy,
+              });
+            }
+          } else if (
+            handle.kind === 'radial-rotate' &&
+            initialComp.type === 'radial'
+          ) {
+            const aspect =
+              session.imageWidth / Math.max(1, session.imageHeight);
+            const dx = (hit.point.x - initialComp.cx) * aspect;
+            const dy = hit.point.y - initialComp.cy;
+            const angle = Math.atan2(dy, dx) + Math.PI * 0.5;
+            handlePreviewMaskComponentPatch(handle.componentId, {
+              rotation: angle,
+            });
+          } else if (
+            handle.kind === 'color-sample' &&
+            initialComp.type === 'color'
+          ) {
+            const sample = ensureMaskSampleSource();
+            const picked = sampleColorAtSourceUv(
+              sample,
+              hit.point.x,
+              hit.point.y
+            );
+            handlePreviewMaskComponentPatch(handle.componentId, {
+              sampleX: hit.point.x,
+              sampleY: hit.point.y,
+              targetR: picked.r,
+              targetG: picked.g,
+              targetB: picked.b,
+            });
           }
         }
       }
@@ -1701,28 +2292,31 @@ export function EditorPage() {
 
     if (
       activeTool === 'SUBJECT' &&
-      subjectShapeTool === 'brush' &&
       pointersRef.current.size === 1 &&
-      isDrawingSubjectRef.current
+      activeMaskBrushDrawRef.current
     ) {
+      const draw = activeMaskBrushDrawRef.current;
       const hit = clientPointToSourceUv(
         e.clientX,
         e.clientY,
         false,
-        subjectBrushSize
+        maskBrushSize
       );
       if (hit) {
-        const cur = subjectStrokesRef.current;
-        if (cur.length > 0) {
-          const last = cur[cur.length - 1];
-          const updated: SubjectMaskStroke = {
-            ...last,
-            points: [...last.points, hit.point],
+        const latestMasks =
+          useDarkroomStore.getState().activeEditorSession.params.masks ?? [];
+        const nextMasks = latestMasks.map((m) => {
+          if (m.id !== draw.maskId) return m;
+          return {
+            ...m,
+            components: m.components.map((c) =>
+              c.id === draw.componentId && c.type === 'brush'
+                ? { ...c, points: [...c.points, hit.point] }
+                : c
+            ),
           };
-          const nextStrokes = [...cur.slice(0, -1), updated];
-          setSubjectStrokes(nextStrokes);
-          rebuildSubjectMask(nextStrokes, subjectFeather, false);
-        }
+        });
+        updateMasksParams(nextMasks, false, false);
       }
       return;
     }
@@ -1847,26 +2441,31 @@ export function EditorPage() {
     if (!pointersRef.current.has(e.pointerId)) return;
     pointersRef.current.delete(e.pointerId);
 
-    if (pointersRef.current.size === 0 && isDrawingSubjectRef.current) {
-      isDrawingSubjectRef.current = false;
-      rebuildSubjectMask(subjectStrokesRef.current, subjectFeather, true);
+    if (pointersRef.current.size === 0 && activeMaskBrushDrawRef.current) {
+      activeMaskBrushDrawRef.current = null;
+      const latestMasks =
+        useDarkroomStore.getState().activeEditorSession.params.masks ?? [];
+      updateMasksParams(latestMasks, true, false);
       return;
     }
 
-    if (pointersRef.current.size === 0 && draggingSubjectVertexRef.current) {
-      const drag = draggingSubjectVertexRef.current;
-      draggingSubjectVertexRef.current = null;
-      setDraggingSubjectVertex(null);
-      if (drag.target.kind === 'stroke' && drag.moved) {
-        rebuildSubjectMask(subjectStrokesRef.current, subjectFeather, true);
-      } else if (
-        e.type === 'pointerup' &&
-        !drag.moved &&
-        drag.target.kind === 'draft' &&
-        drag.target.pointIndex === 0 &&
-        draftSubjectPolygonPoints.length >= 3
-      ) {
-        handleCloseSubjectPolygonDraft();
+    if (pointersRef.current.size === 0 && draggingMaskHandleRef.current) {
+      const drag = draggingMaskHandleRef.current;
+      draggingMaskHandleRef.current = null;
+      setActiveMaskHandle(null);
+      if (drag.handle.kind === 'polygon-draft') {
+        if (
+          e.type === 'pointerup' &&
+          !drag.moved &&
+          drag.handle.pointIndex === 0 &&
+          draftMaskPolygonPoints.length >= 3
+        ) {
+          handleCloseMaskPolygonDraft();
+        }
+      } else if (drag.moved) {
+        const latestMasks =
+          useDarkroomStore.getState().activeEditorSession.params.masks ?? [];
+        updateMasksParams(latestMasks, true, false);
       }
       return;
     }
@@ -1973,14 +2572,11 @@ export function EditorPage() {
       if (
         wasTap &&
         activeTool === 'SUBJECT' &&
-        subjectShapeTool === 'polygon'
+        activeMaskComponent?.type === 'polygon' &&
+        (activeMaskComponent.points.length === 0 ||
+          draftMaskPolygonPoints.length > 0)
       ) {
-        const hit = clientPointToSourceUv(
-          e.clientX,
-          e.clientY,
-          false,
-          subjectBrushSize
-        );
+        const hit = clientPointToSourceUv(e.clientX, e.clientY, false);
         if (hit) {
           setSubjectImageRect(hit.rect);
           const container = containerRef.current;
@@ -1993,10 +2589,10 @@ export function EditorPage() {
           const flipH = Boolean(lr.flipH);
           const flipV = Boolean(lr.flipV);
 
-          if (draftSubjectPolygonPoints.length >= 3 && container) {
+          if (draftMaskPolygonPoints.length >= 3 && container) {
             const firstFrame = sourceUvToFrameUv(
-              draftSubjectPolygonPoints[0].x,
-              draftSubjectPolygonPoints[0].y,
+              draftMaskPolygonPoints[0].x,
+              draftMaskPolygonPoints[0].y,
               geom,
               flipH,
               flipV
@@ -2012,12 +2608,12 @@ export function EditorPage() {
               Math.hypot(e.clientX - firstClientX, e.clientY - firstClientY) <=
               22
             ) {
-              handleCloseSubjectPolygonDraft();
+              handleCloseMaskPolygonDraft();
               return;
             }
           }
 
-          setDraftSubjectPolygonPoints((prev) => [...prev, hit.point]);
+          setDraftMaskPolygonPoints((prev) => [...prev, hit.point]);
         }
         return;
       }
@@ -2159,21 +2755,12 @@ export function EditorPage() {
               : 0
     : 0;
   const isRemoveModeActive = activeTool === 'REMOVE';
-  const isSubjectModeActive = activeTool === 'SUBJECT';
-  const hasSubjectStrokeUndo =
-    isSubjectModeActive && subjectStrokes.length > 0;
-  const hasSubjectStrokeRedo =
-    isSubjectModeActive && subjectRedoStrokes.length > 0;
   const canSmartUndo = isRemoveModeActive
     ? removalHistory.length > 0 && !removalIsProcessing
-    : isSubjectModeActive && (hasSubjectStrokeUndo || hasSubjectStrokeRedo)
-      ? hasSubjectStrokeUndo
-      : history.past.length > 0;
+    : history.past.length > 0;
   const canSmartRedo = isRemoveModeActive
     ? removalRedoHistory.length > 0 && !removalIsProcessing
-    : isSubjectModeActive && (hasSubjectStrokeUndo || hasSubjectStrokeRedo)
-      ? hasSubjectStrokeRedo
-      : history.future.length > 0;
+    : history.future.length > 0;
   const showHistogram =
     session.hasImage && (showHistogramManual || activeGroup === 'ADJUST');
 
@@ -2213,31 +2800,18 @@ export function EditorPage() {
           </p>
         </div>
 
-        {/* Center Contextual Undo / Redo (automatically targets Object Removal / Subject strokes) */}
+        {/* Center Contextual Undo / Redo (automatically targets Object Removal in REMOVE mode) */}
         <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
             disabled={!canSmartUndo}
             onClick={() => {
               if (isRemoveModeActive) handleUndoRemovalPatch();
-              else if (hasSubjectStrokeUndo) handleUndoSubjectStroke();
               else void handleUndo();
             }}
             className="flex h-11 w-11 items-center justify-center rounded-full text-white transition-all active:scale-90 active:bg-white/10 disabled:text-white/25"
-            aria-label={
-              isRemoveModeActive
-                ? 'Hoàn tác nét xóa'
-                : hasSubjectStrokeUndo
-                  ? 'Hoàn tác vùng chọn'
-                  : 'Hoàn tác'
-            }
-            title={
-              isRemoveModeActive
-                ? 'Hoàn tác nét xóa'
-                : hasSubjectStrokeUndo
-                  ? 'Hoàn tác vùng chọn'
-                  : 'Hoàn tác'
-            }
+            aria-label={isRemoveModeActive ? 'Hoàn tác nét xóa' : 'Hoàn tác'}
+            title={isRemoveModeActive ? 'Hoàn tác nét xóa' : 'Hoàn tác'}
           >
             <Undo2 className="h-[18px] w-[18px]" />
           </button>
@@ -2247,24 +2821,11 @@ export function EditorPage() {
             disabled={!canSmartRedo}
             onClick={() => {
               if (isRemoveModeActive) handleRedoRemovalPatch();
-              else if (hasSubjectStrokeRedo) handleRedoSubjectStroke();
               else void handleRedo();
             }}
             className="flex h-11 w-11 items-center justify-center rounded-full text-white transition-all active:scale-90 active:bg-white/10 disabled:text-white/25"
-            aria-label={
-              isRemoveModeActive
-                ? 'Làm lại nét xóa'
-                : hasSubjectStrokeRedo
-                  ? 'Làm lại vùng chọn'
-                  : 'Làm lại'
-            }
-            title={
-              isRemoveModeActive
-                ? 'Làm lại nét xóa'
-                : hasSubjectStrokeRedo
-                  ? 'Làm lại vùng chọn'
-                  : 'Làm lại'
-            }
+            aria-label={isRemoveModeActive ? 'Làm lại nét xóa' : 'Làm lại'}
+            title={isRemoveModeActive ? 'Làm lại nét xóa' : 'Làm lại'}
           >
             <Redo2 className="h-[18px] w-[18px]" />
           </button>
@@ -2363,27 +2924,28 @@ export function EditorPage() {
           />
         )}
 
-        {/* Interactive Manual Subject Mask Overlay (Polygon + Brush + Feathered Mask) */}
+        {/* Interactive Lightroom Multi-Layer Mask Overlay */}
         {session.hasImage && activeTool === 'SUBJECT' && (
-          <SubjectMaskOverlay
+          <LocalMaskOverlay
             containerWidth={containerSize.width}
             containerHeight={containerSize.height}
             imageWidth={session.imageWidth}
             imageHeight={session.imageHeight}
             imageRect={subjectImageRect}
             params={params}
-            maskResult={subjectMask}
-            strokes={subjectStrokes}
-            draftPolygonPoints={draftSubjectPolygonPoints}
+            activeMaskAlpha={activeMaskOverlayAlpha}
+            maskWidth={packedLocalMasks?.width ?? 0}
+            maskHeight={packedLocalMasks?.height ?? 0}
+            activeComponent={activeMaskComponent}
+            draftPolygonPoints={draftMaskPolygonPoints}
             hoverPoint={
-              subjectShapeTool === 'polygon' && !draggingSubjectVertex
-                ? subjectPolygonHoverPoint
+              draftMaskPolygonPoints.length > 0 && !activeMaskHandle
+                ? maskPolygonHoverPoint
                 : null
             }
-            activeVertex={draggingSubjectVertex}
-            showMask={subjectShowMask}
-            invertMask={subjectInvertMask}
-            showGuides={subjectShowMask}
+            activeHandle={activeMaskHandle}
+            showOverlay={maskShowOverlay}
+            showHandles={maskShowOverlay || maskSubTab === 'MASK'}
           />
         )}
 
@@ -2523,44 +3085,61 @@ export function EditorPage() {
                 />
               )
             ) : activeTool === 'SUBJECT' ? (
-              <SubjectMaskPanel
+              <MaskingPanel
                 hasImage={session.hasImage}
-                shapeTool={subjectShapeTool}
-                strokeMode={subjectStrokeMode}
-                brushSize={subjectBrushSize}
-                featherAmount={subjectFeather}
-                draftPolygonPointsCount={draftSubjectPolygonPoints.length}
-                hasMask={Boolean(subjectMask)}
-                showMask={subjectShowMask}
-                invertMask={subjectInvertMask}
-                subjectExposure={params.subjectExposureEv ?? 0}
-                backgroundExposure={params.backgroundExposureEv ?? 0}
-                onShapeToolChange={(tool) => {
-                  draggingSubjectVertexRef.current = null;
-                  setDraggingSubjectVertex(null);
-                  setSubjectShapeTool(tool);
-                  setSubjectPolygonHoverPoint(null);
+                masks={currentMasks}
+                activeMaskId={activeMaskLayer?.id ?? null}
+                activeComponentId={activeMaskComponent?.id ?? null}
+                activeSubTab={maskSubTab}
+                pickerMode={maskPickerMode}
+                showOverlay={maskShowOverlay}
+                brushSize={maskBrushSize}
+                brushFeather={maskBrushFeather}
+                brushFlow={maskBrushFlow}
+                polygonFeather={maskPolygonFeather}
+                draftPolygonPointsCount={draftMaskPolygonPoints.length}
+                onSelectMask={(id) => {
+                  const found = currentMasks.find((m) => m.id === id);
+                  setActiveMaskId(id);
+                  setActiveMaskComponentId(
+                    found?.components[found.components.length - 1]?.id ?? null
+                  );
+                  setDraftMaskPolygonPoints([]);
+                  setMaskPickerMode(null);
+                  setMaskShowOverlay(true);
                 }}
-                onStrokeModeChange={setSubjectStrokeMode}
-                onBrushSizeChange={setSubjectBrushSize}
-                onFeatherPreview={(amount) => {
-                  setSubjectShowMask(true);
-                  applySubjectFeather(amount, false);
+                onSelectComponent={(cid) => {
+                  setActiveMaskComponentId(cid);
+                  setMaskShowOverlay(true);
                 }}
-                onFeatherCommit={(amount) => {
-                  applySubjectFeather(amount, true);
+                onDeleteComponent={handleDeleteMaskComponent}
+                onSubTabChange={(tab) => {
+                  setMaskSubTab(tab);
+                  setMaskShowOverlay(tab === 'MASK');
                 }}
-                onClosePolygon={handleCloseSubjectPolygonDraft}
+                onOpenPicker={(mode) => {
+                  setMaskPickerMode(mode);
+                  setDraftMaskPolygonPoints([]);
+                }}
+                onCancelPicker={() => setMaskPickerMode(null)}
+                onPickTool={handlePickMaskTool}
+                onToggleOverlay={() => setMaskShowOverlay((v) => !v)}
+                onToggleInvertMask={handleToggleInvertActiveMask}
+                onToggleEnableMask={handleToggleEnableActiveMask}
+                onDuplicateMask={handleDuplicateActiveMask}
+                onDeleteMask={handleDeleteActiveMask}
+                onPreviewAdjustment={handlePreviewMaskAdjustment}
+                onCommitAdjustment={handleCommitMaskAdjustment}
+                onPreviewComponentPatch={handlePreviewMaskComponentPatch}
+                onCommitComponentPatch={handleCommitMaskComponentPatch}
+                onBrushSizeChange={setMaskBrushSize}
+                onBrushFeatherChange={setMaskBrushFeather}
+                onBrushFlowChange={setMaskBrushFlow}
+                onPolygonFeatherChange={setMaskPolygonFeather}
                 onUndoDraftPoint={() =>
-                  setDraftSubjectPolygonPoints((prev) => prev.slice(0, -1))
+                  setDraftMaskPolygonPoints((prev) => prev.slice(0, -1))
                 }
-                onClearMask={handleClearSubjectMask}
-                onToggleShowMask={() => setSubjectShowMask((v) => !v)}
-                onToggleInvert={() => setSubjectInvertMask((v) => !v)}
-                onSubjectExposurePreview={handleSubjectExposurePreview}
-                onSubjectExposureCommit={handleSubjectExposureCommit}
-                onBackgroundExposurePreview={handleBackgroundExposurePreview}
-                onBackgroundExposureCommit={handleBackgroundExposureCommit}
+                onClosePolygon={handleCloseMaskPolygonDraft}
               />
             ) : activeTool === 'REMOVE' ? (
               <ObjectRemovalPanel

@@ -11,6 +11,12 @@ import {
   uploadLut3DTexture,
 } from './webglFilmRenderer';
 import type { FilmParams } from '@/types/film';
+import { getActiveLocalMasks } from '@/types/localMask';
+import {
+  computeLocalMaskResolution,
+  rasterizeAllLocalMasks,
+  type MaskSampleSource,
+} from '@/utils/localMaskRaster';
 
 export interface OffscreenWebExportOptions {
   quality?: number;
@@ -133,6 +139,59 @@ async function encodeSmallCanvasToJpeg(
   return null;
 }
 
+function halfToFloat(h: number): number {
+  const s = (h & 0x8000) >> 15;
+  const e = (h & 0x7c00) >> 10;
+  const f = h & 0x03ff;
+  if (e === 0) {
+    return (s ? -1 : 1) * Math.pow(2, -14) * (f / 1024);
+  }
+  if (e === 31) {
+    return f ? NaN : (s ? -Infinity : Infinity);
+  }
+  return (s ? -1 : 1) * Math.pow(2, e - 15) * (1 + f / 1024);
+}
+
+function linearChannelToSrgbByte(v: number): number {
+  const c = v <= 0 ? 0 : v >= 1 ? 1 : v;
+  const srgb =
+    c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+  return Math.max(0, Math.min(255, Math.round(srgb * 255)));
+}
+
+function buildSampleSourceFromDecoded(
+  decoded: DecodedRawBuffer,
+  maxEdge = 512
+): MaskSampleSource {
+  const { width: sw, height: sh } = computeLocalMaskResolution(
+    decoded.width,
+    decoded.height,
+    maxEdge
+  );
+  const rgba = new Uint8ClampedArray(sw * sh * 4);
+  const srcW = decoded.width;
+  const srcH = decoded.height;
+  const half = decoded.halfBuffer;
+  const scaleX = srcW / sw;
+  const scaleY = srcH / sh;
+
+  for (let y = 0; y < sh; y++) {
+    const sy = Math.min(srcH - 1, Math.floor(y * scaleY));
+    const sRow = sy * srcW;
+    const dRow = y * sw;
+    for (let x = 0; x < sw; x++) {
+      const sx = Math.min(srcW - 1, Math.floor(x * scaleX));
+      const sOff = (sRow + sx) * 4;
+      const dOff = (dRow + x) * 4;
+      rgba[dOff] = linearChannelToSrgbByte(halfToFloat(half[sOff]));
+      rgba[dOff + 1] = linearChannelToSrgbByte(halfToFloat(half[sOff + 1]));
+      rgba[dOff + 2] = linearChannelToSrgbByte(halfToFloat(half[sOff + 2]));
+      rgba[dOff + 3] = 255;
+    }
+  }
+  return { width: sw, height: sh, rgba };
+}
+
 function disposeWebGLResources(
   gl: WebGL2RenderingContext,
   canvas: HTMLCanvasElement,
@@ -141,6 +200,8 @@ function disposeWebGLResources(
     lutTex?: WebGLTexture | null;
     subjectMaskTex?: WebGLTexture | null;
     retouchTex?: WebGLTexture | null;
+    localMaskPack0Tex?: WebGLTexture | null;
+    localMaskPack1Tex?: WebGLTexture | null;
     vao?: WebGLVertexArrayObject | null;
     vbo?: WebGLBuffer | null;
     program?: WebGLProgram | null;
@@ -150,6 +211,8 @@ function disposeWebGLResources(
   if (resources.lutTex) gl.deleteTexture(resources.lutTex);
   if (resources.subjectMaskTex) gl.deleteTexture(resources.subjectMaskTex);
   if (resources.retouchTex) gl.deleteTexture(resources.retouchTex);
+  if (resources.localMaskPack0Tex) gl.deleteTexture(resources.localMaskPack0Tex);
+  if (resources.localMaskPack1Tex) gl.deleteTexture(resources.localMaskPack1Tex);
   if (resources.vao) gl.deleteVertexArray(resources.vao);
   if (resources.vbo) gl.deleteBuffer(resources.vbo);
   if (resources.program) gl.deleteProgram(resources.program);
@@ -234,6 +297,8 @@ export async function exportJpegWithWebGL2(
   let lutTex: WebGLTexture | null = null;
   let subjectMaskTex: WebGLTexture | null = null;
   let retouchTex: WebGLTexture | null = null;
+  let localMaskPack0Tex: WebGLTexture | null = null;
+  let localMaskPack1Tex: WebGLTexture | null = null;
 
   try {
     gl.bindTexture(gl.TEXTURE_2D, imageTex);
@@ -256,6 +321,29 @@ export async function exportJpegWithWebGL2(
 
     const srcWidth = decoded.width;
     const srcHeight = decoded.height;
+
+    const activeLocalMasks = getActiveLocalMasks(params.masks);
+    let packedLocalMasks = null;
+    if (activeLocalMasks.length > 0) {
+      const needsSample = activeLocalMasks.some((m) =>
+        m.components.some((c) => c.type === 'luminance' || c.type === 'color')
+      );
+      const sample = needsSample
+        ? buildSampleSourceFromDecoded(decoded, 512)
+        : null;
+      const maskRes = computeLocalMaskResolution(
+        srcWidth,
+        srcHeight,
+        isSmallThumbnail ? 512 : 768
+      );
+      packedLocalMasks = rasterizeAllLocalMasks(
+        activeLocalMasks,
+        maskRes.width,
+        maskRes.height,
+        sample
+      );
+    }
+
     options.onTextureUploaded?.();
 
     if (lut) {
@@ -361,6 +449,60 @@ export async function exportJpegWithWebGL2(
       gl.bindTexture(gl.TEXTURE_2D, null);
     }
 
+    const uploadMaskPackTex = (
+      data: Uint8Array | null,
+      w: number,
+      h: number
+    ): WebGLTexture | null => {
+      const tex = gl.createTexture();
+      if (!tex) return null;
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      if (data && w > 0 && h > 0) {
+        gl.texImage2D(
+          gl.TEXTURE_2D,
+          0,
+          gl.RGBA8,
+          w,
+          h,
+          0,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          data
+        );
+      } else {
+        gl.texImage2D(
+          gl.TEXTURE_2D,
+          0,
+          gl.RGBA8,
+          1,
+          1,
+          0,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          new Uint8Array([0, 0, 0, 0])
+        );
+      }
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      return tex;
+    };
+
+    localMaskPack0Tex = uploadMaskPackTex(
+      packedLocalMasks ? packedLocalMasks.pack0 : null,
+      packedLocalMasks ? packedLocalMasks.width : 1,
+      packedLocalMasks ? packedLocalMasks.height : 1
+    );
+    localMaskPack1Tex = uploadMaskPackTex(
+      packedLocalMasks ? packedLocalMasks.pack1 : null,
+      packedLocalMasks ? packedLocalMasks.width : 1,
+      packedLocalMasks ? packedLocalMasks.height : 1
+    );
+
     gl.useProgram(program);
     gl.bindVertexArray(vao);
 
@@ -393,6 +535,14 @@ export async function exportJpegWithWebGL2(
       hasRetouchLayer && retouchTex ? 1 : 0
     );
     gl.uniform1i(uniforms.uApplyRetouchOnOriginal, 0);
+
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, localMaskPack0Tex);
+    gl.uniform1i(uniforms.uLocalMaskPack0, 4);
+
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D, localMaskPack1Tex);
+    gl.uniform1i(uniforms.uLocalMaskPack1, 5);
 
     gl.uniform2f(uniforms.uOffset, 0, 0);
     gl.uniform1i(uniforms.uFlipY, 0);
@@ -498,6 +648,8 @@ export async function exportJpegWithWebGL2(
       lutTex,
       subjectMaskTex,
       retouchTex,
+      localMaskPack0Tex,
+      localMaskPack1Tex,
       vao,
       vbo,
       program,
