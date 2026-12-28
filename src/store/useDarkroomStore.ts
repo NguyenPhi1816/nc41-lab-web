@@ -173,7 +173,7 @@ const DEFAULT_EDITOR_SESSION: ActiveEditorSession = {
   lutAssetPath: null,
   lutExpectsSrgb: true,
   activeRecipeId: null,
-  params: createFilmParams(),
+  params: createFilmParams({ recipeEnabled: false }),
   zoomScale: 1,
   panX: 0,
   panY: 0,
@@ -589,7 +589,7 @@ async function runDriveImportQueue(
         let megapixelsText = 'RAW';
         let finalParams: FilmParams = recipeToApply
           ? applyRecipeToFilmParams(recipeToApply, createFilmParams())
-          : createFilmParams();
+          : createFilmParams({ recipeEnabled: false });
         let thumbBlob: Blob | null = null;
 
         try {
@@ -608,6 +608,7 @@ async function runDriveImportQueue(
                     : DynamicRangeMode.DR100;
 
               const baseWithWb = createFilmParams({
+                recipeEnabled: false,
                 dynamicRange: autoDr,
                 wbWhiteR: info.wbWhiteR,
                 wbWhiteG: info.wbWhiteG,
@@ -1252,6 +1253,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
       const lutExpectsSrgb = lutInfo ? !lutInfo.isLinearInputDefault : true;
 
       const baseWithWb = createFilmParams({
+        recipeEnabled: false,
         dynamicRange: autoDr,
         wbWhiteR: decoded.wbWhiteR,
         wbWhiteG: decoded.wbWhiteG,
@@ -1913,7 +1915,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
       const defaultLut = resolveLutEntryForStock(targetStock);
       const initialParams = recipeToApply
         ? applyRecipeToFilmParams(recipeToApply, createFilmParams())
-        : createFilmParams();
+        : createFilmParams({ recipeEnabled: false });
       nc41WebEngine.setEditorViewport(1, 0, 0);
       set({
         pendingRecipeToApply: recipeToApply ?? null,
@@ -2418,6 +2420,7 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
     resetEditorParams: () => {
       const snap = get().activeEditorSession;
       const resetParams = createFilmParams({
+        recipeEnabled: false,
         wbWhiteR: snap.params.wbWhiteR,
         wbWhiteG: snap.params.wbWhiteG,
         wbWhiteB: snap.params.wbWhiteB,

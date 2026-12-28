@@ -122,7 +122,7 @@ export function getToolModifiedCount(
   switch (tool) {
     case 'PRESETS':
       return params.recipeEnabled !== false &&
-        Math.abs((params.lutStrength ?? 1) - 1) > 0.01
+        (params.lutStrength ?? 1) > 0.001
         ? 1
         : 0;
     case 'LIGHT': {
