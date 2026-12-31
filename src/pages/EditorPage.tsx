@@ -334,14 +334,23 @@ export function EditorPage() {
   const [smoothPreviewStroke, setSmoothPreviewStroke] = useState<{
     points: Array<{ x: number; y: number }>;
     radiusNorm: number;
+    fading?: boolean;
   } | null>(null);
   const smoothStrokeRef = useRef<{
     points: Array<{ x: number; y: number }>;
     radiusNorm: number;
   } | null>(null);
+  const activeSpotTouchRef = useRef<{
+    point: { x: number; y: number };
+    radiusNorm: number;
+    clientX: number;
+    clientY: number;
+  } | null>(null);
+  const skinFeedbackTimerRef = useRef<number | null>(null);
   const [spotHoverCursor, setSpotHoverCursor] = useState<{
     point: { x: number; y: number };
     radiusNorm: number;
+    filled?: boolean;
   } | null>(null);
   const [removalStrokes, setRemovalStrokes] = useState<RemovalStroke[]>([]);
   const [draftPolygonPoints, setDraftPolygonPoints] = useState<
@@ -497,6 +506,11 @@ export function EditorPage() {
     setRemovalStrokes([]);
     setDraftPolygonPoints([]);
     setPolygonHoverPoint(null);
+    if (skinFeedbackTimerRef.current !== null) {
+      window.clearTimeout(skinFeedbackTimerRef.current);
+      skinFeedbackTimerRef.current = null;
+    }
+    activeSpotTouchRef.current = null;
     setSpotHoverCursor(null);
     smoothStrokeRef.current = null;
     setSmoothPreviewStroke(null);
@@ -511,9 +525,15 @@ export function EditorPage() {
     if (!session.hasImage) {
       setRemovalBaseLayer(null);
       nc41WebEngine.setEditorRetouchLayer(null, null);
-      return;
+    } else {
+      setRemovalBaseLayer(nc41WebEngine.getEditorRetouchLayer());
     }
-    setRemovalBaseLayer(nc41WebEngine.getEditorRetouchLayer());
+    return () => {
+      if (skinFeedbackTimerRef.current !== null) {
+        window.clearTimeout(skinFeedbackTimerRef.current);
+        skinFeedbackTimerRef.current = null;
+      }
+    };
   }, [session.recentId, session.hasImage]);
 
   // Reset transient masking interaction state when active photo changes
@@ -1009,6 +1029,12 @@ export function EditorPage() {
     setRemovalHistory([]);
     setRemovalRedoHistory([]);
     spotSourceCacheRef.current = null;
+    if (skinFeedbackTimerRef.current !== null) {
+      window.clearTimeout(skinFeedbackTimerRef.current);
+      skinFeedbackTimerRef.current = null;
+    }
+    activeSpotTouchRef.current = null;
+    setSpotHoverCursor(null);
     smoothStrokeRef.current = null;
     setSmoothPreviewStroke(null);
     draggingVertexRef.current = null;
@@ -2270,6 +2296,12 @@ export function EditorPage() {
     setRemovalHistory([]);
     setRemovalRedoHistory([]);
     spotSourceCacheRef.current = null;
+    if (skinFeedbackTimerRef.current !== null) {
+      window.clearTimeout(skinFeedbackTimerRef.current);
+      skinFeedbackTimerRef.current = null;
+    }
+    activeSpotTouchRef.current = null;
+    setSpotHoverCursor(null);
     smoothStrokeRef.current = null;
     setSmoothPreviewStroke(null);
     draggingVertexRef.current = null;
@@ -2318,7 +2350,11 @@ export function EditorPage() {
     ) {
       return;
     }
-    (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+    try {
+      (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic/iOS Safari touch capture edge cases
+    }
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     const g = gestureRef.current;
@@ -2471,6 +2507,10 @@ export function EditorPage() {
 
     if (pointersRef.current.size === 1 && isSkinMode) {
       clearLongPressTimer();
+      if (skinFeedbackTimerRef.current !== null) {
+        window.clearTimeout(skinFeedbackTimerRef.current);
+        skinFeedbackTimerRef.current = null;
+      }
       if (!removalIsProcessing && skinSubMode === 'smooth') {
         const hit = clientPointToSourceUv(
           e.clientX,
@@ -2485,10 +2525,34 @@ export function EditorPage() {
             radiusNorm: hit.radiusNorm,
           };
           smoothStrokeRef.current = nextStroke;
-          setSmoothPreviewStroke(nextStroke);
+          setSmoothPreviewStroke({ ...nextStroke, fading: false });
           setSpotHoverCursor({
             point: hit.point,
             radiusNorm: hit.radiusNorm,
+            filled: false,
+          });
+        }
+        return;
+      }
+      if (!removalIsProcessing && skinSubMode === 'spot') {
+        const hit = clientPointToSourceUv(
+          e.clientX,
+          e.clientY,
+          false,
+          spotBrushSize
+        );
+        if (hit) {
+          setSubjectImageRect(hit.rect);
+          activeSpotTouchRef.current = {
+            point: hit.point,
+            radiusNorm: hit.radiusNorm,
+            clientX: e.clientX,
+            clientY: e.clientY,
+          };
+          setSpotHoverCursor({
+            point: hit.point,
+            radiusNorm: hit.radiusNorm,
+            filled: true,
           });
         }
         return;
@@ -2597,8 +2661,14 @@ export function EditorPage() {
       }
     } else if (pointersRef.current.size === 2 && !isCropMode) {
       isDrawingRemovalRef.current = false;
+      if (skinFeedbackTimerRef.current !== null) {
+        window.clearTimeout(skinFeedbackTimerRef.current);
+        skinFeedbackTimerRef.current = null;
+      }
+      activeSpotTouchRef.current = null;
       smoothStrokeRef.current = null;
       setSmoothPreviewStroke(null);
+      setSpotHoverCursor(null);
       isDrawingBrushDraftRef.current = false;
       draggingVertexRef.current = null;
       setDraggingPolygonVertex(null);
@@ -2901,6 +2971,7 @@ export function EditorPage() {
         smoothBrushSize
       );
       if (hit) {
+        setSubjectImageRect(hit.rect);
         const cur = smoothStrokeRef.current;
         const last = cur.points[cur.points.length - 1];
         if (!last || Math.hypot(hit.point.x - last.x, hit.point.y - last.y) >= 0.002) {
@@ -2909,11 +2980,42 @@ export function EditorPage() {
             points: [...cur.points, hit.point],
           };
           smoothStrokeRef.current = updated;
-          setSmoothPreviewStroke(updated);
+          setSmoothPreviewStroke({ ...updated, fading: false });
         }
         setSpotHoverCursor({
           point: hit.point,
           radiusNorm: hit.radiusNorm,
+          filled: false,
+        });
+      }
+      return;
+    }
+
+    if (
+      activeTool === 'SKIN' &&
+      skinSubMode === 'spot' &&
+      pointersRef.current.size === 1 &&
+      activeSpotTouchRef.current &&
+      !removalIsProcessing
+    ) {
+      const hit = clientPointToSourceUv(
+        e.clientX,
+        e.clientY,
+        false,
+        spotBrushSize
+      );
+      if (hit) {
+        setSubjectImageRect(hit.rect);
+        activeSpotTouchRef.current = {
+          point: hit.point,
+          radiusNorm: hit.radiusNorm,
+          clientX: e.clientX,
+          clientY: e.clientY,
+        };
+        setSpotHoverCursor({
+          point: hit.point,
+          radiusNorm: hit.radiusNorm,
+          filled: true,
         });
       }
       return;
@@ -3059,9 +3161,51 @@ export function EditorPage() {
     if (pointersRef.current.size === 0 && smoothStrokeRef.current) {
       const finishedStroke = smoothStrokeRef.current;
       smoothStrokeRef.current = null;
-      setSmoothPreviewStroke(null);
+      if (skinFeedbackTimerRef.current !== null) {
+        window.clearTimeout(skinFeedbackTimerRef.current);
+        skinFeedbackTimerRef.current = null;
+      }
       if (e.type === 'pointerup') {
         handleCommitSmoothStroke(finishedStroke);
+        setSmoothPreviewStroke({ ...finishedStroke, fading: true });
+        const isMouse = e.pointerType === 'mouse';
+        skinFeedbackTimerRef.current = window.setTimeout(() => {
+          skinFeedbackTimerRef.current = null;
+          setSmoothPreviewStroke(null);
+          if (!isMouse) {
+            setSpotHoverCursor(null);
+          }
+        }, 320);
+      } else {
+        setSmoothPreviewStroke(null);
+        setSpotHoverCursor(null);
+      }
+      return;
+    }
+
+    if (pointersRef.current.size === 0 && activeSpotTouchRef.current) {
+      const finishedSpot = activeSpotTouchRef.current;
+      activeSpotTouchRef.current = null;
+      if (skinFeedbackTimerRef.current !== null) {
+        window.clearTimeout(skinFeedbackTimerRef.current);
+        skinFeedbackTimerRef.current = null;
+      }
+      if (e.type === 'pointerup') {
+        handleApplySpotHealAtPoint(finishedSpot.clientX, finishedSpot.clientY);
+        const isMouse = e.pointerType === 'mouse';
+        setSpotHoverCursor({
+          point: finishedSpot.point,
+          radiusNorm: finishedSpot.radiusNorm,
+          filled: true,
+        });
+        skinFeedbackTimerRef.current = window.setTimeout(() => {
+          skinFeedbackTimerRef.current = null;
+          setSpotHoverCursor((prev) =>
+            isMouse && prev ? { ...prev, filled: false } : null
+          );
+        }, 320);
+      } else {
+        setSpotHoverCursor(null);
       }
       return;
     }
@@ -3532,7 +3676,11 @@ export function EditorPage() {
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUpOrCancel}
         onPointerCancel={onPointerUpOrCancel}
-        onPointerLeave={() => setSpotHoverCursor(null)}
+        onPointerLeave={(e) => {
+          if (e.pointerType === 'mouse') {
+            setSpotHoverCursor(null);
+          }
+        }}
         className={`relative min-h-0 flex-1 touch-none select-none overflow-hidden bg-black ${
           session.hasImage &&
           (((activeTool === 'REMOVE' || activeTool === 'SKIN') &&
@@ -3867,6 +4015,11 @@ export function EditorPage() {
                   smoothTexturePreserve={smoothTexturePreserve}
                   statusMessage={skinStatusMsg}
                   onSkinSubModeChange={(mode) => {
+                    if (skinFeedbackTimerRef.current !== null) {
+                      window.clearTimeout(skinFeedbackTimerRef.current);
+                      skinFeedbackTimerRef.current = null;
+                    }
+                    activeSpotTouchRef.current = null;
                     smoothStrokeRef.current = null;
                     setSmoothPreviewStroke(null);
                     setSpotHoverCursor(null);

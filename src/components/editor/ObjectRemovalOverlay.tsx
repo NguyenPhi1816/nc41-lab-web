@@ -28,13 +28,17 @@ interface ObjectRemovalOverlayProps {
   spotHoverCursor?: {
     point: { x: number; y: number };
     radiusNorm: number;
+    filled?: boolean;
   } | null;
   smoothPreviewStroke?: {
     points: Array<{ x: number; y: number }>;
     radiusNorm: number;
+    fading?: boolean;
   } | null;
   activeVertex?: ActivePolygonVertex | null;
 }
+
+const MAX_OVERLAY_CANVAS_PIXELS = 12_000_000;
 
 export function ObjectRemovalOverlay({
   containerWidth,
@@ -54,13 +58,32 @@ export function ObjectRemovalOverlay({
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || !imageRect || imageWidth <= 0 || imageHeight <= 0) return;
+    if (
+      !canvas ||
+      !imageRect ||
+      containerWidth <= 0 ||
+      containerHeight <= 0 ||
+      imageRect.w <= 0 ||
+      imageRect.h <= 0 ||
+      imageWidth <= 0 ||
+      imageHeight <= 0
+    ) {
+      return;
+    }
 
-    const width = Math.max(1, Math.round(imageRect.w * containerWidth));
-    const height = Math.max(1, Math.round(imageRect.h * containerHeight));
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const pxW = Math.max(1, Math.round(width * dpr));
-    const pxH = Math.max(1, Math.round(height * dpr));
+    // Always size the 2D canvas to the visible container viewport (never the
+    // full zoomed image) so iOS Safari never hits its 16.7M px canvas limit
+    // when zoomed in 4x–8x to retouch blemishes.
+    const viewW = Math.max(1, Math.round(containerWidth));
+    const viewH = Math.max(1, Math.round(containerHeight));
+    const baseDpr = Math.min(window.devicePixelRatio || 1, 2);
+    const rawArea = viewW * baseDpr * viewH * baseDpr;
+    const effScale =
+      rawArea > MAX_OVERLAY_CANVAS_PIXELS
+        ? baseDpr * Math.sqrt(MAX_OVERLAY_CANVAS_PIXELS / rawArea)
+        : baseDpr;
+    const pxW = Math.max(1, Math.round(viewW * effScale));
+    const pxH = Math.max(1, Math.round(viewH * effScale));
 
     if (canvas.width !== pxW || canvas.height !== pxH) {
       canvas.width = pxW;
@@ -69,8 +92,8 @@ export function ObjectRemovalOverlay({
 
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, width, height);
+    ctx.setTransform(pxW / viewW, 0, 0, pxH / viewH, 0, 0);
+    ctx.clearRect(0, 0, viewW, viewH);
 
     if (
       strokes.length === 0 &&
@@ -81,18 +104,31 @@ export function ObjectRemovalOverlay({
       return;
     }
 
+    const imgLeft = imageRect.x * containerWidth;
+    const imgTop = imageRect.y * containerHeight;
+    const imgW = imageRect.w * containerWidth;
+    const imgH = imageRect.h * containerHeight;
+
     const geom = computeFrameGeometry(imageWidth, imageHeight, params, false);
     const lr = params.lightroom ?? createDefaultLightroomAdjustments();
     const flipH = Boolean(lr.flipH);
     const flipV = Boolean(lr.flipV);
     const srcLongest = Math.max(imageWidth, imageHeight);
     const frameScale =
-      geom.effWidth > 0 ? width / Math.max(1, geom.effWidth) : 1;
+      geom.effWidth > 0 ? imgW / Math.max(1, geom.effWidth) : 1;
 
     const project = (pt: { x: number; y: number }) => {
       const mapped = sourceUvToFrameUv(pt.x, pt.y, geom, flipH, flipV);
-      return { x: mapped.x * width, y: mapped.y * height };
+      return {
+        x: imgLeft + mapped.x * imgW,
+        y: imgTop + mapped.y * imgH,
+      };
     };
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(imgLeft, imgTop, imgW, imgH);
+    ctx.clip();
 
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -230,17 +266,19 @@ export function ObjectRemovalOverlay({
       ctx.restore();
     }
 
-    // Draw live translucent trail while dragging Frequency Separation smooth brush
+    // Draw clearly visible translucent rose trail while dragging Frequency Separation brush
     if (smoothPreviewStroke && smoothPreviewStroke.points.length > 0) {
       const radiusPx = Math.max(
-        3,
+        4,
         smoothPreviewStroke.radiusNorm * srcLongest * Math.max(frameScale, 0.01)
       );
+      const trailAlpha = smoothPreviewStroke.fading ? 0.28 : 0.46;
+      const trailColor = `rgba(244, 63, 94, ${trailAlpha})`;
       ctx.save();
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      ctx.strokeStyle = 'rgba(229, 169, 60, 0.30)';
-      ctx.fillStyle = 'rgba(229, 169, 60, 0.30)';
+      ctx.strokeStyle = trailColor;
+      ctx.fillStyle = trailColor;
       if (smoothPreviewStroke.points.length === 1) {
         const p = project(smoothPreviewStroke.points[0]);
         ctx.beginPath();
@@ -260,32 +298,41 @@ export function ObjectRemovalOverlay({
       ctx.restore();
     }
 
-    // Draw Spot Healing circular brush reticle on hover
+    // Draw Spot Healing / Skin Brush circular reticle (with visible fill on touch)
     if (spotHoverCursor) {
       const center = project(spotHoverCursor.point);
       const radiusPx = Math.max(
-        4,
+        5,
         spotHoverCursor.radiusNorm * srcLongest * Math.max(frameScale, 0.01)
       );
       ctx.save();
+      if (spotHoverCursor.filled) {
+        ctx.beginPath();
+        ctx.arc(center.x, center.y, radiusPx, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(244, 63, 94, 0.42)';
+        ctx.fill();
+      }
+
       ctx.beginPath();
       ctx.arc(center.x, center.y, radiusPx, 0, Math.PI * 2);
       ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
       ctx.stroke();
 
       ctx.beginPath();
       ctx.arc(center.x, center.y, radiusPx, 0, Math.PI * 2);
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.75;
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
       ctx.stroke();
 
       ctx.beginPath();
       ctx.arc(center.x, center.y, 1.75, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
       ctx.fill();
       ctx.restore();
     }
+
+    ctx.restore();
   }, [
     containerWidth,
     containerHeight,
@@ -313,18 +360,12 @@ export function ObjectRemovalOverlay({
 
   return (
     <div
-      className="pointer-events-none absolute inset-0 overflow-hidden"
+      className="pointer-events-none absolute inset-0 z-[1] overflow-hidden"
       aria-label="Lớp tô vùng xóa vật thể"
     >
       <canvas
         ref={canvasRef}
-        style={{
-          left: `${imageRect.x * containerWidth}px`,
-          top: `${imageRect.y * containerHeight}px`,
-          width: `${imageRect.w * containerWidth}px`,
-          height: `${imageRect.h * containerHeight}px`,
-        }}
-        className="pointer-events-none absolute"
+        className="pointer-events-none absolute inset-0 h-full w-full"
       />
     </div>
   );
