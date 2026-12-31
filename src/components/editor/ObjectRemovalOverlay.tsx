@@ -29,6 +29,10 @@ interface ObjectRemovalOverlayProps {
     point: { x: number; y: number };
     radiusNorm: number;
   } | null;
+  smoothPreviewStroke?: {
+    points: Array<{ x: number; y: number }>;
+    radiusNorm: number;
+  } | null;
   activeVertex?: ActivePolygonVertex | null;
 }
 
@@ -43,6 +47,7 @@ export function ObjectRemovalOverlay({
   draftPolygonPoints = [],
   hoverPoint = null,
   spotHoverCursor = null,
+  smoothPreviewStroke = null,
   activeVertex = null,
 }: ObjectRemovalOverlayProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -70,7 +75,8 @@ export function ObjectRemovalOverlay({
     if (
       strokes.length === 0 &&
       draftPolygonPoints.length === 0 &&
-      !spotHoverCursor
+      !spotHoverCursor &&
+      !smoothPreviewStroke
     ) {
       return;
     }
@@ -224,6 +230,36 @@ export function ObjectRemovalOverlay({
       ctx.restore();
     }
 
+    // Draw live translucent trail while dragging Frequency Separation smooth brush
+    if (smoothPreviewStroke && smoothPreviewStroke.points.length > 0) {
+      const radiusPx = Math.max(
+        3,
+        smoothPreviewStroke.radiusNorm * srcLongest * Math.max(frameScale, 0.01)
+      );
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = 'rgba(229, 169, 60, 0.30)';
+      ctx.fillStyle = 'rgba(229, 169, 60, 0.30)';
+      if (smoothPreviewStroke.points.length === 1) {
+        const p = project(smoothPreviewStroke.points[0]);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, radiusPx, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.lineWidth = radiusPx * 2;
+        ctx.beginPath();
+        const first = project(smoothPreviewStroke.points[0]);
+        ctx.moveTo(first.x, first.y);
+        for (let i = 1; i < smoothPreviewStroke.points.length; i++) {
+          const p = project(smoothPreviewStroke.points[i]);
+          ctx.lineTo(p.x, p.y);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     // Draw Spot Healing circular brush reticle on hover
     if (spotHoverCursor) {
       const center = project(spotHoverCursor.point);
@@ -261,6 +297,7 @@ export function ObjectRemovalOverlay({
     draftPolygonPoints,
     hoverPoint,
     spotHoverCursor,
+    smoothPreviewStroke,
     activeVertex,
   ]);
 

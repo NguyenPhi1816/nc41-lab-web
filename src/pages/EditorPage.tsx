@@ -17,6 +17,7 @@ import {
   Save,
   Search,
   SlidersHorizontal,
+  Sparkles,
   SplitSquareHorizontal,
   Undo2,
   X,
@@ -66,6 +67,10 @@ import {
   ObjectRemovalPanel,
   type RemovalShapeTool,
 } from '@/components/editor/ObjectRemovalPanel';
+import {
+  SkinRetouchPanel,
+  type SkinBrushSubMode,
+} from '@/components/editor/SkinRetouchPanel';
 import {
   runObjectInpaint,
   warmupGenerativeInpaint,
@@ -131,7 +136,11 @@ import {
   sourceUvToFrameUv,
   type RemovalStroke,
 } from '@/utils/retouchMaskGeometry';
-import { computeSpotHealPatch } from '@/utils/spotHealing';
+import {
+  applyPatchToSampleSourceInPlace,
+  computeFrequencySeparationStrokePatch,
+  computeSpotHealPatch,
+} from '@/utils/spotHealing';
 
 const MAX_HISTORY_STEPS = 20;
 
@@ -143,6 +152,7 @@ const TOOL_GROUP_ITEMS: {
   { id: 'FILTERS', label: 'Bộ lọc', icon: Layers },
   { id: 'ADJUST', label: 'Chỉnh', icon: SlidersHorizontal },
   { id: 'MASK', label: 'Mask', icon: CircleDot },
+  { id: 'SKIN', label: 'Xóa mụn', icon: Sparkles },
   { id: 'REMOVE', label: 'Xóa', icon: Eraser },
   { id: 'CROP', label: 'Cắt', icon: Crop },
 ];
@@ -215,6 +225,8 @@ export function EditorPage() {
         if (curMasks.length === 0) {
           setMaskPickerOpen(true);
         }
+      } else if (group === 'SKIN') {
+        setActiveTool('SKIN');
       } else if (group === 'REMOVE') {
         setActiveTool('REMOVE');
       } else {
@@ -306,12 +318,27 @@ export function EditorPage() {
     moved: boolean;
   } | null>(null);
 
-  // Layer 2 Object Removal (Retouch) state — stored in uncropped srcUv space
+  // Layer 2 Object Removal (Retouch) & Skin Retouch state — stored in uncropped srcUv space
   const [removalShapeTool, setRemovalShapeTool] =
-    useState<RemovalShapeTool>('spot');
+    useState<RemovalShapeTool>('polygon');
+  const [skinSubMode, setSkinSubMode] = useState<SkinBrushSubMode>('smooth');
+  const [skinStatusMsg, setSkinStatusMsg] = useState(
+    'Quét cọ lên vùng da để làm đều màu & giữ lỗ chân lông'
+  );
   const [removalBrushSize, setRemovalBrushSize] = useState(40);
   const [spotBrushSize, setSpotBrushSize] = useState(24);
   const [spotFeather, setSpotFeather] = useState(0.6);
+  const [smoothBrushSize, setSmoothBrushSize] = useState(32);
+  const [smoothStrength, setSmoothStrength] = useState(0.6);
+  const [smoothTexturePreserve, setSmoothTexturePreserve] = useState(0.85);
+  const [smoothPreviewStroke, setSmoothPreviewStroke] = useState<{
+    points: Array<{ x: number; y: number }>;
+    radiusNorm: number;
+  } | null>(null);
+  const smoothStrokeRef = useRef<{
+    points: Array<{ x: number; y: number }>;
+    radiusNorm: number;
+  } | null>(null);
   const [spotHoverCursor, setSpotHoverCursor] = useState<{
     point: { x: number; y: number };
     radiusNorm: number;
@@ -334,7 +361,7 @@ export function EditorPage() {
   >([]);
   const [removalIsProcessing, setRemovalIsProcessing] = useState(false);
   const [removalStatusMsg, setRemovalStatusMsg] = useState(
-    'Chạm vào nốt mụn để xóa tức thì'
+    'Chạm các điểm quanh vật thể'
   );
   const isDrawingRemovalRef = useRef(false);
   const draggingVertexRef = useRef<{
@@ -346,6 +373,7 @@ export function EditorPage() {
   const [draggingPolygonVertex, setDraggingPolygonVertex] =
     useState<ActivePolygonVertex | null>(null);
   const fluxWarmupAtRef = useRef<number>(0);
+  const spotSourceCacheRef = useRef<MaskSampleSource | null>(null);
 
   const [historyState, setHistoryState] = useState<{
     sessionId: string | null;
@@ -450,13 +478,9 @@ export function EditorPage() {
     }
   }, [activeTool, session.hasImage, session.zoomScale, setEditorViewport]);
 
-  // Warm up dedicated Modal FLUX.1 Fill GPU container only when using AI object removal tools
+  // Warm up dedicated Modal FLUX.1 Fill GPU container only when opening Object Removal tab
   useEffect(() => {
-    if (
-      !session.hasImage ||
-      activeTool !== 'REMOVE' ||
-      removalShapeTool === 'spot'
-    ) {
+    if (!session.hasImage || activeTool !== 'REMOVE') {
       return;
     }
     const now = Date.now();
@@ -466,7 +490,7 @@ export function EditorPage() {
         fluxWarmupAtRef.current = 0;
       });
     }
-  }, [activeTool, removalShapeTool, session.hasImage]);
+  }, [activeTool, session.hasImage]);
 
   // Synchronize Layer 2 retouch state when active photo changes
   useEffect(() => {
@@ -474,18 +498,16 @@ export function EditorPage() {
     setDraftPolygonPoints([]);
     setPolygonHoverPoint(null);
     setSpotHoverCursor(null);
+    smoothStrokeRef.current = null;
+    setSmoothPreviewStroke(null);
+    spotSourceCacheRef.current = null;
     setRemovalHistory([]);
     setRemovalRedoHistory([]);
     draggingVertexRef.current = null;
     setDraggingPolygonVertex(null);
     setRemovalIsProcessing(false);
-    setRemovalStatusMsg(
-      removalShapeTool === 'spot'
-        ? 'Chạm vào nốt mụn để xóa tức thì'
-        : removalShapeTool === 'polygon'
-          ? 'Chạm các điểm quanh vật thể'
-          : 'Tô lên vật thể cần xóa'
-    );
+    setRemovalStatusMsg('Chạm các điểm quanh vật thể');
+    setSkinStatusMsg('Quét cọ lên vùng da để làm đều màu & giữ lỗ chân lông');
     if (!session.hasImage) {
       setRemovalBaseLayer(null);
       nc41WebEngine.setEditorRetouchLayer(null, null);
@@ -589,11 +611,13 @@ export function EditorPage() {
     ensureMaskSampleSource,
   ]);
 
-  // Sync displayed image rect when entering Subject/Remove tool or resizing/geometry changes
+  // Sync displayed image rect when entering Subject/Skin/Remove tool or resizing/geometry changes
   const activeLrForRect = getLightroom(session.params);
   useEffect(() => {
     if (
-      (activeTool !== 'SUBJECT' && activeTool !== 'REMOVE') ||
+      (activeTool !== 'SUBJECT' &&
+        activeTool !== 'SKIN' &&
+        activeTool !== 'REMOVE') ||
       !session.hasImage
     ) {
       return;
@@ -984,6 +1008,9 @@ export function EditorPage() {
     setRemovalBaseLayer(null);
     setRemovalHistory([]);
     setRemovalRedoHistory([]);
+    spotSourceCacheRef.current = null;
+    smoothStrokeRef.current = null;
+    setSmoothPreviewStroke(null);
     draggingVertexRef.current = null;
     setDraggingPolygonVertex(null);
     if (maskPreviewRafRef.current !== null) {
@@ -1026,7 +1053,7 @@ export function EditorPage() {
       }
       return;
     }
-    if (activeTool === 'REMOVE') {
+    if (activeTool === 'REMOVE' || activeTool === 'SKIN') {
       handleClearAllRemovalPatches();
       return;
     }
@@ -1894,6 +1921,7 @@ export function EditorPage() {
       const composited = compositeRetouchHistory(entries, base);
       nc41WebEngine.setEditorRetouchLayer(composited, null);
       maskSampleSourceRef.current = null;
+      spotSourceCacheRef.current = null;
       markEditorUnsaved();
     },
     [markEditorUnsaved]
@@ -2051,6 +2079,43 @@ export function EditorPage() {
     setPolygonHoverPoint(null);
   }, []);
 
+  const commitClientSkinPatch = useCallback(
+    (
+      source: MaskSampleSource,
+      patch: ReturnType<typeof computeSpotHealPatch>,
+      statusText: string
+    ) => {
+      if (!patch) return;
+
+      // Update cached source pixels in-place (~0.05ms) so consecutive strokes see updated skin
+      applyPatchToSampleSourceInPlace(source, patch);
+
+      const nextHistory: RetouchHistoryEntry[] = [
+        ...removalHistory,
+        { kind: 'patch', patch },
+      ];
+      const composited = compositeRetouchHistory(nextHistory, removalBaseLayer);
+      nc41WebEngine.setEditorRetouchLayer(composited, null);
+      maskSampleSourceRef.current = null;
+      markEditorUnsaved();
+
+      setRemovalHistory(nextHistory);
+      setRemovalRedoHistory([]);
+      setSkinStatusMsg(statusText);
+    },
+    [removalHistory, removalBaseLayer, markEditorUnsaved]
+  );
+
+  const ensureSpotSourceCache = useCallback((): MaskSampleSource | null => {
+    let source = spotSourceCacheRef.current;
+    if (!source) {
+      source = nc41WebEngine.captureEditorCleanSourcePixels(2048, true);
+      if (!source) return null;
+      spotSourceCacheRef.current = source;
+    }
+    return source;
+  }, []);
+
   const handleApplySpotHealAtPoint = useCallback(
     (clientX: number, clientY: number) => {
       if (!session.hasImage || removalIsProcessing) return;
@@ -2058,7 +2123,7 @@ export function EditorPage() {
       if (!hit) return;
       setSubjectImageRect(hit.rect);
 
-      const source = nc41WebEngine.captureEditorCleanSourcePixels(1536, true);
+      const source = ensureSpotSourceCache();
       if (!source) return;
 
       const patch = computeSpotHealPatch(source, {
@@ -2069,16 +2134,11 @@ export function EditorPage() {
         opacity: 1,
         mode: 'heal',
       });
-      if (!patch) return;
-
-      const nextHistory: RetouchHistoryEntry[] = [
-        ...removalHistory,
-        { kind: 'patch', patch },
-      ];
-      setRemovalHistory(nextHistory);
-      setRemovalRedoHistory([]);
-      applyRetouchStack(removalBaseLayer, nextHistory);
-      setRemovalStatusMsg('Đã xóa mụn · chạm tiếp hoặc hoàn tác');
+      commitClientSkinPatch(
+        source,
+        patch,
+        'Đã chấm nốt · chạm tiếp hoặc hoàn tác'
+      );
     },
     [
       session.hasImage,
@@ -2086,9 +2146,38 @@ export function EditorPage() {
       clientPointToSourceUv,
       spotBrushSize,
       spotFeather,
-      removalHistory,
-      removalBaseLayer,
-      applyRetouchStack,
+      ensureSpotSourceCache,
+      commitClientSkinPatch,
+    ]
+  );
+
+  const handleCommitSmoothStroke = useCallback(
+    (stroke: { points: Array<{ x: number; y: number }>; radiusNorm: number }) => {
+      if (!session.hasImage || removalIsProcessing || stroke.points.length === 0) {
+        return;
+      }
+      const source = ensureSpotSourceCache();
+      if (!source) return;
+
+      const patch = computeFrequencySeparationStrokePatch(source, {
+        points: stroke.points,
+        radiusNorm: stroke.radiusNorm,
+        strength: smoothStrength,
+        texturePreserve: smoothTexturePreserve,
+      });
+      commitClientSkinPatch(
+        source,
+        patch,
+        'Đã làm đều da · quét tiếp hoặc hoàn tác'
+      );
+    },
+    [
+      session.hasImage,
+      removalIsProcessing,
+      ensureSpotSourceCache,
+      smoothStrength,
+      smoothTexturePreserve,
+      commitClientSkinPatch,
     ]
   );
 
@@ -2180,6 +2269,9 @@ export function EditorPage() {
     setRemovalBaseLayer(null);
     setRemovalHistory([]);
     setRemovalRedoHistory([]);
+    spotSourceCacheRef.current = null;
+    smoothStrokeRef.current = null;
+    setSmoothPreviewStroke(null);
     draggingVertexRef.current = null;
     setDraggingPolygonVertex(null);
     nc41WebEngine.setEditorRetouchLayer(null, null);
@@ -2231,6 +2323,7 @@ export function EditorPage() {
 
     const g = gestureRef.current;
     const isCropMode = activeTool === 'CROP';
+    const isSkinMode = activeTool === 'SKIN';
     const isRemoveMode = activeTool === 'REMOVE';
     const isSubjectMode = activeTool === 'SUBJECT';
 
@@ -2376,6 +2469,32 @@ export function EditorPage() {
       }
     }
 
+    if (pointersRef.current.size === 1 && isSkinMode) {
+      clearLongPressTimer();
+      if (!removalIsProcessing && skinSubMode === 'smooth') {
+        const hit = clientPointToSourceUv(
+          e.clientX,
+          e.clientY,
+          false,
+          smoothBrushSize
+        );
+        if (hit) {
+          setSubjectImageRect(hit.rect);
+          const nextStroke = {
+            points: [hit.point],
+            radiusNorm: hit.radiusNorm,
+          };
+          smoothStrokeRef.current = nextStroke;
+          setSmoothPreviewStroke(nextStroke);
+          setSpotHoverCursor({
+            point: hit.point,
+            radiusNorm: hit.radiusNorm,
+          });
+        }
+        return;
+      }
+    }
+
     if (pointersRef.current.size === 1 && isRemoveMode) {
       clearLongPressTimer();
       if (!removalIsProcessing && removalShapeTool === 'brush') {
@@ -2418,7 +2537,7 @@ export function EditorPage() {
       if (
         !isCropMode &&
         !isSubjectMode &&
-        !(isRemoveMode && removalShapeTool === 'spot') &&
+        !isSkinMode &&
         now - g.lastTapAt < 280 &&
         tapDist < 36
       ) {
@@ -2462,10 +2581,8 @@ export function EditorPage() {
       clearLongPressTimer();
       if (
         !isSubjectMode &&
-        !(
-          isRemoveMode &&
-          (removalShapeTool === 'polygon' || removalShapeTool === 'spot')
-        )
+        !isSkinMode &&
+        !(isRemoveMode && removalShapeTool === 'polygon')
       ) {
         longPressTimerRef.current = window.setTimeout(() => {
           if (!g.moved && pointersRef.current.size === 1) {
@@ -2480,6 +2597,8 @@ export function EditorPage() {
       }
     } else if (pointersRef.current.size === 2 && !isCropMode) {
       isDrawingRemovalRef.current = false;
+      smoothStrokeRef.current = null;
+      setSmoothPreviewStroke(null);
       isDrawingBrushDraftRef.current = false;
       draggingVertexRef.current = null;
       setDraggingPolygonVertex(null);
@@ -2507,16 +2626,14 @@ export function EditorPage() {
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!session.hasImage) return;
     if (!pointersRef.current.has(e.pointerId)) {
-      if (
-        activeTool === 'REMOVE' &&
-        !removalIsProcessing &&
-        removalShapeTool === 'spot'
-      ) {
+      if (activeTool === 'SKIN' && !removalIsProcessing) {
+        const activeSize =
+          skinSubMode === 'smooth' ? smoothBrushSize : spotBrushSize;
         const hit = clientPointToSourceUv(
           e.clientX,
           e.clientY,
           false,
-          spotBrushSize
+          activeSize
         );
         if (hit) {
           setSubjectImageRect(hit.rect);
@@ -2771,6 +2888,38 @@ export function EditorPage() {
     }
 
     if (
+      activeTool === 'SKIN' &&
+      skinSubMode === 'smooth' &&
+      pointersRef.current.size === 1 &&
+      smoothStrokeRef.current &&
+      !removalIsProcessing
+    ) {
+      const hit = clientPointToSourceUv(
+        e.clientX,
+        e.clientY,
+        false,
+        smoothBrushSize
+      );
+      if (hit) {
+        const cur = smoothStrokeRef.current;
+        const last = cur.points[cur.points.length - 1];
+        if (!last || Math.hypot(hit.point.x - last.x, hit.point.y - last.y) >= 0.002) {
+          const updated = {
+            ...cur,
+            points: [...cur.points, hit.point],
+          };
+          smoothStrokeRef.current = updated;
+          setSmoothPreviewStroke(updated);
+        }
+        setSpotHoverCursor({
+          point: hit.point,
+          radiusNorm: hit.radiusNorm,
+        });
+      }
+      return;
+    }
+
+    if (
       activeTool === 'REMOVE' &&
       removalShapeTool === 'brush' &&
       pointersRef.current.size === 1 &&
@@ -2809,7 +2958,11 @@ export function EditorPage() {
       g.livePanX = clamped.panX;
       g.livePanY = clamped.panY;
       g.viewportChanged = true;
-      if (activeTool === 'SUBJECT' || activeTool === 'REMOVE') {
+      if (
+        activeTool === 'SUBJECT' ||
+        activeTool === 'SKIN' ||
+        activeTool === 'REMOVE'
+      ) {
         setSubjectImageRect(nc41WebEngine.getEditorDisplayImageRect());
       }
     } else if (pointersRef.current.size === 1 && !g.pinching) {
@@ -2832,7 +2985,11 @@ export function EditorPage() {
         g.livePanX = clamped.panX;
         g.livePanY = clamped.panY;
         g.viewportChanged = true;
-        if (activeTool === 'SUBJECT' || activeTool === 'REMOVE') {
+        if (
+          activeTool === 'SUBJECT' ||
+          activeTool === 'SKIN' ||
+          activeTool === 'REMOVE'
+        ) {
           setSubjectImageRect(nc41WebEngine.getEditorDisplayImageRect());
         }
       }
@@ -2895,6 +3052,16 @@ export function EditorPage() {
           useDarkroomStore.getState().activeEditorSession.params.masks ??
           [];
         updateMasksParams(latestMasks, true, false);
+      }
+      return;
+    }
+
+    if (pointersRef.current.size === 0 && smoothStrokeRef.current) {
+      const finishedStroke = smoothStrokeRef.current;
+      smoothStrokeRef.current = null;
+      setSmoothPreviewStroke(null);
+      if (e.type === 'pointerup') {
+        handleCommitSmoothStroke(finishedStroke);
       }
       return;
     }
@@ -2974,8 +3141,8 @@ export function EditorPage() {
 
       if (
         wasTap &&
-        activeTool === 'REMOVE' &&
-        removalShapeTool === 'spot' &&
+        activeTool === 'SKIN' &&
+        skinSubMode === 'spot' &&
         !removalIsProcessing
       ) {
         handleApplySpotHealAtPoint(e.clientX, e.clientY);
@@ -3130,7 +3297,11 @@ export function EditorPage() {
       g.liveZoom = clamped.zoom;
       g.livePanX = clamped.panX;
       g.livePanY = clamped.panY;
-      if (activeTool === 'SUBJECT' || activeTool === 'REMOVE') {
+      if (
+        activeTool === 'SUBJECT' ||
+        activeTool === 'SKIN' ||
+        activeTool === 'REMOVE'
+      ) {
         setSubjectImageRect(nc41WebEngine.getEditorDisplayImageRect());
       }
 
@@ -3207,7 +3378,7 @@ export function EditorPage() {
             : cropRotateModified
               ? 1
               : 0
-          : activeTool === 'REMOVE'
+          : activeTool === 'REMOVE' || activeTool === 'SKIN'
             ? hasRemovalEdits
               ? 1
               : 0
@@ -3215,7 +3386,7 @@ export function EditorPage() {
               ? getToolModifiedCount(activeTool, params)
               : 0
     : 0;
-  const isRemoveModeActive = activeTool === 'REMOVE';
+  const isRemoveModeActive = activeTool === 'REMOVE' || activeTool === 'SKIN';
   const canSmartUndo = isRemoveModeActive
     ? removalHistory.length > 0 && !removalIsProcessing
     : history.past.length > 0;
@@ -3364,7 +3535,8 @@ export function EditorPage() {
         onPointerLeave={() => setSpotHoverCursor(null)}
         className={`relative min-h-0 flex-1 touch-none select-none overflow-hidden bg-black ${
           session.hasImage &&
-          ((activeTool === 'REMOVE' && !removalIsProcessing) ||
+          (((activeTool === 'REMOVE' || activeTool === 'SKIN') &&
+            !removalIsProcessing) ||
             (activeTool === 'SUBJECT' &&
               !maskPickerOpen &&
               maskDrawerTab === null &&
@@ -3509,30 +3681,44 @@ export function EditorPage() {
           </>
         )}
 
-        {/* Interactive Object Removal Overlay (Brush + Polygon Lasso) */}
-        {session.hasImage && activeTool === 'REMOVE' && (
-          <ObjectRemovalOverlay
-            containerWidth={containerSize.width}
-            containerHeight={containerSize.height}
-            imageWidth={session.imageWidth}
-            imageHeight={session.imageHeight}
-            imageRect={subjectImageRect}
-            params={params}
-            strokes={removalStrokes}
-            draftPolygonPoints={draftPolygonPoints}
-            hoverPoint={
-              removalShapeTool === 'polygon' && !draggingPolygonVertex
-                ? polygonHoverPoint
-                : null
-            }
-            spotHoverCursor={
-              removalShapeTool === 'spot' && !removalIsProcessing
-                ? spotHoverCursor
-                : null
-            }
-            activeVertex={draggingPolygonVertex}
-          />
-        )}
+        {/* Interactive Object Removal & Skin Retouch Overlay */}
+        {session.hasImage &&
+          (activeTool === 'REMOVE' || activeTool === 'SKIN') && (
+            <ObjectRemovalOverlay
+              containerWidth={containerSize.width}
+              containerHeight={containerSize.height}
+              imageWidth={session.imageWidth}
+              imageHeight={session.imageHeight}
+              imageRect={subjectImageRect}
+              params={params}
+              strokes={activeTool === 'REMOVE' ? removalStrokes : []}
+              draftPolygonPoints={
+                activeTool === 'REMOVE' ? draftPolygonPoints : []
+              }
+              hoverPoint={
+                activeTool === 'REMOVE' &&
+                removalShapeTool === 'polygon' &&
+                !draggingPolygonVertex
+                  ? polygonHoverPoint
+                  : null
+              }
+              spotHoverCursor={
+                activeTool === 'SKIN' && !removalIsProcessing
+                  ? spotHoverCursor
+                  : null
+              }
+              smoothPreviewStroke={
+                activeTool === 'SKIN' &&
+                skinSubMode === 'smooth' &&
+                !removalIsProcessing
+                  ? smoothPreviewStroke
+                  : null
+              }
+              activeVertex={
+                activeTool === 'REMOVE' ? draggingPolygonVertex : null
+              }
+            />
+          )}
 
         {/* Contextual Histogram (auto-shown in Adjust or manual toggle) & Zoom Badge */}
         {session.hasImage && (showHistogram || session.zoomScale > 1.02) && (
@@ -3670,13 +3856,38 @@ export function EditorPage() {
                     onCommit={handleCommitMaskAdjustment}
                   />
                 ) : null
+              ) : activeTool === 'SKIN' ? (
+                <SkinRetouchPanel
+                  hasImage={session.hasImage}
+                  skinSubMode={skinSubMode}
+                  spotBrushSize={spotBrushSize}
+                  spotFeather={spotFeather}
+                  smoothBrushSize={smoothBrushSize}
+                  smoothStrength={smoothStrength}
+                  smoothTexturePreserve={smoothTexturePreserve}
+                  statusMessage={skinStatusMsg}
+                  onSkinSubModeChange={(mode) => {
+                    smoothStrokeRef.current = null;
+                    setSmoothPreviewStroke(null);
+                    setSpotHoverCursor(null);
+                    setSkinSubMode(mode);
+                    setSkinStatusMsg(
+                      mode === 'smooth'
+                        ? 'Quét cọ lên vùng da để làm đều màu & giữ lỗ chân lông'
+                        : 'Chạm vào nốt mụn để xóa tức thì'
+                    );
+                  }}
+                  onSpotBrushSizeChange={setSpotBrushSize}
+                  onSpotFeatherChange={setSpotFeather}
+                  onSmoothBrushSizeChange={setSmoothBrushSize}
+                  onSmoothStrengthChange={setSmoothStrength}
+                  onSmoothTexturePreserveChange={setSmoothTexturePreserve}
+                />
               ) : activeTool === 'REMOVE' ? (
                 <ObjectRemovalPanel
                   hasImage={session.hasImage}
                   shapeTool={removalShapeTool}
                   brushSize={removalBrushSize}
-                  spotBrushSize={spotBrushSize}
-                  spotFeather={spotFeather}
                   pendingStrokesCount={removalStrokes.length}
                   draftPolygonPointsCount={draftPolygonPoints.length}
                   appliedCount={
@@ -3689,18 +3900,13 @@ export function EditorPage() {
                     setDraggingPolygonVertex(null);
                     setRemovalShapeTool(tool);
                     setPolygonHoverPoint(null);
-                    setSpotHoverCursor(null);
                     setRemovalStatusMsg(
-                      tool === 'spot'
-                        ? 'Chạm vào nốt mụn để xóa tức thì'
-                        : tool === 'polygon'
-                          ? 'Chạm quanh vật thể · nhấp đúp điểm để xóa'
-                          : 'Tô lên vật thể cần xóa'
+                      tool === 'polygon'
+                        ? 'Chạm quanh vật thể · nhấp đúp điểm để xóa'
+                        : 'Tô lên vật thể cần xóa'
                     );
                   }}
                   onBrushSizeChange={setRemovalBrushSize}
-                  onSpotBrushSizeChange={setSpotBrushSize}
-                  onSpotFeatherChange={setSpotFeather}
                   onApplyRemoval={() => void handleApplyRemoval()}
                   onClearStrokes={() => {
                     draggingVertexRef.current = null;
@@ -3709,11 +3915,9 @@ export function EditorPage() {
                     setDraftPolygonPoints([]);
                     setPolygonHoverPoint(null);
                     setRemovalStatusMsg(
-                      removalShapeTool === 'spot'
-                        ? 'Chạm vào nốt mụn để xóa tức thì'
-                        : removalShapeTool === 'polygon'
-                          ? 'Chạm quanh vật thể · nhấp đúp điểm để xóa'
-                          : 'Tô lên vật thể cần xóa'
+                      removalShapeTool === 'polygon'
+                        ? 'Chạm quanh vật thể · nhấp đúp điểm để xóa'
+                        : 'Tô lên vật thể cần xóa'
                     );
                   }}
                   onClearAllPatches={handleClearAllRemovalPatches}
@@ -3875,9 +4079,11 @@ export function EditorPage() {
                 <span className="text-sm font-semibold text-white">
                   {activeGroup === 'FILTERS'
                     ? 'Công thức film'
-                    : activeGroup === 'REMOVE'
-                      ? 'Xóa vật thể'
-                      : 'Chỉnh'}
+                    : activeGroup === 'SKIN'
+                      ? 'Xóa mụn'
+                      : activeGroup === 'REMOVE'
+                        ? 'Xóa vật thể'
+                        : 'Chỉnh'}
                 </span>
                 {activeToolModifiedCount > 0 && (
                   <span className="h-1.5 w-1.5 rounded-full bg-[#E5A93C]" />
@@ -3936,7 +4142,7 @@ export function EditorPage() {
         /* 4. Five-Group Mobile Bottom Dock (shown initially and after tapping Back) */
         <nav
           aria-label="Nhóm công cụ chỉnh ảnh"
-          className="grid shrink-0 grid-cols-5 border-t border-white/[0.08] bg-[#0A0A0A]/95 px-1.5 pb-6 pt-3 backdrop-blur-xl"
+          className="grid shrink-0 grid-cols-6 border-t border-white/[0.08] bg-[#0A0A0A]/95 px-1 pb-6 pt-3 backdrop-blur-xl"
         >
           {TOOL_GROUP_ITEMS.map((item) => {
             const Icon = item.icon;

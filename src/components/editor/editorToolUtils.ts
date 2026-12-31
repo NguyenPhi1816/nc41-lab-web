@@ -20,6 +20,7 @@ export type EditorToolTab =
   | 'EFFECTS'
   | 'DETAIL'
   | 'SUBJECT'
+  | 'SKIN'
   | 'REMOVE'
   | 'CROP';
 
@@ -27,6 +28,7 @@ export type EditorToolGroupId =
   | 'FILTERS'
   | 'ADJUST'
   | 'MASK'
+  | 'SKIN'
   | 'REMOVE'
   | 'CROP';
 
@@ -63,6 +65,8 @@ export function getGroupForTool(tool: EditorToolTab): EditorToolGroupId {
       return 'ADJUST';
     case 'SUBJECT':
       return 'MASK';
+    case 'SKIN':
+      return 'SKIN';
     case 'REMOVE':
       return 'REMOVE';
     case 'CROP':
@@ -87,6 +91,8 @@ export function getGroupModifiedCount(
       );
     case 'MASK':
       return getToolModifiedCount('SUBJECT', params);
+    case 'SKIN':
+      return 0;
     case 'REMOVE':
       return hasRemovalEdits ? 1 : 0;
     case 'CROP':
@@ -190,13 +196,14 @@ export function getToolModifiedCount(
       if (Math.abs(params.backgroundExposureEv ?? 0) > 0.01) c++;
       return c;
     }
+    case 'SKIN':
     case 'REMOVE':
       return 0;
   }
 }
 
 export function getLightroomResetPatchForTool(
-  tool: Exclude<EditorToolTab, 'PRESETS' | 'SUBJECT' | 'REMOVE'>
+  tool: Exclude<EditorToolTab, 'PRESETS' | 'SUBJECT' | 'SKIN' | 'REMOVE'>
 ): Partial<LightroomAdjustments> {
   switch (tool) {
     case 'LIGHT':
