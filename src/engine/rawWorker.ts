@@ -6,6 +6,7 @@ import type { RawDecodeInfo } from '@/types/film';
 import { generateUuid } from '@/utils/formatters';
 import {
   getFileExtension,
+  isJpegFileName,
   isRawFileName,
   RAW_UNSUPPORTED_MESSAGE,
 } from '@/utils/rawFiles';
@@ -731,26 +732,35 @@ self.onmessage = async (event: MessageEvent<RawWorkerRequest>) => {
       info: RawDecodeInfo;
     };
 
-    try {
-      result = await decodeRawWithWasm(file, fileName, halfSize);
+    if (isJpegFileName(fileName)) {
+      const jpegBytes = new Uint8Array(await file.arrayBuffer());
+      const exif = parseExifFromJpeg(jpegBytes);
+      result = await decodeEmbeddedRawPreview(file, fileName, halfSize, exif);
       console.info(
-        `[NC41 RawWorker] ${fileName}: WASM RAW decoded (${result.width}x${result.height}, isSrgbSource=${result.info.isSrgbSource})`
+        `[NC41 RawWorker] ${fileName}: JPEG decoded (${result.width}x${result.height}, isSrgbSource=${result.info.isSrgbSource})`
       );
-    } catch (wasmErr) {
-      console.warn(
-        `[NC41 RawWorker] ${fileName}: WASM RAW decode failed, using embedded JPEG fallback:`,
-        wasmErr
-      );
-      // Fallback: extract embedded JPEG preview + EXIF from .RAF / camera RAW
-      result = await decodeRawEmbeddedPreviewFallback(
-        file,
-        fileName,
-        halfSize,
-        wasmErr
-      );
-      console.info(
-        `[NC41 RawWorker] ${fileName}: embedded JPEG fallback loaded (${result.width}x${result.height}, isSrgbSource=${result.info.isSrgbSource})`
-      );
+    } else {
+      try {
+        result = await decodeRawWithWasm(file, fileName, halfSize);
+        console.info(
+          `[NC41 RawWorker] ${fileName}: WASM RAW decoded (${result.width}x${result.height}, isSrgbSource=${result.info.isSrgbSource})`
+        );
+      } catch (wasmErr) {
+        console.warn(
+          `[NC41 RawWorker] ${fileName}: WASM RAW decode failed, using embedded JPEG fallback:`,
+          wasmErr
+        );
+        // Fallback: extract embedded JPEG preview + EXIF from .RAF / camera RAW
+        result = await decodeRawEmbeddedPreviewFallback(
+          file,
+          fileName,
+          halfSize,
+          wasmErr
+        );
+        console.info(
+          `[NC41 RawWorker] ${fileName}: embedded JPEG fallback loaded (${result.width}x${result.height}, isSrgbSource=${result.info.isSrgbSource})`
+        );
+      }
     }
 
     const msg: RawWorkerResponse = {

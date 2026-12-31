@@ -254,7 +254,7 @@ export async function openGoogleDrivePicker(options: {
         builder.setLocale('vi');
       }
       if (typeof builder.setTitle === 'function') {
-        builder.setTitle('Chọn ảnh RAW từ Google Drive');
+        builder.setTitle('Chọn ảnh RAW / JPG từ Google Drive');
       }
 
       let settled = false;

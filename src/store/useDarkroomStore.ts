@@ -2131,7 +2131,9 @@ export const useDarkroomStore = create<DarkroomStoreState>((set, get) => {
           return false;
         }
         if (skippedCount > 0) {
-          showToast(`Đã bỏ qua ${skippedCount} tệp không phải ảnh RAW`);
+          showToast(
+            `Đã bỏ qua ${skippedCount} tệp không hỗ trợ (chỉ nhận RAW/JPG)`
+          );
         }
 
         const initialItems: DriveImportItem[] = rawPickedFiles.map((file) => ({
