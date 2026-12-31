@@ -25,6 +25,10 @@ interface ObjectRemovalOverlayProps {
   strokes: RemovalStroke[];
   draftPolygonPoints?: Array<{ x: number; y: number }>;
   hoverPoint?: { x: number; y: number } | null;
+  spotHoverCursor?: {
+    point: { x: number; y: number };
+    radiusNorm: number;
+  } | null;
   activeVertex?: ActivePolygonVertex | null;
 }
 
@@ -38,6 +42,7 @@ export function ObjectRemovalOverlay({
   strokes,
   draftPolygonPoints = [],
   hoverPoint = null,
+  spotHoverCursor = null,
   activeVertex = null,
 }: ObjectRemovalOverlayProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -62,7 +67,11 @@ export function ObjectRemovalOverlay({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
 
-    if (strokes.length === 0 && draftPolygonPoints.length === 0) {
+    if (
+      strokes.length === 0 &&
+      draftPolygonPoints.length === 0 &&
+      !spotHoverCursor
+    ) {
       return;
     }
 
@@ -214,6 +223,33 @@ export function ObjectRemovalOverlay({
       }
       ctx.restore();
     }
+
+    // Draw Spot Healing circular brush reticle on hover
+    if (spotHoverCursor) {
+      const center = project(spotHoverCursor.point);
+      const radiusPx = Math.max(
+        4,
+        spotHoverCursor.radiusNorm * srcLongest * Math.max(frameScale, 0.01)
+      );
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(center.x, center.y, radiusPx, 0, Math.PI * 2);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(center.x, center.y, radiusPx, 0, Math.PI * 2);
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(center.x, center.y, 1.75, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+      ctx.fill();
+      ctx.restore();
+    }
   }, [
     containerWidth,
     containerHeight,
@@ -224,6 +260,7 @@ export function ObjectRemovalOverlay({
     strokes,
     draftPolygonPoints,
     hoverPoint,
+    spotHoverCursor,
     activeVertex,
   ]);
 
