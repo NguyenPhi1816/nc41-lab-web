@@ -229,8 +229,9 @@ vec3 sampleBaseLinear(vec2 uv) {
     vec3 base = texture(uImage, uv).rgb;
     if (uHasRetouch == 1) {
         vec4 retouchSample = texture(uRetouchTex, uv);
-        if (retouchSample.a > 0.001) {
-            base = mix(base, srgbToLinear(retouchSample.rgb), retouchSample.a);
+        if (retouchSample.a > 0.004) {
+            vec3 straightRgb = clamp(retouchSample.rgb / retouchSample.a, 0.0, 1.0);
+            base = mix(base, srgbToLinear(straightRgb), retouchSample.a);
         }
     }
     return base;

@@ -191,19 +191,106 @@ export function computeSpotHealPatch(
         }
       : findBestHealSource(source, tx, ty, r);
 
-  // Compute clamped color/lighting shift from surrounding rings in 'heal' mode
+  // Fit a gentle linear RGB color/lighting plane from the outer surround ring
+  // so lighting gradients across curved skin blend seamlessly at every edge.
   let shiftR = 0;
   let shiftG = 0;
   let shiftB = 0;
+  let slopeRX = 0;
+  let slopeRY = 0;
+  let slopeGX = 0;
+  let slopeGY = 0;
+  let slopeBX = 0;
+  let slopeBY = 0;
+
   if (mode === 'heal') {
-    const rOut = r + Math.max(3, Math.round(r * 0.25));
-    const targetRing = sampleRingMeanRgb(rgba, width, height, tx, ty, r, rOut);
-    const sourceRing = sampleRingMeanRgb(rgba, width, height, sx, sy, r, rOut);
-    if (targetRing.count > 0 && sourceRing.count > 0) {
+    const rIn = r + 1;
+    const rOut = r + Math.max(5, Math.round(r * 0.35));
+    const rInSq = rIn * rIn;
+    const rOutSq = rOut * rOut;
+
+    let sumR = 0;
+    let sumG = 0;
+    let sumB = 0;
+    let count = 0;
+
+    for (let dy = -rOut; dy <= rOut; dy++) {
+      const ty2 = ty + dy;
+      const sy2 = sy + dy;
+      if (ty2 < 0 || ty2 >= height || sy2 < 0 || sy2 >= height) continue;
+      const dySq = dy * dy;
+      const tRow = ty2 * width;
+      const sRow = sy2 * width;
+      for (let dx = -rOut; dx <= rOut; dx++) {
+        const dSq = dx * dx + dySq;
+        if (dSq < rInSq || dSq > rOutSq) continue;
+        const tx2 = tx + dx;
+        const sx2 = sx + dx;
+        if (tx2 < 0 || tx2 >= width || sx2 < 0 || sx2 >= width) continue;
+        const ti = (tRow + tx2) * 4;
+        const si = (sRow + sx2) * 4;
+        sumR += rgba[ti] - rgba[si];
+        sumG += rgba[ti + 1] - rgba[si + 1];
+        sumB += rgba[ti + 2] - rgba[si + 2];
+        count++;
+      }
+    }
+
+    if (count > 0) {
       const maxShift = 42;
-      shiftR = Math.max(-maxShift, Math.min(maxShift, targetRing.r - sourceRing.r));
-      shiftG = Math.max(-maxShift, Math.min(maxShift, targetRing.g - sourceRing.g));
-      shiftB = Math.max(-maxShift, Math.min(maxShift, targetRing.b - sourceRing.b));
+      shiftR = Math.max(-maxShift, Math.min(maxShift, sumR / count));
+      shiftG = Math.max(-maxShift, Math.min(maxShift, sumG / count));
+      shiftB = Math.max(-maxShift, Math.min(maxShift, sumB / count));
+
+      // Second pass: fit linear X/Y lighting gradient over the ring
+      let sumX2 = 0;
+      let sumY2 = 0;
+      let sumRX = 0;
+      let sumRY = 0;
+      let sumGX = 0;
+      let sumGY = 0;
+      let sumBX = 0;
+      let sumBY = 0;
+
+      for (let dy = -rOut; dy <= rOut; dy++) {
+        const ty2 = ty + dy;
+        const sy2 = sy + dy;
+        if (ty2 < 0 || ty2 >= height || sy2 < 0 || sy2 >= height) continue;
+        const dySq = dy * dy;
+        const tRow = ty2 * width;
+        const sRow = sy2 * width;
+        for (let dx = -rOut; dx <= rOut; dx++) {
+          const dSq = dx * dx + dySq;
+          if (dSq < rInSq || dSq > rOutSq) continue;
+          const tx2 = tx + dx;
+          const sx2 = sx + dx;
+          if (tx2 < 0 || tx2 >= width || sx2 < 0 || sx2 >= width) continue;
+          const ti = (tRow + tx2) * 4;
+          const si = (sRow + sx2) * 4;
+          const dr = rgba[ti] - rgba[si] - shiftR;
+          const dg = rgba[ti + 1] - rgba[si + 1] - shiftG;
+          const db = rgba[ti + 2] - rgba[si + 2] - shiftB;
+          sumX2 += dx * dx;
+          sumY2 += dy * dy;
+          sumRX += dr * dx;
+          sumRY += dr * dy;
+          sumGX += dg * dx;
+          sumGY += dg * dy;
+          sumBX += db * dx;
+          sumBY += db * dy;
+        }
+      }
+
+      if (sumX2 > 1) {
+        slopeRX = sumRX / sumX2;
+        slopeGX = sumGX / sumX2;
+        slopeBX = sumBX / sumX2;
+      }
+      if (sumY2 > 1) {
+        slopeRY = sumRY / sumY2;
+        slopeGY = sumGY / sumY2;
+        slopeBY = sumBY / sumY2;
+      }
     }
   }
 
@@ -218,6 +305,7 @@ export function computeSpotHealPatch(
   const patchRgba = new Uint8Array(patchW * patchH * 4);
   const innerR = r * (1 - feather);
   const featherSpan = Math.max(1e-4, r - innerR);
+  const maxGrad = 20;
 
   for (let py = 0; py < patchH; py++) {
     const iy = y0 + py;
@@ -245,9 +333,13 @@ export function computeSpotHealPatch(
       const si = (srcRowOffset + srcX) * 4;
       const pi = (patchRowOffset + px) * 4;
 
-      patchRgba[pi] = clampByte(rgba[si] + shiftR);
-      patchRgba[pi + 1] = clampByte(rgba[si + 1] + shiftG);
-      patchRgba[pi + 2] = clampByte(rgba[si + 2] + shiftB);
+      const gR = Math.max(-maxGrad, Math.min(maxGrad, slopeRX * dx + slopeRY * dy));
+      const gG = Math.max(-maxGrad, Math.min(maxGrad, slopeGX * dx + slopeGY * dy));
+      const gB = Math.max(-maxGrad, Math.min(maxGrad, slopeBX * dx + slopeBY * dy));
+
+      patchRgba[pi] = clampByte(rgba[si] + shiftR + gR);
+      patchRgba[pi + 1] = clampByte(rgba[si + 1] + shiftG + gG);
+      patchRgba[pi + 2] = clampByte(rgba[si + 2] + shiftB + gB);
       patchRgba[pi + 3] = alphaByte;
     }
   }

@@ -892,10 +892,28 @@ export class WebGLFilmRenderer {
     if (!this.retouchTex) return;
 
     const expectedLen = layer.width * layer.height * 4;
-    const uploadData =
+    const srcData =
       layer.data.length === expectedLen
         ? layer.data
         : layer.data.subarray(0, expectedLen);
+    // Premultiply RGB by alpha on upload so gl.LINEAR filtering never bleeds
+    // transparent black (0,0,0,0) into feathered edges (dark halo artifact).
+    const uploadData = new Uint8Array(expectedLen);
+    for (let i = 0; i < expectedLen; i += 4) {
+      const a = srcData[i + 3];
+      if (a === 255) {
+        uploadData[i] = srcData[i];
+        uploadData[i + 1] = srcData[i + 1];
+        uploadData[i + 2] = srcData[i + 2];
+        uploadData[i + 3] = 255;
+      } else if (a > 0) {
+        const af = a / 255;
+        uploadData[i] = Math.round(srcData[i] * af);
+        uploadData[i + 1] = Math.round(srcData[i + 1] * af);
+        uploadData[i + 2] = Math.round(srcData[i + 2] * af);
+        uploadData[i + 3] = a;
+      }
+    }
 
     gl.bindTexture(gl.TEXTURE_2D, this.retouchTex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
